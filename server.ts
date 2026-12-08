@@ -21,7 +21,11 @@ dotenv.config();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const BASE_DIR = __dirname;
+const BASE_DIR = fs.existsSync(path.join(__dirname, "face"))
+  ? __dirname
+  : fs.existsSync(path.join(__dirname, "..", "face"))
+    ? path.resolve(__dirname, "..")
+    : process.cwd();
 const FACE_DIR = path.join(BASE_DIR, "face");
 
 const PORT = Number(process.env.PORT || process.env.SERVER_PORT || 3000);
@@ -153,6 +157,7 @@ virtualLife.onChange((snapshot) => {
   manager.broadcast({ type: "life_update", snapshot });
 });
 const app = express();
+app.set("trust proxy", 1);
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 15 * 1024 * 1024 } });
 
 app.use((req: Request, res: Response, next: NextFunction) => {

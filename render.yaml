@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: jarvis-assistant
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: APP_TIMEZONE
+        value: Asia/Karachi
+      - key: PORT
+        value: "10000"
