@@ -1,0 +1,6 @@
+{
+  "name": "J.A.R.V.I.S — Enterprise 3D Command HUD",
+  "description": "Enterprise AI Assistant with Live 3D VRM Avatar, Gemini AI, WebSocket streaming, task scheduling, contacts, virtual life world, and voice pipeline.",
+  "requestFramePermissions": ["microphone", "camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

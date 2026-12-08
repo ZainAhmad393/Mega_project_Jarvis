@@ -148,6 +148,39 @@
       border-radius: 12px; padding: 11px; font-weight: 700; font-size: 13px; cursor: pointer;
     }
 
+    /* ======================== API KEY SWITCHER MODAL ======================== */
+    #key-modal {
+      display: none; position: fixed; inset: 0; z-index: 985;
+      background: rgba(4, 7, 17, 0.76); backdrop-filter: blur(12px);
+      align-items: center; justify-content: center; padding: 16px;
+    }
+    #key-modal.open { display: flex; }
+    .key-card {
+      width: 100%; max-width: 440px; max-height: 86dvh; overflow-y: auto;
+      background: var(--surface-solid); border: 1px solid rgba(34, 211, 238, 0.42);
+      border-radius: 20px; padding: 18px; box-shadow: var(--shadow-hud);
+      display: flex; flex-direction: column; gap: 11px;
+    }
+    .key-card-hdr { display: flex; justify-content: space-between; align-items: center; }
+    .key-card-hdr h3 { font-family: var(--font-head); font-size: 15px; color: var(--accent-cyan); display: flex; align-items: center; gap: 8px; }
+    .key-list { display: flex; flex-direction: column; gap: 7px; }
+    .key-slot-btn {
+      width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      background: var(--surface-card); border: 1px solid var(--border-glass); border-radius: 12px;
+      padding: 10px 12px; color: var(--text-primary); cursor: pointer; text-align: left;
+      transition: border-color 0.2s, background 0.2s;
+    }
+    .key-slot-btn:hover { border-color: var(--accent-cyan); }
+    .key-slot-btn.active { border-color: var(--accent-cyan); background: rgba(34, 211, 238, 0.14); box-shadow: 0 0 14px rgba(34,211,238,0.22); }
+    .key-badge {
+      font-family: var(--font-mono); font-size: 10px; font-weight: 700; padding: 3px 8px; border-radius: var(--radius-pill);
+      text-transform: uppercase;
+    }
+    .key-badge.ready { background: rgba(16,185,129,0.18); color: #34d399; border: 1px solid rgba(16,185,129,0.4); }
+    .key-badge.cooldown { background: rgba(245,194,107,0.18); color: #fcd34d; border: 1px solid rgba(245,194,107,0.4); }
+    .key-badge.invalid { background: rgba(239,68,68,0.18); color: #fca5a5; border: 1px solid rgba(239,68,68,0.4); }
+    .key-help { font-size: 11.5px; line-height: 1.5; color: var(--text-muted); background: rgba(255,255,255,0.04); padding: 9px 11px; border-radius: 10px; }
+
     /* ======================== SHELL LAYOUT ======================== */
     .app-shell {
       position: relative; z-index: 5; display: grid;
@@ -310,12 +343,16 @@
     }
     #action-banner a { color: #4ade80; font-size: 12.5px; font-weight: 700; text-decoration: none; }
     #webcam-box {
-      position: absolute; bottom: 115px; right: 18px; width: 190px; height: 140px;
+      position: absolute; bottom: 115px; right: 18px; width: 204px; height: 156px;
       background: #000; border: 1.5px solid var(--accent-cyan); border-radius: var(--radius-md); overflow: hidden; display: none; flex-direction: column; z-index: 95;
       box-shadow: var(--shadow-hud);
     }
-    #webcam-header { background: rgba(5,9,20,0.85); padding: 4px 10px; font-family: var(--font-mono); font-size: 10px; color: var(--accent-cyan); display: flex; justify-content: space-between; }
-    #user-webcam { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+    #webcam-header { background: rgba(5,9,20,0.88); padding: 4px 8px; font-family: var(--font-mono); font-size: 10px; color: var(--accent-cyan); display: flex; justify-content: space-between; align-items: center; gap: 4px; }
+    #webcam-snap-btn {
+      background: rgba(34,211,238,0.22); border: 1px solid rgba(34,211,238,0.5); color: #fff;
+      border-radius: 6px; padding: 2px 6px; font-size: 10px; font-weight: 700; cursor: pointer;
+    }
+    #user-webcam { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); flex: 1; min-height: 0; }
 
     #live-subtitle {
       position: absolute; bottom: 44px; left: 50%; transform: translateX(-50%);
@@ -485,7 +522,84 @@
       padding: 9px 14px; border-radius: 12px; font-size: 12px; box-shadow: var(--shadow-hud); animation: fadeIn 0.2s ease;
     }
 
-    #mobile-nav, #mobile-fab-wrap, #mobile-more-btn, #more-popover { display: none; }
+    /* ======================== JARVIS VIRTUAL HOUSE & OFFICE WORLD ======================== */
+    .vw-stage {
+      position: relative; border-radius: 16px; padding: 12px; overflow: hidden;
+      border: 1px solid var(--border-glass); box-shadow: var(--shadow-hud);
+      display: flex; flex-direction: column; gap: 10px;
+      background: linear-gradient(160deg, rgba(14, 29, 64, 0.94), rgba(7, 13, 30, 0.96));
+    }
+    .vw-stage[data-tod="dawn"]    { background: linear-gradient(160deg, rgba(61, 41, 86, 0.92), rgba(16, 30, 62, 0.96)); }
+    .vw-stage[data-tod="day"]     { background: linear-gradient(160deg, rgba(12, 52, 88, 0.92), rgba(9, 21, 46, 0.96)); }
+    .vw-stage[data-tod="evening"] { background: linear-gradient(160deg, rgba(64, 30, 74, 0.92), rgba(13, 19, 44, 0.96)); }
+    .vw-stage[data-tod="night"]   { background: linear-gradient(160deg, rgba(7, 12, 31, 0.96), rgba(4, 7, 18, 0.98)); }
+    .vw-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-family: var(--font-mono); font-size: 10px; }
+    .vw-pill {
+      padding: 3px 8px; border-radius: var(--radius-pill); background: rgba(34,211,238,0.14);
+      border: 1px solid rgba(34,211,238,0.3); color: var(--accent-cyan); font-weight: 700;
+    }
+    .vw-rooms { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+    .vw-room-chip {
+      background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); color: var(--text-muted);
+      border-radius: 8px; padding: 5px 4px; font-size: 10px; font-weight: 600; cursor: pointer; text-align: center;
+    }
+    .vw-room-chip.active { background: rgba(34,211,238,0.2); border-color: var(--accent-cyan); color: #fff; }
+    .vw-house-wrap {
+      position: relative; border-radius: 14px; overflow: hidden;
+      border: 1px solid rgba(34,211,238,0.28); background: #070d1d;
+    }
+    .vw-house-svg { display: block; width: 100%; height: auto; }
+    .vw-steam { animation: vwSteam 2.2s ease-in-out infinite; transform-origin: center; }
+    .vw-zzz { animation: vwZzz 2.4s ease-in-out infinite; }
+    .vw-char-bob { animation: vwCharBob 2.4s ease-in-out infinite; transform-box: fill-box; transform-origin: center bottom; }
+    .vw-blink { animation: vwBlink 1.5s steps(2, start) infinite; }
+    @keyframes vwSteam { 0% { opacity: 0.15; transform: translateY(4px); } 50% { opacity: 0.9; transform: translateY(-2px); } 100% { opacity: 0.1; transform: translateY(-8px); } }
+    @keyframes vwZzz { 0% { opacity: 0.2; transform: translate(0, 4px); } 60% { opacity: 1; transform: translate(5px, -5px); } 100% { opacity: 0.1; transform: translate(9px, -10px); } }
+    @keyframes vwCharBob { 0%,100% { transform: translateY(0px); } 50% { transform: translateY(-3px); } }
+    @keyframes vwBlink { 0%,100% { opacity: 0.25; } 50% { opacity: 1; } }
+    .vw-bubble {
+      background: rgba(15, 25, 52, 0.85); border: 1px solid rgba(34,211,238,0.26);
+      border-radius: 12px; padding: 8px 10px; font-size: 11.5px; line-height: 1.45; color: #E2E8F0;
+    }
+    .vw-activity-title { font-family: var(--font-head); font-size: 12px; font-weight: 700; color: var(--accent-cyan); margin-bottom: 3px; }
+    .vw-vitals { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+    .vw-vital { background: rgba(255,255,255,0.05); border-radius: 9px; padding: 6px 8px; }
+    .vw-vital-hdr { display: flex; justify-content: space-between; font-family: var(--font-mono); font-size: 9.5px; color: var(--text-muted); margin-bottom: 4px; }
+    .vw-bar { height: 5px; border-radius: 99px; background: rgba(255,255,255,0.1); overflow: hidden; }
+    .vw-bar > span { display: block; height: 100%; border-radius: 99px; background: linear-gradient(90deg, var(--accent-cyan), var(--accent-violet)); }
+    .vw-actions { display: flex; flex-wrap: wrap; gap: 5px; }
+    .vw-learn-row { display: flex; gap: 6px; }
+    .vw-learn-row input {
+      flex: 1; min-width: 0; background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.16);
+      border-radius: 9px; padding: 6px 9px; color: var(--text-primary); font-size: 11.5px; outline: none;
+    }
+    .vw-routine-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 6px 9px; border-radius: 9px; background: rgba(255,255,255,0.04); font-size: 11px;
+    }
+    .vw-routine-row.active { border: 1px solid var(--accent-cyan); background: rgba(34,211,238,0.12); }
+    .vw-skills-panel {
+      background: rgba(15, 25, 52, 0.72); border: 1px solid rgba(34, 211, 238, 0.25);
+      border-radius: 12px; padding: 10px; display: flex; flex-direction: column; gap: 8px;
+    }
+    .vw-skill-form { display: flex; flex-direction: column; gap: 6px; }
+    .vw-skill-form input, .vw-skill-form textarea {
+      width: 100%; background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.16);
+      border-radius: 8px; padding: 6px 9px; color: var(--text-primary); font-size: 11.5px; font-family: inherit; outline: none;
+    }
+    .vw-skill-form textarea { min-height: 52px; resize: vertical; }
+    .vw-preset-row { display: flex; flex-wrap: wrap; gap: 5px; }
+    .vw-skill-card {
+      background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; font-size: 11.5px;
+    }
+    .vw-task-strip {
+      display: flex; flex-direction: column; gap: 5px;
+      background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.09); border-radius: 10px; padding: 8px;
+    }
+    .vw-task-mini { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 11px; }
+
+    #mobile-nav, #mobile-fab-wrap, #mobile-more-btn, #more-popover, #mob-image-preview { display: none; }
 
     /* Compact Desktop Bar (< 1360px hide brand text to keep 1 row) */
     @media (max-width: 1360px) { .brand-tag { display: none; } }
@@ -514,7 +628,16 @@
         font-size: 12.5px; padding: 8px 12px; line-height: 1.5;
       }
       #action-banner { bottom: calc(210px + env(safe-area-inset-bottom)); }
-      #webcam-box { width: 112px; height: 84px; bottom: calc(210px + env(safe-area-inset-bottom)); right: 12px; }
+      #webcam-box { width: 132px; height: 102px; bottom: calc(210px + env(safe-area-inset-bottom)); right: 10px; }
+
+      #mob-image-preview {
+        position: fixed; left: 12px; right: 12px;
+        bottom: calc(126px + env(safe-area-inset-bottom)); z-index: 135;
+        background: var(--surface-solid); border: 1px solid var(--accent-cyan);
+        border-radius: 14px; padding: 6px 10px; box-shadow: var(--shadow-hud);
+        align-items: center; justify-content: space-between; gap: 8px; font-size: 11.5px;
+      }
+      #mob-preview-thumb { width: 34px; height: 34px; border-radius: 8px; object-fit: cover; border: 1px solid var(--border-glass); }
 
       #mobile-fab-wrap {
         display: flex; position: fixed; left: 10px; right: 10px;
@@ -524,9 +647,14 @@
       }
       #mob-mic-btn {
         width: 44px; height: 44px; border-radius: 50%; border: none; flex-shrink: 0; font-size: 18px; color: #fff; cursor: pointer;
-        background: linear-gradient(135deg, var(--accent-cyan), var(--accent-violet)); box-shadow: 0 4px 18px rgba(34,211,238,0.45);
+        background: linear-gradient(135deg, #0284c7, var(--accent-violet)); box-shadow: 0 4px 14px rgba(34,211,238,0.32);
+        transition: transform 0.15s ease, box-shadow 0.2s ease;
       }
-      #mob-mic-btn.mic-active { background: var(--accent-red); animation: haloPulse 1s infinite; }
+      #mob-mic-btn.mic-active {
+        background: linear-gradient(135deg, #059669, var(--accent-cyan));
+        box-shadow: 0 0 18px rgba(34,211,238,0.65);
+        transform: scale(1.04);
+      }
       #mob-input {
         flex: 1; min-width: 0; min-height: 40px; background: rgba(255,255,255,0.08);
         border: 1px solid rgba(255,255,255,0.14); border-radius: 14px; padding: 8px 12px; color: var(--text-primary); font-size: 13.5px; outline: none;
@@ -618,6 +746,21 @@
   </div>
 </div>
 
+<!-- API KEY SWITCHER MODAL -->
+<div id="key-modal" role="dialog" aria-label="AI API Key Switcher">
+  <div class="key-card">
+    <div class="key-card-hdr">
+      <h3>🔑 AI Key Pool & Failover</h3>
+      <button class="small-btn danger" id="key-close-btn">✕</button>
+    </div>
+    <button type="button" class="small-btn green" id="key-probe-btn" style="justify-content:center;padding:10px;font-size:12.5px;">🔍 Auto-Find Free Working Key</button>
+    <div class="key-list" id="key-list"></div>
+    <div class="key-help">
+      Add up to 5 free Google Gemini keys (<code>GOOGLE_AI_API_KEY_1</code> .. <code>GOOGLE_AI_API_KEY_5</code>) and Groq backup keys (<code>GROQ_API_KEY_1</code> .. <code>GROQ_API_KEY_3</code>) in <b>Settings &gt; Secrets</b>. Jarvis switches automatically when a key hits its limit and announces the switch!
+    </div>
+  </div>
+</div>
+
 <div class="app-shell">
   <main class="stage">
     <!-- Single-Row Sleek Top Command Header -->
@@ -635,6 +778,7 @@
         <button id="btn-interrupt" class="hud-btn danger" title="Stop Jarvis speaking">⏹ Stop</button>
       </div>
       <div class="bar-right desktop-only">
+        <button id="btn-key-select" class="hud-btn" title="Select active API key or auto-find a free working key">🔑 Auto</button>
         <select id="lang-mode" class="lang-select" title="Language Mode" aria-label="Language Mode">
           <option value="auto">AUTO</option>
           <option value="en">EN</option>
@@ -681,6 +825,9 @@
         <button class="hud-btn danger" id="mob-stop-btn" style="flex:1;justify-content:center;">⏹ Stop</button>
       </div>
       <div class="card-row">
+        <button class="hud-btn" id="mob-key-select" style="flex:1;justify-content:center;">🔑 API Key: Auto</button>
+      </div>
+      <div class="card-row">
         <select id="mob-lang-mode" class="lang-select" style="flex:1;" aria-label="Mobile Language Mode">
           <option value="auto">Lang: AUTO</option>
           <option value="en">English</option>
@@ -700,18 +847,29 @@
     </div>
 
     <div id="webcam-box">
-      <div id="webcam-header"><span>USER CAM (VISION)</span><span style="color:#ef4444;">● LIVE</span></div>
+      <div id="webcam-header">
+        <span>CAM ● LIVE</span>
+        <button type="button" id="webcam-snap-btn" title="Snap & ask Jarvis what he sees">📸 Snap</button>
+      </div>
       <video id="user-webcam" autoplay muted playsinline></video>
     </div>
 
-    <div id="live-subtitle" class="no-scrollbars">Say "Hey Jarvis..." or press Ctrl+Space to command.</div>
+    <div id="live-subtitle" class="no-scrollbars">Say "Hey Jarvis" once to activate hands-free chat, or press Ctrl+Space.</div>
 
     <div id="sys-strip">
       <span><i class="sys-dot" id="sys-online-dot"></i><span id="sys-online-lbl">ONLINE</span></span>
-      <span>GROQ+EDGE</span>
+      <span>GEMINI AI</span>
       <span>MIC: <b id="sys-mic-lbl">ON</b></span>
       <span>CAM: <b id="sys-cam-lbl">OFF</b></span>
       <span>VOICE: <b id="sys-voice-lbl">READY</b></span>
+    </div>
+
+    <div id="mob-image-preview">
+      <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+        <img id="mob-preview-thumb" alt="Selected photo">
+        <span style="color:var(--accent-cyan);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Photo ready — ask Jarvis</span>
+      </div>
+      <button type="button" class="small-btn danger" id="mob-clear-img-btn">✕</button>
     </div>
 
     <div id="mobile-fab-wrap">
@@ -755,7 +913,10 @@
         <button class="chip danger" id="clear-chat-btn">🗑️ Clear</button>
       </div>
       <div id="image-preview-bar">
-        <span>📷 Image attached — ask a question</span>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <img id="desktop-preview-thumb" style="width:28px;height:28px;border-radius:6px;object-fit:cover;" alt="Attached image">
+          <span>📷 Image attached — ask a question or press Send</span>
+        </div>
         <button class="small-btn" id="clear-image-btn">✕</button>
       </div>
       <div class="chat-composer">
@@ -842,22 +1003,22 @@
       <div class="pane-body no-scrollbars">
         <div class="section-hdr">Connected Platforms</div>
         <div class="social-grid">
-          <a class="social-tile" style="--brand:#25D366" href="https://web.whatsapp.com" target="_blank">💬 WhatsApp</a>
-          <a class="social-tile" style="--brand:#E1306C" href="https://www.instagram.com" target="_blank">📸 Instagram</a>
-          <a class="social-tile" style="--brand:#1877F2" href="https://www.facebook.com" target="_blank">📘 Facebook</a>
-          <a class="social-tile" style="--brand:#FE2C55" href="https://www.tiktok.com" target="_blank">🎵 TikTok</a>
-          <a class="social-tile" style="--brand:#22D3EE" href="https://x.com" target="_blank">𝕏 Twitter / X</a>
-          <a class="social-tile" style="--brand:#0A66C2" href="https://www.linkedin.com" target="_blank">💼 LinkedIn</a>
-          <a class="social-tile" style="--brand:#FF0000" href="https://www.youtube.com" target="_blank">▶️ YouTube</a>
-          <a class="social-tile" style="--brand:#F5C26B" href="https://mail.google.com" target="_blank">✉️ Gmail</a>
+          <a class="social-tile" style="--brand:#25D366" href="https://wa.me/" target="_blank" rel="noopener">💬 WhatsApp</a>
+          <a class="social-tile" style="--brand:#E1306C" href="https://www.instagram.com" target="_blank" rel="noopener">📸 Instagram</a>
+          <a class="social-tile" style="--brand:#1877F2" href="https://www.facebook.com" target="_blank" rel="noopener">📘 Facebook</a>
+          <a class="social-tile" style="--brand:#FE2C55" href="https://www.tiktok.com" target="_blank" rel="noopener">🎵 TikTok</a>
+          <a class="social-tile" style="--brand:#22D3EE" href="https://x.com" target="_blank" rel="noopener">𝕏 Twitter / X</a>
+          <a class="social-tile" style="--brand:#0A66C2" href="https://www.linkedin.com" target="_blank" rel="noopener">💼 LinkedIn</a>
+          <a class="social-tile" style="--brand:#FF0000" href="https://m.youtube.com" target="_blank" rel="noopener">▶️ YouTube</a>
+          <a class="social-tile" style="--brand:#F5C26B" href="https://mail.google.com" target="_blank" rel="noopener">✉️ Gmail</a>
         </div>
       </div>
     </section>
 
     <section class="tab-pane" id="tab-memory">
       <div class="subtabs">
-        <button class="subtab-btn active" data-mind="learned">Memories</button>
-        <button class="subtab-btn" data-mind="journal">Virtual Life</button>
+        <button class="subtab-btn active" data-mind="learned">Skills &amp; Mind</button>
+        <button class="subtab-btn" data-mind="journal">Home &amp; Office</button>
         <button class="subtab-btn" data-mind="issues">Diagnostics</button>
       </div>
       <div class="pane-body no-scrollbars" id="memory-list"></div>
@@ -879,12 +1040,15 @@
   import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
   import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
 
+  const IS_MOBILE = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
   let currentVrm = null, avatarPivot = null;
   let scene, camera, renderer, clock, controls;
   let currentState = 'idle', currentSentiment = 'neutral';
   let ws = null, recognition = null, isRecognizing = false, micPermissionDenied = false;
   let wakeEnabled = true;
-  let audioQueue = [], isPlayingAudio = false, masterVolume = 1.0;
+  let activeConvUntil = 0;
+  const ACTIVE_CONV_TTL_MS = 65000;
+  let audioQueue = [], isPlayingAudio = false, isPreparingAudio = false, masterVolume = 1.0;
   let audioPlaybackGen = 0, currentVoiceRms = 0;
   let mediaRecorder = null, voiceNoteChunks = [], isRecordingVoiceNote = false;
   let audioCtx = null, analyser = null, audioGainNode = null, audioSourceNode = null, fallbackAudioEl = null, isAudioInit = false;
@@ -895,9 +1059,11 @@
   let authToken = localStorage.getItem('jarvis_token') || '', isAuthed = false;
 
   let latestDash = null, activeTaskSubtab = 'pending', activeMindSubtab = 'learned', editingContactKey = null;
+  let selectedLifeRoom = null, isLifeActionPending = false;
   let activeCallType = null, callTimer = null, callStart = 0, callStream = null, callGen = 0;
   let vadAudioCtx = null, vadAnalyser = null, vadTimer = null;
   let vadRecorder = null, vadChunks = [], vadSpeaking = false, vadLastSpeech = 0, vadStartTime = 0, vadSending = false;
+  let listeningHoldUntil = 0, speechFallbackGen = 0, speechFallbackTimer = null;
 
   let avatarLoaded = false, introSent = false;
   let entranceActive = false, entranceElapsed = 0, walkPhase = 0;
@@ -919,6 +1085,9 @@
   const btnAudioCall = document.getElementById('btn-audio-call');
   const btnVideoCall = document.getElementById('btn-video-call');
   const btnInterrupt = document.getElementById('btn-interrupt');
+  const btnKeySelect = document.getElementById('btn-key-select');
+  const mobKeySelect = document.getElementById('mob-key-select');
+  const keyModal = document.getElementById('key-modal');
   const langMode = document.getElementById('lang-mode');
   const mobLangMode = document.getElementById('mob-lang-mode');
   const audioPrompt = document.getElementById('audio-prompt');
@@ -929,16 +1098,48 @@
   const actionBanner = document.getElementById('action-banner');
   const spectrumBars = Array.from(document.querySelectorAll('#spectrum-bars span'));
 
+  // Ground-truth audio & mic state helper so HUD pill ALWAYS matches reality
+  function isActuallyAudioActive() {
+    const htmlPlaying = Boolean(fallbackAudioEl && !fallbackAudioEl.paused && !fallbackAudioEl.ended);
+    const webAudioPlaying = Boolean(audioSourceNode);
+    const synthSpeaking = Boolean(('speechSynthesis' in window) && window.speechSynthesis.speaking);
+    return Boolean(htmlPlaying || webAudioPlaying || synthSpeaking);
+  }
+
+  // Bidirectional status watchdog every 450ms:
+  // - Never shows SPEAKING when silent
+  // - Never shows IDLE while voice is playing
+  // - Never shows LISTENING when mic capture is inactive
+  setInterval(() => {
+    const audioActive = isActuallyAudioActive();
+    const micCapturing = Boolean(isRecordingVoiceNote || vadSpeaking || Date.now() < listeningHoldUntil);
+
+    if (audioActive && currentState !== 'speaking') {
+      setState('speaking');
+    } else if (currentState === 'speaking' && !audioActive) {
+      setState('idle');
+    } else if (micCapturing && !audioActive && currentState !== 'thinking' && currentState !== 'listening') {
+      setState('listening');
+    } else if (currentState === 'listening' && !micCapturing) {
+      setState('idle');
+    }
+  }, 450);
+
   const STATE_COLORS = { idle: '#10b981', listening: '#22D3EE', thinking: '#F5C26B', speaking: '#8B5CF6', entering: '#22D3EE' };
   const TAB_ORDER = ['chat', 'tasks', 'contacts', 'socials', 'memory'];
 
-  // Live HUD Clock
+  // Live HUD Clock locked strictly to Pakistan / Islamabad Time (Asia/Karachi PKT)
   function updateHudClock() {
     const now = new Date();
     const clk = document.getElementById('hud-clock');
     const dt = document.getElementById('hud-date');
-    if (clk) clk.textContent = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    if (dt) dt.textContent = now.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+    try {
+      if (clk) clk.textContent = now.toLocaleTimeString('en-US', { timeZone: 'Asia/Karachi', hour: '2-digit', minute: '2-digit' });
+      if (dt) dt.textContent = now.toLocaleDateString('en-US', { timeZone: 'Asia/Karachi', weekday: 'short', month: 'short', day: 'numeric' }) + ' • PKT';
+    } catch {
+      if (clk) clk.textContent = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      if (dt) dt.textContent = now.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }) + ' • PKT';
+    }
   }
   updateHudClock();
   setInterval(updateHudClock, 15000);
@@ -950,10 +1151,45 @@
     setTimeout(() => t.remove(), 3200);
   }
 
+  function labelForActionUrl(url) {
+    const u = String(url || '').toLowerCase();
+    if (u.includes('wa.me') || u.includes('whatsapp')) return '💬 Open WhatsApp ↗';
+    if (u.includes('youtube')) return '▶️ Open YouTube ↗';
+    if (u.includes('instagram') || u.includes('ig.me')) return '📸 Open Instagram ↗';
+    if (u.includes('facebook') || u.includes('m.me')) return '📘 Open Facebook ↗';
+    if (u.includes('tiktok')) return '🎵 Open TikTok ↗';
+    if (u.startsWith('tel:')) return '📞 Dial Number ↗';
+    if (u.startsWith('sms:')) return '💬 Open SMS ↗';
+    if (u.startsWith('mailto:')) return '✉️ Open Email ↗';
+    return '🔗 Open Link ↗';
+  }
+
   function showActionBanner(url) {
-    document.getElementById('action-banner-link').href = url;
+    const link = document.getElementById('action-banner-link');
+    link.href = url;
+    link.textContent = labelForActionUrl(url);
     actionBanner.style.display = 'flex';
   }
+
+  function openExternalOrNative(url) {
+    if (!url) return;
+    showActionBanner(url);
+    if (/^(tel:|sms:|mailto:)/i.test(url)) {
+      try { window.location.href = url; } catch {}
+      return;
+    }
+    try {
+      const a = document.createElement('a');
+      a.href = url;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    } catch {}
+  }
+
   document.getElementById('action-banner-close').onclick = () => { actionBanner.style.display = 'none'; };
 
   function apiFetch(url, options = {}) {
@@ -984,7 +1220,11 @@
   }
 
   function formatTimeNow() {
-    return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    try {
+      return new Date().toLocaleTimeString('en-US', { timeZone: 'Asia/Karachi', hour: '2-digit', minute: '2-digit' }) + ' PKT';
+    } catch {
+      return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    }
   }
 
   function addChatBubble(role, text, actionUrl = null, thumbUrl = null) {
@@ -1064,18 +1304,37 @@
       const img = new Image();
       img.onload = () => {
         const c = document.createElement('canvas');
-        const maxW = 720, scale = Math.min(1, maxW / img.width);
-        c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
+        const maxW = 860, scale = Math.min(1, maxW / (img.width || 860));
+        c.width = Math.max(1, Math.round((img.width || 860) * scale));
+        c.height = Math.max(1, Math.round((img.height || 640) * scale));
         c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-        pendingImageBase64 = c.toDataURL('image/jpeg', 0.78);
-        document.getElementById('image-preview-bar').style.display = 'flex';
-        showToast('Photo attached — ask Jarvis about it!');
+        pendingImageBase64 = c.toDataURL('image/jpeg', 0.82);
+        const deskBar = document.getElementById('image-preview-bar');
+        const deskThumb = document.getElementById('desktop-preview-thumb');
+        const mobBar = document.getElementById('mob-image-preview');
+        const mobThumb = document.getElementById('mob-preview-thumb');
+        if (deskThumb) deskThumb.src = pendingImageBase64;
+        if (mobThumb) mobThumb.src = pendingImageBase64;
+        if (deskBar) deskBar.style.display = 'flex';
+        if (mobBar && window.innerWidth < 1024) mobBar.style.display = 'flex';
+        showToast('Photo attached — ask Jarvis about it or tap Send!');
       };
+      img.onerror = () => showToast('Could not read that image format');
       img.src = reader.result;
     };
     reader.readAsDataURL(file);
   }
-  function clearPendingImage() { pendingImageBase64 = null; document.getElementById('image-preview-bar').style.display = 'none'; }
+  function clearPendingImage() {
+    pendingImageBase64 = null;
+    const deskBar = document.getElementById('image-preview-bar');
+    const mobBar = document.getElementById('mob-image-preview');
+    if (deskBar) deskBar.style.display = 'none';
+    if (mobBar) mobBar.style.display = 'none';
+    const inp1 = document.getElementById('img-input');
+    const inp2 = document.getElementById('mob-img-input');
+    if (inp1) inp1.value = '';
+    if (inp2) inp2.value = '';
+  }
 
   // =========================================================================
   // 3D VRM EXPRESSIVE BODY LANGUAGE & FRAMING
@@ -1190,16 +1449,42 @@
     avatarPivot = new THREE.Group(); scene.add(avatarPivot);
     window.addEventListener('resize', updateCameraFraming);
 
+    const buildHoloFallback = () => {
+      if (avatarPivot.children.length > 0) return;
+      const holoGroup = new THREE.Group();
+      const matBody = new THREE.MeshStandardMaterial({
+        color: 0x0ea5e9, emissive: 0x22d3ee, emissiveIntensity: 0.45,
+        metalness: 0.65, roughness: 0.25, transparent: true, opacity: 0.88
+      });
+      const matWire = new THREE.MeshBasicMaterial({ color: 0x67e8f9, wireframe: true, transparent: true, opacity: 0.35 });
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.14, 24, 24), matBody);
+      head.position.set(0, 1.48, 0);
+      const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.12, 0.44, 16), matBody);
+      torso.position.set(0, 1.12, 0);
+      const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.06, 0), new THREE.MeshBasicMaterial({ color: 0xf5c26b }));
+      core.position.set(0, 1.18, 0.14);
+      const shell = new THREE.Mesh(new THREE.IcosahedronGeometry(0.26, 1), matWire);
+      shell.position.set(0, 1.48, 0);
+      holoGroup.add(head, torso, core, shell);
+      avatarPivot.add(holoGroup);
+    };
+
     const loader = new GLTFLoader();
     loader.register((p) => new VRMLoaderPlugin(p));
+    liveSubtitle.innerText = 'Loading 3D Jarvis Avatar...';
     loader.load('/face/model.vrm', (gltf) => {
       const vrm = gltf.userData.vrm;
       VRMUtils.removeUnnecessaryVertices(gltf.scene); VRMUtils.removeUnnecessaryJoints(gltf.scene); VRMUtils.rotateVRM0(vrm);
       currentVrm = vrm; avatarPivot.add(vrm.scene);
       avatarPivot.position.set(-2.2, 0, 0); avatarPivot.rotation.y = Math.PI * 0.46;
       applyExpressiveBodyLanguage(0, 0.1); vrm.update(0);
+      if (liveSubtitle.innerText.startsWith('Loading 3D')) {
+        liveSubtitle.innerText = 'Say "Hey Jarvis" once to activate hands-free chat, or press Ctrl+Space.';
+      }
       avatarLoaded = true; entranceActive = true; entranceElapsed = 0; setState('entering');
-    }, undefined, () => {
+    }, undefined, (err) => {
+      console.warn('VRM load fallback:', err);
+      buildHoloFallback();
       avatarLoaded = true; entranceActive = false; setState('idle');
     });
   }
@@ -1307,22 +1592,25 @@
 
   function stopActiveAudioSource() {
     audioPlaybackGen++;
+    speechFallbackGen++;
+    clearTimeout(speechFallbackTimer);
     if (audioSourceNode) {
       try { audioSourceNode.onended = null; audioSourceNode.stop(0); audioSourceNode.disconnect(); } catch {}
       audioSourceNode = null;
     }
     if (fallbackAudioEl) {
-      try { fallbackAudioEl.pause(); fallbackAudioEl.src = ''; } catch {}
+      try { fallbackAudioEl.onplay = null; fallbackAudioEl.onended = null; fallbackAudioEl.onerror = null; fallbackAudioEl.pause(); fallbackAudioEl.src = ''; } catch {}
       fallbackAudioEl = null;
     }
+    window.__jarvisActiveUtter = null;
     if ('speechSynthesis' in window) { try { window.speechSynthesis.cancel(); } catch {} }
-    isPlayingAudio = false; currentVoiceRms = 0;
+    isPlayingAudio = false; isPreparingAudio = false; currentVoiceRms = 0;
   }
 
-  function playViaHtmlAudio(bytes) {
+  function playViaHtmlAudio(bytes, mimeType = 'audio/mpeg') {
     return new Promise((resolve) => {
       try {
-        const blob = new Blob([bytes], { type: 'audio/mpeg' });
+        const blob = new Blob([bytes], { type: mimeType || 'audio/mpeg' });
         const url = URL.createObjectURL(blob);
         const audio = new Audio(url);
         audio.volume = masterVolume;
@@ -1332,6 +1620,7 @@
           if (fallbackAudioEl === audio) fallbackAudioEl = null;
           resolve();
         };
+        audio.onplay = () => { isPlayingAudio = true; setState('speaking'); };
         audio.onended = finish;
         audio.onerror = finish;
         audio.play().catch(() => { audioPrompt.style.display = 'block'; finish(); });
@@ -1339,58 +1628,141 @@
     });
   }
 
-  function speakBrowserFallback(text) {
-    if (!text || !('speechSynthesis' in window) || masterVolume <= 0.02) return;
-    try {
-      const utter = new SpeechSynthesisUtterance(text);
-      utter.volume = masterVolume;
-      utter.rate = 1.02;
-      utter.lang = /[\u0600-\u06FF]/.test(text) ? 'ur-PK' : 'en-GB';
-      isPlayingAudio = true; setState('speaking');
-      utter.onend = () => { isPlayingAudio = false; setState('idle'); };
-      utter.onerror = () => { isPlayingAudio = false; setState('idle'); };
-      window.speechSynthesis.speak(utter);
-    } catch {}
+  if ('speechSynthesis' in window) {
+    try { window.speechSynthesis.getVoices(); } catch {}
+    window.speechSynthesis.onvoiceschanged = () => {
+      try { window.speechSynthesis.getVoices(); } catch {}
+    };
   }
 
-  function playAudioBase64(b64, text = '', isFirst = false) {
+  function pickMaleBrowserVoice(isUrdu) {
+    const voices = window.speechSynthesis?.getVoices?.() || [];
+    if (!voices.length) return null;
+    const femaleAvoid = /\b(female|woman|girl|samantha|victoria|zira|hazel|sonia|libby|susan|aria|jenny|karen|moira|tessa|fiona|uzma|heera|kalpana|veena|neerja|swara|lekha|amelie|alice|anna|elsa|sara|katja|catherine|cortana|flo|shelley|sandy)\b/i;
+    const malePrefer = /\b(male|man|daniel|george|ryan|guy|david|mark|alex|fred|arthur|oliver|thomas|james|asad|salman|ravi|prabhat|charon|fenrir)\b/i;
+    const langPrefix = isUrdu ? 'ur' : 'en';
+    const matching = voices.filter(v => (v.lang || '').toLowerCase().startsWith(langPrefix) && !femaleAvoid.test(v.name));
+    const nonFemaleAll = voices.filter(v => !femaleAvoid.test(v.name));
+    const enMalePool = voices.filter(v => (v.lang || '').toLowerCase().startsWith('en') && !femaleAvoid.test(v.name));
+    const pool = matching.length ? matching : (enMalePool.length ? enMalePool : (nonFemaleAll.length ? nonFemaleAll : voices));
+    return (
+      pool.find(v => malePrefer.test(v.name)) ||
+      pool.find(v => /uk|gb/i.test(v.lang) && !femaleAvoid.test(v.name)) ||
+      pool[0] ||
+      null
+    );
+  }
+
+  function speakBrowserFallback(text, isAutoIntro = false) {
+    if (!text || !('speechSynthesis' in window) || masterVolume <= 0.02) {
+      isPlayingAudio = false;
+      setState('idle');
+      return;
+    }
+    if (isAutoIntro && (!audioCtx || audioCtx.state !== 'running')) {
+      setState('idle');
+      return;
+    }
+    try {
+      clearTimeout(speechFallbackTimer);
+      window.speechSynthesis.cancel();
+      const myGen = ++speechFallbackGen;
+      const utter = new SpeechSynthesisUtterance(text);
+      window.__jarvisActiveUtter = utter;
+      const lockedEn = langMode.value === 'en';
+      const isUrdu = !lockedEn && /[\u0600-\u06FF]/.test(text);
+      utter.volume = masterVolume;
+      utter.rate = 0.98;
+      utter.pitch = 0.86;
+      utter.lang = isUrdu ? 'ur-PK' : 'en-GB';
+      const chosen = pickMaleBrowserVoice(isUrdu);
+      if (chosen) utter.voice = chosen;
+
+      const finish = () => {
+        if (myGen !== speechFallbackGen) return;
+        clearTimeout(speechFallbackTimer);
+        window.__jarvisActiveUtter = null;
+        isPlayingAudio = false;
+        setState('idle');
+      };
+
+      utter.onstart = () => {
+        if (myGen !== speechFallbackGen) return;
+        isPlayingAudio = true;
+        setState('speaking');
+      };
+      utter.onend = finish;
+      utter.onerror = finish;
+      window.speechSynthesis.speak(utter);
+
+      setTimeout(() => {
+        if (myGen === speechFallbackGen && !window.speechSynthesis.speaking && !window.speechSynthesis.pending) {
+          finish();
+        }
+      }, 2200);
+      speechFallbackTimer = setTimeout(finish, Math.max(5000, Math.min(28000, text.length * 105)));
+    } catch {
+      isPlayingAudio = false;
+      setState('idle');
+    }
+  }
+
+  function playAudioBase64(b64, text = '', isFirst = false, mimeType = 'audio/mpeg') {
     if (!b64) return;
     try {
       const bin = atob(b64);
       const bytes = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      audioQueue.push({ bytes, text, isFirst });
-      if (!isPlayingAudio) processAudioQueue();
+      audioQueue.push({ bytes, mime: mimeType || 'audio/mpeg', text, isFirst });
+      if (!isPlayingAudio && !isPreparingAudio) processAudioQueue();
     } catch (err) { console.error('Invalid audio base64:', err); }
   }
 
   async function processAudioQueue() {
-    if (isPlayingAudio) return;
+    if (isPlayingAudio || isPreparingAudio) return;
     if (!audioQueue.length) {
       currentVoiceRms = 0;
-      if (activeCallType) setState('listening');
-      else if (wakeEnabled && !micPermissionDenied) { setState('idle'); setTimeout(startRecognition, 350); }
-      else setState('idle');
+      isPlayingAudio = false;
+      isPreparingAudio = false;
+      setState('idle');
+      if (wakeEnabled && !micPermissionDenied && !activeCallType) setTimeout(startRecognition, 250);
       return;
     }
 
-    isPlayingAudio = true;
+    isPreparingAudio = true;
     const myGen = ++audioPlaybackGen;
     const unlocked = await ensureAudioUnlocked();
+    const item = audioQueue.shift();
 
-    if (!unlocked || myGen !== audioPlaybackGen) {
+    if (myGen !== audioPlaybackGen || !item) {
+      isPreparingAudio = false;
       isPlayingAudio = false;
-      if (!unlocked) setState('idle');
+      setState('idle');
       return;
     }
 
-    stopRecognition();
-    setState('speaking');
-    const item = audioQueue.shift();
+    // If WebAudio is suspended (first visit before tap), try HTMLAudio once cleanly; if blocked, reset to IDLE
+    if (!unlocked) {
+      await playViaHtmlAudio(item.bytes, item.mime);
+      isPreparingAudio = false;
+      isPlayingAudio = false;
+      if (myGen !== audioPlaybackGen) return;
+      if (audioCtx?.state !== 'running') {
+        audioQueue = [];
+        setState('idle');
+      } else {
+        processAudioQueue();
+      }
+      return;
+    }
+
+    if (wakeEnabled && !activeCallType && !micPermissionDenied && !isRecognizing) {
+      setTimeout(startRecognition, 120);
+    }
 
     try {
       const buffer = await audioCtx.decodeAudioData(item.bytes.buffer.slice(0));
-      if (myGen !== audioPlaybackGen) { isPlayingAudio = false; return; }
+      if (myGen !== audioPlaybackGen) { isPreparingAudio = false; isPlayingAudio = false; return; }
       if (audioSourceNode) {
         try { audioSourceNode.onended = null; audioSourceNode.stop(0); audioSourceNode.disconnect(); } catch {}
       }
@@ -1401,23 +1773,129 @@
         if (myGen !== audioPlaybackGen) return;
         audioSourceNode = null;
         isPlayingAudio = false;
+        isPreparingAudio = false;
         processAudioQueue();
       };
+      isPreparingAudio = false;
+      isPlayingAudio = true;
+      setState('speaking');
       audioSourceNode.start(0);
     } catch (err) {
       console.warn('WebAudio decode failed, using HTMLAudio fallback:', err);
-      await playViaHtmlAudio(item.bytes);
+      await playViaHtmlAudio(item.bytes, item.mime);
       if (myGen !== audioPlaybackGen) return;
+      isPreparingAudio = false;
       isPlayingAudio = false;
       processAudioQueue();
     }
   }
 
   function interruptSpeech() {
-    stopActiveAudioSource(); audioQueue = []; setState('listening');
+    stopActiveAudioSource(); audioQueue = [];
+    listeningHoldUntil = Date.now() + 3500;
+    setState('listening');
     if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'interrupt' }));
-    if (wakeEnabled && !activeCallType) setTimeout(startRecognition, 200);
+    if (wakeEnabled && !activeCallType) setTimeout(startRecognition, 150);
   }
+
+  // =========================================================================
+  // API KEY SWITCHER & AUTO-FINDER
+  // =========================================================================
+  function updateActiveKeyBadge(labelOrStatus) {
+    if (!labelOrStatus) return;
+    let shortLbl = 'Auto';
+    if (typeof labelOrStatus === 'string') {
+      shortLbl = labelOrStatus.replace('Gemini Key ', 'G').replace('Groq Backup ', 'Groq ').replace('Gemini Default', 'G-Def');
+    } else if (labelOrStatus.activeLabel) {
+      const prefix = labelOrStatus.selectedId === 'auto' ? 'Auto: ' : '';
+      shortLbl = prefix + labelOrStatus.activeLabel.replace('Gemini Key ', 'G').replace('Groq Backup ', 'Groq ').replace('Gemini Default', 'G-Def');
+    }
+    if (btnKeySelect) btnKeySelect.textContent = `🔑 ${shortLbl}`;
+    if (mobKeySelect) mobKeySelect.textContent = `🔑 API Key: ${shortLbl}`;
+  }
+
+  function renderKeyModal(statusObj) {
+    const list = document.getElementById('key-list');
+    if (!list) return;
+    list.innerHTML = '';
+
+    const autoBtn = document.createElement('button');
+    autoBtn.type = 'button';
+    autoBtn.className = `key-slot-btn ${statusObj.selectedId === 'auto' ? 'active' : ''}`;
+    autoBtn.innerHTML = `<div><strong>🤖 Auto-Switch (Best Free Key)</strong><div style="font-size:11px;color:var(--text-muted);">Automatically switches Gemini 1..5 & Groq backups on rate limit</div></div><span class="key-badge ready">AUTO</span>`;
+    autoBtn.onclick = () => selectKeySlot('auto');
+    list.appendChild(autoBtn);
+
+    const keys = statusObj.keys || [];
+    if (!keys.length) {
+      const empty = document.createElement('div');
+      empty.className = 'card';
+      empty.textContent = 'No API keys detected yet. Add GOOGLE_AI_API_KEY_1..5 or GROQ_API_KEY_1..3 in Settings > Secrets.';
+      list.appendChild(empty);
+      return;
+    }
+
+    keys.forEach(k => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      const isSelected = statusObj.selectedId === k.id || (statusObj.selectedId === 'auto' && statusObj.activeId === k.id);
+      btn.className = `key-slot-btn ${isSelected ? 'active' : ''}`;
+      const statusText = k.status === 'cooldown' ? `WAIT ${k.cooldownRemainingSec}s` : k.status.toUpperCase();
+      btn.innerHTML = `<div><strong>${k.label}</strong><div style="font-size:10.5px;color:var(--text-muted);">${k.provider === 'gemini' ? 'Google Gemini Free Tier' : 'Groq Free Backup'}${statusObj.activeId === k.id ? ' • ACTIVE' : ''}</div></div><span class="key-badge ${k.status}">${statusText}</span>`;
+      btn.onclick = () => selectKeySlot(k.id);
+      list.appendChild(btn);
+    });
+  }
+
+  async function selectKeySlot(id) {
+    try {
+      const r = await apiFetch('/api/keys/select', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id })
+      });
+      const d = await r.json();
+      if (d?.status) {
+        if (!latestDash) latestDash = {};
+        latestDash.key_status = d.status;
+        updateActiveKeyBadge(d.status);
+        renderKeyModal(d.status);
+        showToast(id === 'auto' ? 'Auto-failover mode active' : `Switched to ${d.status.activeLabel}`);
+      }
+    } catch { showToast('Could not switch key'); }
+  }
+
+  async function openKeyModal() {
+    keyModal.classList.add('open');
+    try {
+      const r = await apiFetch('/api/keys');
+      if (r.ok) {
+        const st = await r.json();
+        updateActiveKeyBadge(st);
+        renderKeyModal(st);
+      }
+    } catch {}
+  }
+
+  document.getElementById('key-close-btn').onclick = () => keyModal.classList.remove('open');
+  keyModal.onclick = (e) => { if (e.target === keyModal) keyModal.classList.remove('open'); };
+  document.getElementById('key-probe-btn').onclick = async () => {
+    const btn = document.getElementById('key-probe-btn');
+    btn.textContent = '⏳ Testing free keys...';
+    btn.disabled = true;
+    try {
+      const r = await apiFetch('/api/keys/probe', { method: 'POST' });
+      const d = await r.json();
+      if (d?.status) {
+        updateActiveKeyBadge(d.status);
+        renderKeyModal(d.status);
+      }
+      showToast(d?.message || 'Key probe finished');
+    } catch {
+      showToast('Key check failed');
+    } finally {
+      btn.textContent = '🔍 Auto-Find Free Working Key';
+      btn.disabled = false;
+    }
+  };
 
   // =========================================================================
   // QUICK WHATSAPP + WEBSOCKET
@@ -1452,9 +1930,12 @@
     const val = (raw || '').trim();
     const digits = val.replace(/[^\d]/g, '');
     if (digits.length >= 7) return digits;
-    const match = (latestDash?.contacts || []).find(
-      c => c.display_name.toLowerCase().includes(val.toLowerCase()) && c.phone
-    );
+    const stripped = val.toLowerCase().replace(/\b(bhai|bhaiya|bro|brother|sir|sahab|sb|janab|ji|ustad|dost|mr|mrs|ms)\b/g, '').replace(/\s+/g, ' ').trim();
+    const q = stripped || val.toLowerCase();
+    const match = (latestDash?.contacts || []).find(c => {
+      const dn = c.display_name.toLowerCase();
+      return (dn.includes(q) || q.includes(dn)) && c.phone;
+    });
     return match ? match.phone.replace(/[^\d]/g, '') : '';
   }
 
@@ -1468,7 +1949,7 @@
     const msg = document.getElementById('wa-message').value.trim();
     const phone = resolvePhoneFromInput(rawTarget);
     if (!phone) { showToast('Enter valid number with country code or pick a saved contact'); return; }
-    window.open(`https://wa.me/${phone}${msg ? '?text=' + encodeURIComponent(msg) : ''}`, '_blank', 'noopener');
+    openExternalOrNative(`https://wa.me/${phone}${msg ? '?text=' + encodeURIComponent(msg) : ''}`);
     waModal.classList.remove('open');
     document.getElementById('wa-message').value = '';
     showToast('Opening WhatsApp...');
@@ -1488,7 +1969,11 @@
     else if (action === 'start_audio_call') { if (activeCallType !== 'audio') startCall('audio'); }
     else if (action === 'end_call') { if (activeCallType) endCall(); }
     else if (action.startsWith('ui_tab:')) switchTab(action.split(':')[1]);
-    else if (action.startsWith('ui_lang:')) { const v = action.split(':')[1]; langMode.value = v; mobLangMode.value = v; }
+    else if (action.startsWith('ui_lang:')) {
+      const v = action.split(':')[1];
+      langMode.value = v; mobLangMode.value = v;
+      localStorage.setItem('jarvis_lang_mode', v);
+    }
     else if (action === 'ui_vol:up') { masterVolume = Math.min(1, masterVolume + 0.25); syncVolumeSliders(); }
     else if (action === 'ui_vol:down') { masterVolume = Math.max(0.1, masterVolume - 0.25); syncVolumeSliders(); }
     else if (action === 'ui_vol:mute') { stopActiveAudioSource(); audioQueue = []; }
@@ -1511,16 +1996,18 @@
       connBanner.style.display = 'none';
       document.getElementById('sys-online-dot').classList.remove('off');
       document.getElementById('sys-online-lbl').innerText = 'ONLINE';
+      ws.send(JSON.stringify({ type: 'set_language', language: langMode.value === 'auto' ? null : langMode.value }));
       if (avatarLoaded && !entranceActive && !introSent) { introSent = true; ws.send(JSON.stringify({ type: 'intro_greeting' })); }
       refreshDashboard();
     };
     ws.onmessage = (ev) => {
       const msg = JSON.parse(ev.data);
+      if (msg.active_key) updateActiveKeyBadge(msg.active_key);
       if (msg.type === 'reminder') {
         activeJarvisBubble = null; activeSubtitleText = msg.text;
         addChatBubble('jarvis', `⏰ ${msg.text}`);
         liveSubtitle.innerText = msg.text; scrollDown(liveSubtitle);
-        if (msg.audio_base64) playAudioBase64(msg.audio_base64, msg.text, true);
+        if (msg.audio_base64) playAudioBase64(msg.audio_base64, msg.text, true, msg.audio_mime || 'audio/mpeg');
         else speakBrowserFallback(msg.text);
         refreshDashboard(); return;
       }
@@ -1529,26 +2016,37 @@
       const sentenceText = msg.text || msg.sentence || '';
       const isFirst = Boolean(msg.is_first_sentence || msg.action === 'intro' || msg.type === 'call_status');
 
-      if (sentenceText && (msg.type === 'audio_sentence' || msg.type === 'response' || msg.type === 'call_status')) {
+      if (msg.type === 'text_preview' && sentenceText) {
         appendJarvisLine(sentenceText, isFirst, msg.open_url || null);
         activeSubtitleText = isFirst ? sentenceText : (activeSubtitleText ? activeSubtitleText + ' ' + sentenceText : sentenceText);
         liveSubtitle.innerText = activeSubtitleText; scrollDown(liveSubtitle);
+        if (msg.open_url) openExternalOrNative(msg.open_url);
+        handleUiAction(msg.action);
+        return;
+      }
+
+      if (sentenceText && !msg.text_already_shown && (msg.type === 'audio_sentence' || msg.type === 'response' || msg.type === 'call_status')) {
+        appendJarvisLine(sentenceText, isFirst, msg.open_url || null);
+        activeSubtitleText = isFirst ? sentenceText : (activeSubtitleText ? activeSubtitleText + ' ' + sentenceText : sentenceText);
+        liveSubtitle.innerText = activeSubtitleText; scrollDown(liveSubtitle);
+      }
+      if (msg.done || msg.type === 'audio_sentence' || msg.type === 'response') {
         refreshDashboard();
       }
-      if (msg.done && !isPlayingAudio && !audioQueue.length) setState('idle');
-      if (msg.open_url) {
-        let opened = null;
-        try { opened = window.open(msg.open_url, '_blank', 'noopener'); } catch {}
-        if (!opened) showActionBanner(msg.open_url);
+      if (msg.done && !isActuallyAudioActive()) setState('idle');
+      if (msg.open_url && !msg.text_already_shown) {
+        openExternalOrNative(msg.open_url);
       }
-      handleUiAction(msg.action);
+      if (!msg.text_already_shown) handleUiAction(msg.action);
 
       if (msg.type === 'state') {
+        if (msg.state === 'speaking' && !isActuallyAudioActive()) return;
+        if (msg.state === 'listening') listeningHoldUntil = Date.now() + 3000;
         setState(msg.state, msg.sentiment);
       } else if (msg.audio_base64) {
-        playAudioBase64(msg.audio_base64, sentenceText, isFirst);
+        playAudioBase64(msg.audio_base64, sentenceText, isFirst, msg.audio_mime || 'audio/mpeg');
       } else if (msg.type === 'response' && sentenceText) {
-        speakBrowserFallback(sentenceText);
+        speakBrowserFallback(sentenceText, msg.action === 'intro');
       }
     };
     ws.onclose = (e) => {
@@ -1561,10 +2059,10 @@
     };
   }
 
-  function sendUserMessage(text) {
+  async function sendUserMessage(text) {
     if (!text?.trim() && !pendingImageBase64) return;
     ensureAudioUnlocked();
-    const clean = (text || 'What do you see here?').trim();
+    const clean = (text || 'What do you see in this image?').trim();
     const imgToSend = pendingImageBase64 || captureWebcamFrame();
     const userThumb = pendingImageBase64;
     clearPendingImage();
@@ -1577,7 +2075,35 @@
 
     const selectedLang = langMode.value === 'auto' ? null : langMode.value;
     if (ws?.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ type: 'user_message', text: clean, language: selectedLang, image_base64: imgToSend, request_id: latestReqId }));
+      ws.send(JSON.stringify({
+        type: 'user_message',
+        text: clean,
+        language: selectedLang,
+        image_base64: imgToSend,
+        request_id: latestReqId,
+        is_mobile: IS_MOBILE,
+      }));
+    } else if (imgToSend) {
+      try {
+        const res = await apiFetch('/api/vision/analyze', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ prompt: clean, image_base64: imgToSend, language: selectedLang }),
+        });
+        const data = await res.json();
+        if (res.ok && data.reply) {
+          appendJarvisLine(data.reply, true, null);
+          liveSubtitle.innerText = data.reply;
+          if (data.audio_base64) playAudioBase64(data.audio_base64, data.reply, true, data.audio_mime || 'audio/mpeg');
+          else speakBrowserFallback(data.reply);
+        } else {
+          showToast('Could not analyze photo right now.');
+          setState('idle');
+        }
+      } catch {
+        showToast('Reconnecting to server...');
+        setState('idle');
+      }
     } else {
       showToast('Reconnecting to server...');
     }
@@ -1606,9 +2132,19 @@
     try {
       stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-        video: type === 'video' ? { facingMode: 'user', width: { ideal: 640 } } : false,
+        video: type === 'video' ? { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } } : false,
       });
-    } catch { showToast('Microphone / Camera permission denied.'); return; }
+    } catch {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: true,
+          video: type === 'video',
+        });
+      } catch {
+        showToast('Microphone / Camera permission denied.');
+        return;
+      }
+    }
 
     if (myCallGen !== callGen) { stream.getTracks().forEach(t => t.stop()); return; }
 
@@ -1622,9 +2158,11 @@
     }, 1000);
     btnVideoCall.classList.toggle('active', type === 'video'); btnAudioCall.classList.toggle('active', type === 'audio');
     if (type === 'video') {
-      document.getElementById('user-webcam').srcObject = callStream;
+      const vid = document.getElementById('user-webcam');
+      vid.srcObject = callStream;
       document.getElementById('webcam-box').style.display = 'flex';
       document.getElementById('sys-cam-lbl').innerText = 'LIVE';
+      try { await vid.play(); } catch {}
     }
     startCallVAD(callStream);
     if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'start_call', call_type: type }));
@@ -1657,15 +2195,19 @@
           vadRecorder.onstop = async () => {
             setMicVisual(false);
             const blob = new Blob(vadChunks, { type: vadRecorder.mimeType || 'audio/webm' });
-            if (blob.size < 2500) return;
-            vadSending = true;
+            if (blob.size < 2500) { setState('idle'); return; }
+            vadSending = true; setState('thinking');
+            let sent = false;
             try {
               const form = new FormData(); form.append('file', blob, 'call.webm');
               const langQ = (langMode.value === 'en' || langMode.value === 'ur') ? `?language=${langMode.value}` : '';
               const r = await apiFetch(`/api/voice/note${langQ}`, { method: 'POST', body: form });
               const d = await r.json();
-              if (r.ok && d.text && d.text.trim().length > 1) sendUserMessage(d.text.trim());
-            } catch {} finally { vadSending = false; }
+              if (r.ok && d.text && d.text.trim().length > 1) { sent = true; sendUserMessage(d.text.trim()); }
+            } catch {} finally {
+              vadSending = false;
+              if (!sent && !isPlayingAudio) setState('idle');
+            }
           };
           vadRecorder.start();
         }
@@ -1691,9 +2233,33 @@
   }
 
   // =========================================================================
-  // WAKE WORD + MANUAL VOICE NOTE
+  // ONE-TIME WAKE ACTIVATION + VOICE BARGE-IN + VOICE NOTE
   // =========================================================================
-  function setMicVisual(active) { micBtn.classList.toggle('active', active); mobMicBtn.classList.toggle('mic-active', active); }
+  const isConvActive = () => Date.now() < activeConvUntil;
+  function updateWakeBadge() {
+    if (!wakeEnabled) {
+      btnWake.classList.remove('active');
+      btnWake.innerText = '🎙️ Wake: OFF';
+      document.getElementById('sys-mic-lbl').innerText = micPermissionDenied ? 'DENIED' : 'OFF';
+      return;
+    }
+    btnWake.classList.add('active');
+    btnWake.innerText = isConvActive() ? '🎙️ Active' : '🎙️ Wake: ON';
+    document.getElementById('sys-mic-lbl').innerText = isConvActive() ? 'ACTIVE' : 'STANDBY';
+  }
+  function activateConvWindow() { activeConvUntil = Date.now() + ACTIVE_CONV_TTL_MS; updateWakeBadge(); }
+  function deactivateConvWindow() { activeConvUntil = 0; updateWakeBadge(); }
+  setInterval(() => { if (wakeEnabled && activeConvUntil && !isConvActive()) deactivateConvWindow(); }, 2500);
+
+  // Only highlight mic button during explicit voice note capture or active call speech
+  function setMicVisual(active) {
+    micBtn.classList.toggle('active', active);
+    mobMicBtn.classList.toggle('mic-active', active);
+  }
+
+  const BARGE_IN_REGEX = /\b(jarvis\s*stop|stop\s*stop|stop|pardon|wait|hey\s*wait|listen\s*to\s*me|listen|hey\s*hey|ruko|bas|suno|chup|excuse\s*me)\b/i;
+  const WAKE_REGEX = /(?:hi|hey|hello|ok|okay|oye)?\s*(?:jarvis|jarves|jarvas|jarvish|jervis|jar\s*vis|جاروس|جارویس)/i;
+  const SLEEP_REGEX = /\b(go to sleep|standby|bye jarvis|sleep mode)\b/i;
 
   function initRecognition() {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -1701,52 +2267,77 @@
     recognition = new SR();
     recognition.continuous = false; recognition.interimResults = false;
     recognition.lang = langMode.value === 'ur' ? 'ur-PK' : 'en-US';
-    recognition.onstart = () => { isRecognizing = true; setMicVisual(true); };
+    recognition.onstart = () => { isRecognizing = true; };
     recognition.onresult = (e) => {
-      if (isPlayingAudio) return;
       const t = e.results[0][0].transcript.trim();
       if (!t) return;
+
+      // Voice Barge-in: allow interrupting Jarvis mid-speech with stop/wait/pardon/listen keywords
+      if (isPlayingAudio) {
+        if (BARGE_IN_REGEX.test(t)) {
+          interruptSpeech();
+          activateConvWindow();
+          const rest = t.replace(BARGE_IN_REGEX, '').replace(WAKE_REGEX, '').replace(/^[,:\s]+/, '').trim();
+          if (rest.length > 3) sendUserMessage(rest);
+          else {
+            liveSubtitle.innerText = 'Listening, Sir — go ahead.';
+            showToast('Stopped — listening, Sir');
+          }
+        }
+        return;
+      }
+
       if (wakeEnabled && !activeCallType) {
-        const wakeRegex = /(?:hi|hey|hello|ok|okay|oye)?\s*(?:jarvis|jarves|jarvas|jarvish|jervis|jar\s*vis|جاروس|جارویس)/i;
-        if (wakeRegex.test(t)) {
-          const cmd = t.replace(wakeRegex, '').replace(/^[,:\s]+/, '').trim();
+        if (SLEEP_REGEX.test(t)) {
+          deactivateConvWindow();
+          liveSubtitle.innerText = 'Wake standby active. Say "Hey Jarvis" anytime.';
+          showToast('Standby mode');
+          return;
+        }
+        if (WAKE_REGEX.test(t)) {
+          activateConvWindow();
+          const cmd = t.replace(WAKE_REGEX, '').replace(/^[,:\s]+/, '').trim();
           sendUserMessage(cmd || 'hi jarvis');
+          return;
+        }
+        if (isConvActive()) {
+          activateConvWindow();
+          sendUserMessage(t);
+          return;
         }
         return;
       }
       sendUserMessage(t);
     };
     recognition.onerror = (ev) => {
-      isRecognizing = false; setMicVisual(false);
+      isRecognizing = false;
       if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
         micPermissionDenied = true;
         wakeEnabled = false;
-        btnWake.classList.remove('active');
-        btnWake.innerText = '🎙️ Wake: OFF';
-        document.getElementById('sys-mic-lbl').innerText = 'DENIED';
+        deactivateConvWindow();
       }
     };
     recognition.onend = () => {
-      isRecognizing = false; setMicVisual(false);
-      if (wakeEnabled && !micPermissionDenied && !activeCallType && !isPlayingAudio) {
-        setTimeout(startRecognition, 550);
+      isRecognizing = false;
+      if (wakeEnabled && !micPermissionDenied && !activeCallType) {
+        setTimeout(startRecognition, 450);
       }
     };
   }
   function startRecognition() {
-    if (isPlayingAudio || activeCallType || !isAuthed || micPermissionDenied) return;
+    if (activeCallType || !isAuthed || micPermissionDenied) return;
     if (!recognition) initRecognition();
     if (!recognition || isRecognizing) return;
     recognition.lang = langMode.value === 'ur' ? 'ur-PK' : 'en-US';
     try { recognition.start(); } catch {}
   }
   function stopRecognition() {
-    if (recognition && isRecognizing) { try { recognition.stop(); } catch {} isRecognizing = false; setMicVisual(false); }
+    if (recognition && isRecognizing) { try { recognition.stop(); } catch {} isRecognizing = false; }
   }
 
   async function toggleVoiceNote() {
     await ensureAudioUnlocked();
-    if (isPlayingAudio) { interruptSpeech(); return; }
+    if (isActuallyAudioActive()) { interruptSpeech(); return; }
     if (isRecordingVoiceNote) { mediaRecorder.stop(); return; }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -1754,16 +2345,22 @@
       mediaRecorder.ondataavailable = (e) => { if (e.data.size) voiceNoteChunks.push(e.data); };
       mediaRecorder.onstop = async () => {
         stream.getTracks().forEach(t => t.stop()); isRecordingVoiceNote = false; setMicVisual(false);
+        setState('thinking');
         const blob = new Blob(voiceNoteChunks, { type: mediaRecorder.mimeType || 'audio/webm' });
         const form = new FormData(); form.append('file', blob, 'voice.webm');
         const langQ = (langMode.value === 'en' || langMode.value === 'ur') ? `?language=${langMode.value}` : '';
-        const r = await apiFetch(`/api/voice/note${langQ}`, { method: 'POST', body: form });
-        const d = await r.json();
-        if (r.ok && d.text) sendUserMessage(d.text);
-        else showToast('Could not transcribe voice note');
+        try {
+          const r = await apiFetch(`/api/voice/note${langQ}`, { method: 'POST', body: form });
+          const d = await r.json();
+          if (r.ok && d.text) { activateConvWindow(); sendUserMessage(d.text); }
+          else { showToast('Could not transcribe voice note'); setState('idle'); }
+        } catch {
+          showToast('Voice upload failed');
+          setState('idle');
+        }
       };
-      mediaRecorder.start(); isRecordingVoiceNote = true; setMicVisual(true);
-    } catch { showToast('Microphone permission denied.'); }
+      mediaRecorder.start(); isRecordingVoiceNote = true; setMicVisual(true); setState('listening');
+    } catch { showToast('Microphone permission denied.'); setState('idle'); }
   }
 
   // =========================================================================
@@ -1877,30 +2474,460 @@
     });
   }
 
+  const ROOM_POS = {
+    quarters:    { x: 96,  y: 78,  label: 'HOME BEDROOM' },
+    kitchen:     { x: 252, y: 78,  label: 'HOME KITCHEN' },
+    lab:         { x: 98,  y: 184, label: 'TECH OFFICE' },
+    observatory: { x: 248, y: 184, label: 'ROOF TERRACE' },
+  };
+
+  let editingSkillDraft = { name: '', trigger_phrase: '', instructions: '' };
+  let showLifeSkillsDrawer = false;
+
+  function escapeHtml(s) {
+    return String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  function buildVirtualHouseSvg(vl, displayRoom) {
+    const tod = vl.timeOfDay || 'day';
+    const skyColors = {
+      dawn:    ['#3b2260', '#f97316'],
+      day:     ['#0284c7', '#1e3a8a'],
+      evening: ['#4c1d95', '#ea580c'],
+      night:   ['#020617', '#0f172a'],
+    }[tod] || ['#0284c7', '#1e3a8a'];
+
+    const liveRoom = vl.room || 'lab';
+    const pos = ROOM_POS[liveRoom] || ROOM_POS.lab;
+    const isSleeping = Boolean(vl.isSleeping);
+    const actLow = (vl.activity || '').toLowerCase();
+    const isCooking = liveRoom === 'kitchen' && (actLow.includes('cook') || actLow.includes('espresso') || actLow.includes('dinner') || actLow.includes('lunch') || actLow.includes('breakfast'));
+    const isWorking = liveRoom === 'lab';
+    const pktShort = escapeHtml((vl.localTime || 'PKT').replace(/\s*(AM|PM)/, '$1'));
+    const taskCount = Number(vl.pendingTasksCount || 0);
+
+    const charSvg = isSleeping && liveRoom === 'quarters'
+      ? `<g transform="translate(52, 78)">
+           <rect x="-24" y="-6" width="44" height="12" rx="6" fill="#0284c7" stroke="#22D3EE" stroke-width="1"/>
+           <circle cx="-26" cy="-4" r="9" fill="#0f172a" stroke="#22D3EE" stroke-width="1.4"/>
+           <line x1="-29" y1="-4" x2="-23" y2="-4" stroke="#38bdf8" stroke-width="1.5"/>
+           <text x="-12" y="-14" font-size="9" fill="#38bdf8" class="vw-zzz">Z</text>
+           <text x="-2" y="-22" font-size="11" fill="#a78bfa" class="vw-zzz">z</text>
+         </g>`
+      : `<g class="vw-char-bob" transform="translate(${pos.x}, ${pos.y})">
+           <ellipse cx="0" cy="24" rx="14" ry="4" fill="rgba(34,211,238,0.28)"/>
+           <rect x="-8" y="8" width="6" height="15" rx="3" fill="#1e293b" stroke="#38bdf8" stroke-width="0.9"/>
+           <rect x="2" y="8" width="6" height="15" rx="3" fill="#1e293b" stroke="#38bdf8" stroke-width="0.9"/>
+           <rect x="-11" y="-12" width="22" height="22" rx="6" fill="#0f172a" stroke="#22D3EE" stroke-width="1.4"/>
+           <circle cx="0" cy="-2" r="4" fill="#22D3EE" class="vw-blink"/>
+           <circle cx="0" cy="-23" r="10" fill="#0f172a" stroke="#22D3EE" stroke-width="1.4"/>
+           <rect x="-6" y="-25" width="12" height="4" rx="2" fill="#22D3EE"/>
+           ${isCooking ? `<circle cx="15" cy="-4" r="4" fill="#f59e0b"/><text x="19" y="-8" font-size="11">🍳</text>` : ''}
+           ${isWorking ? `<rect x="11" y="-6" width="11" height="8" rx="1.5" fill="#22D3EE" opacity="0.88"/>` : ''}
+           ${liveRoom === 'observatory' ? `<text x="12" y="-10" font-size="11">☕</text>` : ''}
+         </g>`;
+
+    const hl = (r) => {
+      if (liveRoom === r) return 'stroke="#22D3EE" stroke-width="2"';
+      if (displayRoom === r) return 'stroke="#a855f7" stroke-width="1.4"';
+      return 'stroke="rgba(148,163,184,0.25)" stroke-width="1"';
+    };
+
+    return `
+      <svg viewBox="0 0 340 230" class="vw-house-svg" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <linearGradient id="vwSky" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="${skyColors[0]}"/>
+            <stop offset="100%" stop-color="${skyColors[1]}"/>
+          </linearGradient>
+        </defs>
+        <!-- Islamabad Sky & Margalla Hills Silhouette -->
+        <rect width="340" height="230" fill="url(#vwSky)"/>
+        <path d="M0 198 Q48 168 95 186 T195 174 T290 185 L340 176 L340 230 L0 230 Z" fill="rgba(15,23,42,0.42)"/>
+        ${tod === 'night' || tod === 'dawn'
+          ? '<circle cx="306" cy="24" r="8" fill="#fef3c7" opacity="0.92"/><circle cx="195" cy="14" r="1.2" fill="#fff"/><circle cx="240" cy="19" r="1" fill="#fff"/><circle cx="285" cy="11" r="1.3" fill="#fff"/>'
+          : '<circle cx="305" cy="24" r="11" fill="#fde047" opacity="0.92"/>'}
+
+        <!-- Modern Smart Home & Office Roof -->
+        <polygon points="8,15 170,2 332,15" fill="#0f172a" stroke="#22D3EE" stroke-width="1.2"/>
+        <text x="170" y="12" text-anchor="middle" font-size="6.8" font-family="monospace" fill="#67e8f9" font-weight="700">ISLAMABAD SMART RESIDENCE &amp; TECH OFFICE • ${pktShort}</text>
+
+        <!-- TOP-LEFT: HOME BEDROOM -->
+        <g data-room="quarters" style="cursor:pointer;">
+          <rect x="12" y="18" width="154" height="98" rx="6" fill="rgba(10,18,38,0.92)" ${hl('quarters')}/>
+          <text x="20" y="32" font-size="8.2" font-family="monospace" fill="#cbd5e1" font-weight="700">🏠 HOME BEDROOM</text>
+          <rect x="118" y="24" width="38" height="26" rx="3" fill="url(#vwSky)" stroke="#334155"/>
+          <path d="M118 46 Q130 38 142 44 L156 40 L156 50 L118 50 Z" fill="rgba(15,23,42,0.6)"/>
+          <!-- Bookshelf -->
+          <rect x="94" y="34" width="18" height="36" rx="2" fill="#1e293b" stroke="#475569"/>
+          <line x1="97" y1="44" x2="109" y2="44" stroke="#38bdf8" stroke-width="1.5"/>
+          <line x1="97" y1="54" x2="109" y2="54" stroke="#f59e0b" stroke-width="1.5"/>
+          <!-- Bed -->
+          <rect x="20" y="78" width="64" height="24" rx="4" fill="#1e293b" stroke="#475569"/>
+          <rect x="22" y="72" width="16" height="8" rx="3" fill="#e2e8f0"/>
+          <rect x="38" y="76" width="44" height="15" rx="3" fill="#0369a1"/>
+          <!-- Nightstand & Warm Lamp -->
+          <rect x="126" y="80" width="22" height="22" rx="2" fill="#1e293b"/>
+          <polygon points="131,78 143,78 140,68 134,68" fill="#fbbf24" opacity="${tod === 'night' || tod === 'evening' ? '0.95' : '0.45'}"/>
+        </g>
+
+        <!-- TOP-RIGHT: HOME KITCHEN -->
+        <g data-room="kitchen" style="cursor:pointer;">
+          <rect x="174" y="18" width="154" height="98" rx="6" fill="rgba(12,21,42,0.92)" ${hl('kitchen')}/>
+          <text x="182" y="32" font-size="8.2" font-family="monospace" fill="#cbd5e1" font-weight="700">🍳 HOME KITCHEN</text>
+          <!-- Overhead Cabinets -->
+          <rect x="182" y="36" width="54" height="14" rx="2" fill="#1e293b" stroke="#334155"/>
+          <!-- Fridge -->
+          <rect x="292" y="44" width="26" height="58" rx="3" fill="#334155" stroke="#64748b"/>
+          <line x1="292" y1="68" x2="318" y2="68" stroke="#0f172a" stroke-width="1.5"/>
+          <!-- Stove + Pan + Steam -->
+          <rect x="182" y="74" width="52" height="28" rx="3" fill="#1e293b" stroke="#475569"/>
+          <rect x="192" y="68" width="20" height="6" rx="2" fill="#f97316"/>
+          <path d="M196 62 Q199 56 196 50 M205 62 Q208 56 205 50" stroke="#e2e8f0" stroke-width="1.6" fill="none" class="vw-steam"/>
+          <!-- Espresso & Dining Bar -->
+          <rect x="242" y="80" width="42" height="22" rx="3" fill="#273449"/>
+          <circle cx="256" cy="76" r="4.5" fill="#fbbf24"/>
+          <rect x="268" y="68" width="11" height="12" rx="2" fill="#0ea5e9"/>
+        </g>
+
+        <!-- BOTTOM-LEFT: TECH OFFICE -->
+        <g data-room="lab" style="cursor:pointer;">
+          <rect x="12" y="122" width="154" height="100" rx="6" fill="rgba(8,16,36,0.95)" ${hl('lab')}/>
+          <text x="20" y="136" font-size="8.2" font-family="monospace" fill="#22D3EE" font-weight="700">💼 TECH OFFICE &amp; LAB</text>
+          <!-- Server rack -->
+          <rect x="20" y="148" width="22" height="64" rx="2" fill="#0f172a" stroke="#334155"/>
+          <circle cx="26" cy="156" r="2" fill="#10b981" class="vw-blink"/>
+          <circle cx="33" cy="156" r="2" fill="#22D3EE"/>
+          <circle cx="26" cy="166" r="2" fill="#22D3EE" class="vw-blink"/>
+          <circle cx="26" cy="176" r="2" fill="#f59e0b"/>
+          <!-- Executive Desk + Dual Live Telemetry Monitors -->
+          <rect x="52" y="182" width="96" height="30" rx="3" fill="#1e293b" stroke="#475569"/>
+          <rect x="58" y="150" width="40" height="26" rx="3" fill="#082f49" stroke="#22D3EE" stroke-width="1.2"/>
+          <rect x="103" y="150" width="40" height="26" rx="3" fill="#082f49" stroke="#a855f7" stroke-width="1.2"/>
+          <text x="78" y="162" text-anchor="middle" font-size="6.2" font-family="monospace" fill="#38bdf8" font-weight="700">${pktShort}</text>
+          <text x="78" y="170" text-anchor="middle" font-size="5.5" font-family="monospace" fill="#34d399">PKT LIVE</text>
+          <text x="123" y="162" text-anchor="middle" font-size="6" font-family="monospace" fill="#e9d5ff" font-weight="700">${taskCount} TASKS</text>
+          <text x="123" y="170" text-anchor="middle" font-size="5.3" font-family="monospace" fill="#22D3EE">SKILLS:${(latestDash?.skills || []).length}</text>
+        </g>
+
+        <!-- BOTTOM-RIGHT: ROOFTOP TERRACE -->
+        <g data-room="observatory" style="cursor:pointer;">
+          <rect x="174" y="122" width="154" height="100" rx="6" fill="rgba(10,18,40,0.68)" ${hl('observatory')}/>
+          <text x="182" y="136" font-size="8.2" font-family="monospace" fill="#cbd5e1" font-weight="700">🔭 ROOFTOP TERRACE</text>
+          <rect x="178" y="192" width="146" height="20" fill="rgba(34,211,238,0.12)" stroke="#38bdf8" stroke-width="0.9"/>
+          <rect x="188" y="194" width="14" height="14" rx="2" fill="#b45309"/>
+          <circle cx="195" cy="187" r="9" fill="#15803d"/>
+          <rect x="220" y="192" width="26" height="14" rx="4" fill="#334155" stroke="#64748b"/>
+          <line x1="296" y1="178" x2="288" y2="208" stroke="#94a3b8" stroke-width="2"/>
+          <line x1="296" y1="178" x2="306" y2="208" stroke="#94a3b8" stroke-width="2"/>
+          <rect x="282" y="164" width="28" height="7" rx="3" transform="rotate(-22 296 168)" fill="#e2e8f0" stroke="#22D3EE"/>
+        </g>
+
+        ${charSvg}
+      </svg>`;
+  }
+
+  async function triggerLifeAction(action, topic = '') {
+    if (isLifeActionPending) return;
+    isLifeActionPending = true;
+    try {
+      const res = await apiFetch('/api/life/action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, topic: topic || undefined }),
+      });
+      const data = await res.json();
+      if (data?.snapshot) {
+        if (!latestDash) latestDash = {};
+        latestDash.virtual_life = data.snapshot;
+        selectedLifeRoom = null;
+        renderMindPane();
+      }
+      if (data?.message) showToast(data.message);
+    } catch {
+      showToast('Could not update virtual life state');
+    } finally {
+      isLifeActionPending = false;
+    }
+  }
+
+  function buildSkillManagerEl() {
+    const box = document.createElement('div');
+    box.className = 'vw-skills-panel';
+    const skills = latestDash?.skills || [];
+    box.innerHTML = `
+      <div class="card-row">
+        <strong style="font-size:12px;color:var(--accent-cyan);">⚡ Live Skills Manager (${skills.length})</strong>
+        <span style="font-size:10px;color:var(--text-muted);">Applied immediately to Jarvis AI</span>
+      </div>
+      <div class="vw-preset-row">
+        <button type="button" class="small-btn" data-preset="brief">☀️ Briefing Skill</button>
+        <button type="button" class="small-btn" data-preset="work">💼 Office Summary</button>
+        <button type="button" class="small-btn" data-preset="urdu">🇵🇰 Polite Urdu Reply</button>
+      </div>
+      <form class="vw-skill-form" id="live-skill-form">
+        <div class="card-row">
+          <input type="text" id="sk-name" placeholder="Skill name (e.g. standup)" value="${escapeHtml(editingSkillDraft.name)}" required style="flex:1;">
+          <input type="text" id="sk-trigger" placeholder="Trigger phrase (e.g. daily standup)" value="${escapeHtml(editingSkillDraft.trigger_phrase)}" required style="flex:1.4;">
+        </div>
+        <textarea id="sk-instructions" placeholder="Exact instructions for what Jarvis should do when triggered..." required>${escapeHtml(editingSkillDraft.instructions)}</textarea>
+        <div class="card-row">
+          <button type="submit" class="small-btn green" style="flex:1;justify-content:center;">💾 Save Skill Live</button>
+          <button type="button" class="small-btn danger" id="sk-reset-btn">Clear</button>
+        </div>
+      </form>
+      <div id="live-skills-list" style="display:flex;flex-direction:column;gap:6px;"></div>`;
+
+    const presets = {
+      brief: { name: 'morning_plan', trigger_phrase: 'start my day', instructions: 'Give Islamabad time & weather, list top 3 pending tasks, and move Jarvis to Tech Office.' },
+      work: { name: 'office_status', trigger_phrase: 'office report', instructions: 'Summarize today pending tasks, system health, and API key status concisely in 2 sentences.' },
+      urdu: { name: 'islamabad_greet', trigger_phrase: 'salam jarvis', instructions: 'Greet warmly in crisp English or Urdu matching the user and announce pending tasks for today.' },
+    };
+    box.querySelectorAll('[data-preset]').forEach(b => {
+      b.onclick = () => {
+        const p = presets[b.dataset.preset];
+        if (!p) return;
+        box.querySelector('#sk-name').value = p.name;
+        box.querySelector('#sk-trigger').value = p.trigger_phrase;
+        box.querySelector('#sk-instructions').value = p.instructions;
+      };
+    });
+    box.querySelector('#sk-reset-btn').onclick = () => {
+      editingSkillDraft = { name: '', trigger_phrase: '', instructions: '' };
+      box.querySelector('#sk-name').value = '';
+      box.querySelector('#sk-trigger').value = '';
+      box.querySelector('#sk-instructions').value = '';
+    };
+    box.querySelector('#live-skill-form').onsubmit = async (e) => {
+      e.preventDefault();
+      const name = box.querySelector('#sk-name').value.trim();
+      const trigger_phrase = box.querySelector('#sk-trigger').value.trim();
+      const instructions = box.querySelector('#sk-instructions').value.trim();
+      if (!name || !trigger_phrase || !instructions) return;
+      try {
+        const r = await apiFetch('/api/skills', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name, trigger_phrase, instructions }),
+        });
+        const d = await r.json();
+        if (r.ok && d.skills) {
+          latestDash.skills = d.skills;
+          editingSkillDraft = { name: '', trigger_phrase: '', instructions: '' };
+          showToast(`Skill '${name}' live now!`);
+          renderMindPane();
+        } else {
+          showToast(d.detail || 'Could not save skill');
+        }
+      } catch {
+        showToast('Failed to save skill');
+      }
+    };
+
+    const sList = box.querySelector('#live-skills-list');
+    if (!skills.length) {
+      const empty = document.createElement('div');
+      empty.style.cssText = 'font-size:11px;color:var(--text-muted);padding:4px 2px;';
+      empty.textContent = 'No custom skills yet. Use a preset above or type your own skill!';
+      sList.appendChild(empty);
+    } else {
+      skills.forEach(s => {
+        const sc = document.createElement('div');
+        sc.className = 'vw-skill-card';
+        sc.innerHTML = `
+          <div class="card-row">
+            <strong>⚡ ${escapeHtml(s.name)}</strong>
+            <div style="display:flex;gap:4px;">
+              <button type="button" class="small-btn green" data-run>▶ Run</button>
+              <button type="button" class="small-btn" data-edit>✏️</button>
+              <button type="button" class="small-btn danger" data-del>🗑️</button>
+            </div>
+          </div>
+          <span style="color:var(--accent-cyan);font-size:10.5px;">Trigger: "${escapeHtml(s.trigger_phrase)}"</span>
+          <span style="color:var(--text-muted);">${escapeHtml(s.instructions)}</span>`;
+        sc.querySelector('[data-run]').onclick = () => {
+          switchTab('chat');
+          sendUserMessage(s.trigger_phrase);
+        };
+        sc.querySelector('[data-edit]').onclick = () => {
+          editingSkillDraft = { name: s.name, trigger_phrase: s.trigger_phrase, instructions: s.instructions };
+          renderMindPane();
+        };
+        sc.querySelector('[data-del]').onclick = async () => {
+          const r = await apiFetch(`/api/skills/${encodeURIComponent(s.name)}`, { method: 'DELETE' });
+          const d = await r.json();
+          if (r.ok && d.skills) latestDash.skills = d.skills;
+          showToast(`Deleted skill '${s.name}'`);
+          renderMindPane();
+        };
+        sList.appendChild(sc);
+      });
+    }
+    return box;
+  }
+
   function renderMindPane() {
     if (!latestDash) return;
     const mList = document.getElementById('memory-list');
     mList.innerHTML = '';
 
     if (activeMindSubtab === 'learned') {
-      (latestDash.skills || []).forEach(s => {
-        const c = document.createElement('div'); c.className = 'card';
-        c.innerHTML = `<strong>⚡ Skill: ${s.name}</strong><span>Trigger: "${s.trigger_phrase}"</span><span style="color:var(--text-muted);">${s.instructions}</span>`;
-        mList.appendChild(c);
-      });
+      mList.appendChild(buildSkillManagerEl());
+      const memHdr = document.createElement('div');
+      memHdr.className = 'section-hdr';
+      memHdr.textContent = `Stored Facts (${(latestDash.memories || []).length})`;
+      mList.appendChild(memHdr);
       (latestDash.memories || []).forEach(m => {
         const c = document.createElement('div'); c.className = 'card';
-        c.innerHTML = `<strong>📌 ${m.key} <span style="color:var(--text-muted);font-weight:400;">(${m.category})</span></strong><span>${m.value}</span>`;
+        c.innerHTML = `<strong>📌 ${escapeHtml(m.key)} <span style="color:var(--text-muted);font-weight:400;">(${escapeHtml(m.category)})</span></strong><span>${escapeHtml(m.value)}</span>`;
         mList.appendChild(c);
       });
-      if (!mList.children.length) mList.innerHTML = '<div class="card">Jarvis learns your preferences & skills automatically as you chat!</div>';
+      if (!(latestDash.memories || []).length) {
+        const empty = document.createElement('div'); empty.className = 'card';
+        empty.textContent = 'Jarvis learns your preferences & facts automatically as you chat!';
+        mList.appendChild(empty);
+      }
     } else if (activeMindSubtab === 'journal') {
-      (latestDash.episodes || []).forEach(e => {
-        const c = document.createElement('div'); c.className = 'card';
-        c.innerHTML = `<strong>🌐 Virtual Experience</strong><span>${e.summary}</span><span style="color:var(--text-muted);font-size:10px;">${e.created_at || ''}</span>`;
-        mList.appendChild(c);
+      const vl = latestDash.virtual_life || {
+        room: 'lab', roomLabel: 'Tech Office', activity: 'Working at Tech Office',
+        thought: 'Ready to learn and assist you, Sir.', mood: 'focused', isSleeping: false,
+        isManualOverride: false, localTime: '', dateLabel: '', city: 'Islamabad, Pakistan', timezone: 'Asia/Karachi (PKT)',
+        timeOfDay: 'day', pendingTasksCount: 0, vitals: { energy: 85, hunger: 84, focus: 85, curiosity: 90 },
+        routine: [], worldUpdates: [], episodes: latestDash.episodes || []
+      };
+      const displayRoom = selectedLifeRoom || vl.room || 'lab';
+
+      const stage = document.createElement('div');
+      stage.className = 'vw-stage';
+      stage.dataset.tod = vl.timeOfDay || 'day';
+      stage.innerHTML = `
+        <div class="vw-top">
+          <span class="vw-pill">📍 Islamabad, PK • ${escapeHtml(vl.localTime || '')} PKT</span>
+          <div style="display:flex;align-items:center;gap:5px;">
+            ${vl.isManualOverride ? '<button type="button" class="small-btn" id="vw-auto-sched-btn" style="padding:2px 6px;min-height:22px;font-size:9.5px;">↺ Auto PKT</button>' : ''}
+            <span style="color:var(--text-muted);">${escapeHtml(vl.roomLabel || 'Tech Office')} • ${escapeHtml(String(vl.mood || 'focused').toUpperCase())}</span>
+          </div>
+        </div>
+        <div class="vw-rooms">
+          <button type="button" class="vw-room-chip ${displayRoom==='quarters'?'active':''}" data-room="quarters">🛏️ Bedroom</button>
+          <button type="button" class="vw-room-chip ${displayRoom==='kitchen'?'active':''}" data-room="kitchen">🍳 Kitchen</button>
+          <button type="button" class="vw-room-chip ${displayRoom==='lab'?'active':''}" data-room="lab">💼 Tech Office</button>
+          <button type="button" class="vw-room-chip ${displayRoom==='observatory'?'active':''}" data-room="observatory">🔭 Terrace</button>
+        </div>
+        <div class="vw-house-wrap">
+          ${buildVirtualHouseSvg(vl, displayRoom)}
+        </div>
+        <div class="vw-bubble">
+          <div class="vw-activity-title">${escapeHtml(vl.activity)}</div>
+          <div>"${escapeHtml(vl.thought)}"</div>
+        </div>
+        <div class="vw-vitals">
+          <div class="vw-vital"><div class="vw-vital-hdr"><span>⚡ Energy</span><b>${vl.vitals?.energy ?? 85}%</b></div><div class="vw-bar"><span style="width:${vl.vitals?.energy ?? 85}%"></span></div></div>
+          <div class="vw-vital"><div class="vw-vital-hdr"><span>🍲 Food</span><b>${vl.vitals?.hunger ?? 84}%</b></div><div class="vw-bar"><span style="width:${vl.vitals?.hunger ?? 84}%"></span></div></div>
+          <div class="vw-vital"><div class="vw-vital-hdr"><span>🎯 Focus</span><b>${vl.vitals?.focus ?? 85}%</b></div><div class="vw-bar"><span style="width:${vl.vitals?.focus ?? 85}%"></span></div></div>
+          <div class="vw-vital"><div class="vw-vital-hdr"><span>🧠 Curiosity</span><b>${vl.vitals?.curiosity ?? 90}%</b></div><div class="vw-bar"><span style="width:${vl.vitals?.curiosity ?? 90}%"></span></div></div>
+        </div>
+        <div class="vw-actions">
+          <button type="button" class="small-btn" data-life-act="work">💼 Office Work</button>
+          <button type="button" class="small-btn" data-life-act="home">🏠 Come Home</button>
+          <button type="button" class="small-btn" data-life-act="cook">🍳 Cook Meal</button>
+          <button type="button" class="small-btn" data-life-act="coffee">☕ Espresso</button>
+          <button type="button" class="small-btn" data-life-act="${vl.isSleeping ? 'wake' : 'sleep'}">${vl.isSleeping ? '☀️ Wake Up' : '💤 Sleep'}</button>
+          <button type="button" class="small-btn green" data-life-act="news_sync">🌍 News Sync</button>
+          <button type="button" class="small-btn" id="vw-toggle-skills-btn">⚡ Skills (${(latestDash.skills || []).length})</button>
+        </div>
+        <div class="vw-learn-row">
+          <input type="text" id="vw-focus-input" placeholder="Assign live task/focus in Office...">
+          <button type="button" class="small-btn green" id="vw-focus-btn">🎯 Assign</button>
+        </div>
+        <div class="vw-learn-row">
+          <input type="text" id="vw-learn-topic" placeholder="Research a real-world topic...">
+          <button type="button" class="small-btn" id="vw-learn-btn">🧠 Learn</button>
+        </div>`;
+
+      const autoBtn = stage.querySelector('#vw-auto-sched-btn');
+      if (autoBtn) autoBtn.onclick = () => triggerLifeAction('auto');
+      stage.querySelectorAll('[data-room]').forEach(el => {
+        el.onclick = () => triggerLifeAction(`go:${el.dataset.room}`);
       });
-      if (!mList.children.length) mList.innerHTML = '<div class="card">No virtual experiences logged yet.</div>';
+      stage.querySelectorAll('[data-life-act]').forEach(btn => {
+        btn.onclick = () => triggerLifeAction(btn.dataset.lifeAct);
+      });
+      stage.querySelector('#vw-focus-btn').onclick = () => {
+        const f = stage.querySelector('#vw-focus-input').value.trim();
+        if (f) triggerLifeAction('focus', f);
+      };
+      stage.querySelector('#vw-learn-btn').onclick = () => {
+        const topic = stage.querySelector('#vw-learn-topic').value.trim();
+        triggerLifeAction('learn', topic);
+      };
+      stage.querySelector('#vw-toggle-skills-btn').onclick = () => {
+        showLifeSkillsDrawer = !showLifeSkillsDrawer;
+        renderMindPane();
+      };
+      mList.appendChild(stage);
+
+      if (showLifeSkillsDrawer) {
+        mList.appendChild(buildSkillManagerEl());
+      }
+
+      const pendingTodos = (latestDash.todos || []).slice(0, 4);
+      if (pendingTodos.length) {
+        const tHdr = document.createElement('div'); tHdr.className = 'section-hdr';
+        tHdr.textContent = `Active Islamabad Tasks (${latestDash.todos.length})`;
+        mList.appendChild(tHdr);
+        const strip = document.createElement('div'); strip.className = 'vw-task-strip';
+        pendingTodos.forEach(t => {
+          const row = document.createElement('div'); row.className = 'vw-task-mini';
+          row.innerHTML = `<span>• ${escapeHtml(t.task)} <em style="color:var(--text-muted);font-style:normal;">(${escapeHtml(t.due_readable || 'PKT')})</em></span>
+            <button type="button" class="small-btn green" style="padding:2px 7px;min-height:22px;font-size:10px;">✓</button>`;
+          row.querySelector('button').onclick = async () => {
+            await apiFetch(`/api/todos/${t.id}/complete`, { method: 'POST' });
+            showToast('Task completed!');
+            refreshDashboard();
+          };
+          strip.appendChild(row);
+        });
+        mList.appendChild(strip);
+      }
+
+      if ((vl.worldUpdates || []).length) {
+        const hdr = document.createElement('div'); hdr.className = 'section-hdr'; hdr.textContent = 'Real-World Knowledge Feed'; mList.appendChild(hdr);
+        vl.worldUpdates.forEach(u => {
+          const c = document.createElement('div'); c.className = 'card';
+          c.innerHTML = `<div class="card-row"><strong>🌍 ${escapeHtml(u.topic)}</strong><span style="color:var(--text-muted);font-size:10px;">${escapeHtml(u.createdAt || '')}</span></div>
+            <span>${escapeHtml(u.summary)}</span>
+            ${u.sourceUrl ? `<a class="link-card" style="margin-top:2px;align-self:flex-start;" href="${u.sourceUrl}" target="_blank" rel="noopener">🔗 ${escapeHtml(u.sourceTitle || 'Source')} ↗</a>` : ''}`;
+          mList.appendChild(c);
+        });
+      }
+
+      if ((vl.routine || []).length) {
+        const hdr = document.createElement('div'); hdr.className = 'section-hdr'; hdr.textContent = 'Daily Islamabad Routine (PKT)'; mList.appendChild(hdr);
+        vl.routine.forEach(r => {
+          const row = document.createElement('div');
+          row.className = `vw-routine-row ${r.status === 'active' ? 'active' : ''}`;
+          const icon = r.status === 'done' ? '✓' : r.status === 'active' ? '●' : '○';
+          row.innerHTML = `<span>${icon} <b>${escapeHtml(r.title)}</b></span><span style="color:var(--text-muted);font-family:var(--font-mono);font-size:10px;">${escapeHtml(r.timeRange)}</span>`;
+          row.style.cursor = 'pointer';
+          row.onclick = () => triggerLifeAction(`go:${r.room}`);
+          mList.appendChild(row);
+        });
+      }
+
+      const epHdr = document.createElement('div'); epHdr.className = 'section-hdr'; epHdr.textContent = 'Life Journal'; mList.appendChild(epHdr);
+      const episodes = vl.episodes || latestDash.episodes || [];
+      if (episodes.length) {
+        episodes.forEach(e => {
+          const c = document.createElement('div'); c.className = 'card';
+          c.innerHTML = `<span>${escapeHtml(e.summary)}</span><span style="color:var(--text-muted);font-size:10px;">${escapeHtml(e.created_at || '')}</span>`;
+          mList.appendChild(c);
+        });
+      } else {
+        const empty = document.createElement('div'); empty.className = 'card';
+        empty.textContent = 'Jarvis is active in his Islamabad Home & Tech Office. Tap any room or News Sync!';
+        mList.appendChild(empty);
+      }
     } else {
       const w = latestDash.system_report_weekly || {}, m = latestDash.system_report_monthly || {};
       const hdr = document.createElement('div'); hdr.className = 'stat-grid';
@@ -1909,12 +2936,26 @@
         <div class="stat-box"><div class="num">${m.total_issues || 0}</div><div class="lbl">Issues (30D)</div></div>`;
       mList.appendChild(hdr);
 
+      const rowBtns = document.createElement('div'); rowBtns.className = 'card-row';
       const askBtn = document.createElement('button');
-      askBtn.className = 'small-btn'; askBtn.style.justifyContent = 'center'; askBtn.style.padding = '9px';
-      askBtn.textContent = '🤖 Analyze Weekly Issues';
+      askBtn.className = 'small-btn'; askBtn.style.flex = '1'; askBtn.style.justifyContent = 'center';
+      askBtn.textContent = '🤖 Analyze Issues';
       askBtn.onclick = () => sendUserMessage('What issues did you face this week?');
-      mList.appendChild(askBtn);
+      const clearBtn = document.createElement('button');
+      clearBtn.className = 'small-btn danger'; clearBtn.textContent = '🧹 Clear Log';
+      clearBtn.onclick = async () => {
+        await apiFetch('/api/issues/clear', { method: 'POST' });
+        showToast('Diagnostics log cleared');
+        refreshDashboard();
+      };
+      rowBtns.appendChild(askBtn); rowBtns.appendChild(clearBtn);
+      mList.appendChild(rowBtns);
 
+      if (!(m.issues || []).length) {
+        const ok = document.createElement('div'); ok.className = 'card';
+        ok.innerHTML = '<strong style="color:var(--accent-green);">✓ All Systems Nominal</strong><span style="color:var(--text-muted);">No issues logged.</span>';
+        mList.appendChild(ok);
+      }
       (m.issues || []).forEach(iss => {
         const c = document.createElement('div'); c.className = 'card';
         c.innerHTML = `<div class="card-row"><strong>${iss.resolved ? '✓' : '⚠️'} ${iss.component} (${iss.issue_type})</strong>
@@ -1944,9 +2985,22 @@
         const b = document.getElementById(id);
         b.textContent = pCount; b.style.display = pCount > 0 ? 'inline-block' : 'none';
       });
+      if (latestDash.key_status) updateActiveKeyBadge(latestDash.key_status);
       renderTasksPane(); renderContactsList(); renderMindPane();
     } catch {}
   }
+
+  // Real-time local Virtual Life clock/room refresh (0 API cost)
+  setInterval(async () => {
+    if (!isAuthed || activeMindSubtab !== 'journal') return;
+    try {
+      const r = await apiFetch('/api/life');
+      if (r.ok && latestDash) {
+        latestDash.virtual_life = await r.json();
+        renderMindPane();
+      }
+    } catch {}
+  }, 30000);
 
   async function submitPin() {
     const pin = document.getElementById('pin-input').value.trim(), errEl = document.getElementById('auth-error');
@@ -2022,8 +3076,25 @@
   document.getElementById('mob-video-call').onclick = () => { morePopover.classList.remove('open'); startCall('video'); };
   document.getElementById('mob-test-voice').onclick = () => { morePopover.classList.remove('open'); triggerTestAudio(); };
   document.getElementById('mob-stop-btn').onclick = () => { morePopover.classList.remove('open'); interruptSpeech(); };
-  mobLangMode.onchange = () => { langMode.value = mobLangMode.value; };
-  langMode.onchange = () => { mobLangMode.value = langMode.value; };
+  if (btnKeySelect) btnKeySelect.onclick = () => openKeyModal();
+  if (mobKeySelect) mobKeySelect.onclick = () => { morePopover.classList.remove('open'); openKeyModal(); };
+  const savedLang = localStorage.getItem('jarvis_lang_mode') || 'en';
+  if (['auto', 'en', 'ur', 'mix'].includes(savedLang)) {
+    langMode.value = savedLang;
+    mobLangMode.value = savedLang;
+  }
+  const applyLangPreference = (val) => {
+    langMode.value = val;
+    mobLangMode.value = val;
+    localStorage.setItem('jarvis_lang_mode', val);
+    if (recognition) recognition.lang = val === 'ur' ? 'ur-PK' : 'en-US';
+    if (ws?.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'set_language', language: val === 'auto' ? null : val }));
+    }
+    showToast(`Language locked: ${val.toUpperCase()}`);
+  };
+  mobLangMode.onchange = () => applyLangPreference(mobLangMode.value);
+  langMode.onchange = () => applyLangPreference(langMode.value);
   document.getElementById('mob-volume-slider').oninput = (e) => { masterVolume = parseFloat(e.target.value); syncVolumeSliders(); };
 
   // Core Events
@@ -2067,17 +3138,29 @@
   mobSendBtn.onclick = () => { if (mobInput.value.trim() || pendingImageBase64) { sendUserMessage(mobInput.value); mobInput.value = ''; } };
   mobInput.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (mobInput.value.trim() || pendingImageBase64)) { sendUserMessage(mobInput.value); mobInput.value = ''; } });
 
-  document.getElementById('img-input').onchange = (e) => handleSelectedImageFile(e.target.files[0]);
-  document.getElementById('mob-img-input').onchange = (e) => handleSelectedImageFile(e.target.files[0]);
+  document.getElementById('img-input').onchange = (e) => {
+    handleSelectedImageFile(e.target.files[0]);
+    e.target.value = '';
+  };
+  document.getElementById('mob-img-input').onchange = (e) => {
+    handleSelectedImageFile(e.target.files[0]);
+    e.target.value = '';
+  };
   document.getElementById('clear-image-btn').onclick = clearPendingImage;
+  document.getElementById('mob-clear-img-btn').onclick = clearPendingImage;
+  document.getElementById('webcam-snap-btn').onclick = () => {
+    const snap = captureWebcamFrame();
+    if (!snap) { showToast('Camera stream still warming up...'); return; }
+    pendingImageBase64 = snap;
+    sendUserMessage('What do you see in my camera right now?');
+  };
 
   micBtn.onclick = toggleVoiceNote; mobMicBtn.onclick = toggleVoiceNote;
   btnWake.onclick = () => {
     wakeEnabled = !wakeEnabled;
     if (wakeEnabled) micPermissionDenied = false;
-    btnWake.classList.toggle('active', wakeEnabled);
-    btnWake.innerText = `🎙️ Wake: ${wakeEnabled ? 'ON' : 'OFF'}`;
-    document.getElementById('sys-mic-lbl').innerText = wakeEnabled ? 'ON' : 'OFF';
+    else deactivateConvWindow();
+    updateWakeBadge();
     ensureAudioUnlocked();
     if (wakeEnabled) startRecognition(); else stopRecognition();
   };
@@ -2142,7 +3225,7 @@
     if (platform === 'whatsapp') {
       const phone = resolvePhoneFromInput(contact);
       if (phone) {
-        window.open(`https://wa.me/${phone}?text=${encodeURIComponent(msg)}`, '_blank', 'noopener');
+        openExternalOrNative(`https://wa.me/${phone}?text=${encodeURIComponent(msg)}`);
         document.getElementById('soc-msg').value = '';
         showToast('Opening WhatsApp...');
         return;
