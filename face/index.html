@@ -122,7 +122,7 @@
     }
     #wa-modal.open { display: flex; }
     .wa-card {
-      width: 100%; max-width: 430px; background: var(--surface-solid);
+      width: 100%; max-width: 430px; max-height: 88dvh; overflow-y: auto; background: var(--surface-solid);
       border: 1px solid rgba(37, 211, 102, 0.42); border-radius: 20px; padding: 18px;
       box-shadow: var(--shadow-hud); display: flex; flex-direction: column; gap: 11px;
     }
@@ -131,7 +131,7 @@
     .wa-contacts-strip, .wa-templates-strip { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; }
     .wa-contact-pill, .wa-tpl-pill {
       flex: 0 0 auto; background: rgba(37, 211, 102, 0.12); border: 1px solid rgba(37, 211, 102, 0.3);
-      color: var(--text-primary); border-radius: var(--radius-pill); padding: 4px 10px; font-size: 11px; font-weight: 600; cursor: pointer;
+      color: var(--text-primary); border-radius: var(--radius-pill); padding: 6px 11px; font-size: 11.5px; font-weight: 600; cursor: pointer; min-height: 32px;
     }
     .wa-tpl-pill { background: rgba(34,211,238,0.1); border-color: var(--border-glass); color: var(--accent-cyan); }
     .wa-contact-pill.active { background: var(--accent-wa); color: #052e16; border-color: var(--accent-wa); }
@@ -145,7 +145,7 @@
     .wa-card textarea { min-height: 78px; resize: vertical; }
     .wa-send-primary {
       flex: 1; background: linear-gradient(135deg, #16a34a, #25d366); color: #fff; border: none;
-      border-radius: 12px; padding: 11px; font-weight: 700; font-size: 13px; cursor: pointer;
+      border-radius: 12px; padding: 11px; font-weight: 700; font-size: 13px; cursor: pointer; min-height: 42px;
     }
 
     /* ======================== API KEY SWITCHER MODAL ======================== */
@@ -156,7 +156,7 @@
     }
     #key-modal.open { display: flex; }
     .key-card {
-      width: 100%; max-width: 440px; max-height: 86dvh; overflow-y: auto;
+      width: 100%; max-width: 440px; max-height: 88dvh; overflow-y: auto;
       background: var(--surface-solid); border: 1px solid rgba(34, 211, 238, 0.42);
       border-radius: 20px; padding: 18px; box-shadow: var(--shadow-hud);
       display: flex; flex-direction: column; gap: 11px;
@@ -168,23 +168,57 @@
       width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px;
       background: var(--surface-card); border: 1px solid var(--border-glass); border-radius: 12px;
       padding: 10px 12px; color: var(--text-primary); cursor: pointer; text-align: left;
-      transition: border-color 0.2s, background 0.2s;
+      transition: border-color 0.2s, background 0.2s; min-height: 46px;
     }
     .key-slot-btn:hover { border-color: var(--accent-cyan); }
     .key-slot-btn.active { border-color: var(--accent-cyan); background: rgba(34, 211, 238, 0.14); box-shadow: 0 0 14px rgba(34,211,238,0.22); }
     .key-badge {
       font-family: var(--font-mono); font-size: 10px; font-weight: 700; padding: 3px 8px; border-radius: var(--radius-pill);
-      text-transform: uppercase;
+      text-transform: uppercase; flex-shrink: 0; font-variant-numeric: tabular-nums;
     }
     .key-badge.ready { background: rgba(16,185,129,0.18); color: #34d399; border: 1px solid rgba(16,185,129,0.4); }
     .key-badge.cooldown { background: rgba(245,194,107,0.18); color: #fcd34d; border: 1px solid rgba(245,194,107,0.4); }
     .key-badge.invalid { background: rgba(239,68,68,0.18); color: #fca5a5; border: 1px solid rgba(239,68,68,0.4); }
     .key-help { font-size: 11.5px; line-height: 1.5; color: var(--text-muted); background: rgba(255,255,255,0.04); padding: 9px 11px; border-radius: 10px; }
 
+    /* ======================== ENTERPRISE COMMAND & EXCEL MODALS ======================== */
+    .ent-modal {
+      display: none; position: fixed; inset: 0; z-index: 988;
+      background: rgba(4, 7, 17, 0.78); backdrop-filter: blur(14px);
+      align-items: center; justify-content: center; padding: 16px;
+    }
+    .ent-modal.open { display: flex; }
+    .ent-card {
+      width: 100%; max-width: 470px; max-height: 88dvh; overflow-y: auto;
+      background: var(--surface-solid); border: 1px solid var(--border-glass);
+      border-radius: 18px; padding: 18px; box-shadow: var(--shadow-hud);
+      display: flex; flex-direction: column; gap: 11px;
+    }
+    .ent-card-hdr { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .ent-card-hdr h3 { font-family: var(--font-head); font-size: 15px; color: var(--accent-cyan); display: flex; align-items: center; gap: 8px; }
+    .ent-card input, .ent-card textarea, .ent-card select {
+      width: 100%; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.16);
+      border-radius: 10px; padding: 9px 11px; color: var(--text-primary); font-family: var(--font-body); font-size: 13px; outline: none;
+    }
+    html[data-theme="light"] .ent-card input, html[data-theme="light"] .ent-card textarea, html[data-theme="light"] .ent-card select {
+      background: rgba(15,23,42,0.05); border-color: rgba(15,23,42,0.16);
+    }
+    .ent-card textarea { min-height: 84px; resize: vertical; font-family: var(--font-mono); font-size: 12px; }
+    .cmd-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .cmd-tile {
+      display: flex; flex-direction: column; align-items: flex-start; gap: 3px;
+      background: var(--surface-card); border: 1px solid rgba(255,255,255,0.12); border-radius: 12px;
+      padding: 11px 12px; color: var(--text-primary); cursor: pointer; text-align: left;
+      transition: border-color 0.2s, transform 0.15s; min-height: 54px;
+    }
+    .cmd-tile:hover { border-color: var(--accent-cyan); transform: translateY(-1px); }
+    .cmd-tile strong { font-family: var(--font-head); font-size: 12.5px; color: var(--accent-cyan); }
+    .cmd-tile span { font-size: 11px; color: var(--text-muted); }
+
     /* ======================== SHELL LAYOUT ======================== */
     .app-shell {
       position: relative; z-index: 5; display: grid;
-      grid-template-columns: 1fr 420px; width: 100%; height: 100dvh; overflow: hidden;
+      grid-template-columns: minmax(0, 1fr) clamp(340px, 34vw, 420px); width: 100%; height: 100dvh; overflow: hidden;
     }
 
     /* ======================== 3D HERO STAGE ======================== */
@@ -295,7 +329,7 @@
     }
     .hud-widget-left { top: 78px; left: 16px; min-width: 172px; border-left: 3px solid var(--accent-cyan); }
     .hud-widget-right { top: 78px; right: 16px; min-width: 158px; border-right: 3px solid var(--accent-gold); align-items: flex-end; text-align: right; }
-    .hud-clock { font-family: var(--font-head); font-size: 20px; font-weight: 700; letter-spacing: 1px; color: var(--text-primary); line-height: 1; }
+    .hud-clock { font-family: var(--font-head); font-size: 20px; font-weight: 700; letter-spacing: 1px; color: var(--text-primary); line-height: 1; font-variant-numeric: tabular-nums; }
     .hud-date { font-family: var(--font-mono); font-size: 10px; color: var(--text-muted); text-transform: uppercase; }
     .hud-label { font-family: var(--font-mono); font-size: 9.5px; color: var(--accent-gold); letter-spacing: 1px; text-transform: uppercase; }
     .kbd-row { font-family: var(--font-mono); font-size: 10px; color: var(--text-muted); }
@@ -328,20 +362,25 @@
       position: absolute; top: 72px; left: 50%; transform: translateX(-50%);
       background: rgba(16,185,129,0.2); border: 1px solid var(--accent-green); color: #6ee7b7;
       padding: 5px 15px; border-radius: var(--radius-pill); font-family: var(--font-mono); font-size: 11px; font-weight: 600; display: none; gap: 8px; z-index: 95;
+      font-variant-numeric: tabular-nums; white-space: nowrap;
     }
     #audio-prompt {
       position: absolute; top: 72px; left: 50%; transform: translateX(-50%);
       background: linear-gradient(135deg, #0284c7, var(--accent-violet)); border: 1px solid var(--accent-cyan); color: #fff;
       padding: 8px 18px; border-radius: var(--radius-pill); font-size: 12px; font-weight: 700; cursor: pointer; display: none; z-index: 200;
-      box-shadow: 0 0 24px rgba(34,211,238,0.55);
+      box-shadow: 0 0 24px rgba(34,211,238,0.55); white-space: nowrap; max-width: calc(100vw - 24px); overflow: hidden; text-overflow: ellipsis;
     }
     #action-banner {
       position: absolute; bottom: 132px; left: 50%; transform: translateX(-50%);
-      display: none; align-items: center; gap: 10px; z-index: 160;
-      background: var(--surface-solid); border: 1px solid var(--accent-wa); border-radius: var(--radius-pill);
-      padding: 8px 14px; box-shadow: var(--shadow-hud);
+      display: none; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: center; z-index: 160;
+      background: var(--surface-solid); border: 1px solid var(--accent-wa); border-radius: 16px;
+      padding: 8px 12px; box-shadow: var(--shadow-hud); max-width: calc(100vw - 24px);
     }
-    #action-banner a { color: #4ade80; font-size: 12.5px; font-weight: 700; text-decoration: none; }
+    #action-banner a, #action-banner button.banner-act {
+      color: #4ade80; font-size: 12px; font-weight: 700; text-decoration: none; white-space: nowrap;
+      background: transparent; border: none; cursor: pointer; padding: 2px 4px; font-family: inherit;
+    }
+    #action-banner .banner-sep { width: 1px; height: 14px; background: rgba(255,255,255,0.18); display: none; }
     #webcam-box {
       position: absolute; bottom: 115px; right: 18px; width: 204px; height: 156px;
       background: #000; border: 1.5px solid var(--accent-cyan); border-radius: var(--radius-md); overflow: hidden; display: none; flex-direction: column; z-index: 95;
@@ -361,14 +400,14 @@
       border: 1px solid var(--border-glass); border-bottom: 2px solid var(--accent-gold);
       border-radius: var(--radius-md); padding: 9px 16px;
       font-size: 13.5px; line-height: 1.65; text-align: center; z-index: 90; unicode-bidi: plaintext;
-      box-shadow: var(--shadow-hud); transition: border-color 0.25s;
+      overflow-wrap: anywhere; box-shadow: var(--shadow-hud); transition: border-color 0.25s;
     }
 
     /* ======================== RIGHT GLASS COMMAND HUB ======================== */
     .sidebar {
       background: var(--surface-glass); backdrop-filter: blur(var(--blur-glass)); -webkit-backdrop-filter: blur(var(--blur-glass));
       border-left: 1px solid var(--border-glass); display: flex; flex-direction: column;
-      height: 100%; min-height: 0; overflow: hidden; z-index: 150; box-shadow: -12px 0 36px rgba(0,0,0,0.38);
+      height: 100%; min-width: 0; min-height: 0; overflow: hidden; z-index: 150; box-shadow: -12px 0 36px rgba(0,0,0,0.38);
     }
     .sheet-handle-bar { display: none; }
 
@@ -392,23 +431,28 @@
     .badge {
       position: absolute; top: 6px; right: 10px; background: var(--accent-gold); color: #050914;
       font-family: var(--font-mono); font-size: 9px; font-weight: 700; padding: 1px 5px; border-radius: var(--radius-pill);
+      font-variant-numeric: tabular-nums;
     }
 
-    .tab-pane { display: none; flex: 1; min-height: 0; flex-direction: column; overflow: hidden; animation: fadeIn 0.2s ease; }
+    .tab-pane { display: none; flex: 1; min-height: 0; min-width: 0; flex-direction: column; overflow: hidden; animation: fadeIn 0.2s ease; }
     .tab-pane.active { display: flex; }
     @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
 
     .subtabs { flex-shrink: 0; display: flex; gap: 6px; padding: 8px 12px; border-bottom: 1px solid rgba(255,255,255,0.08); }
     .subtab-btn {
-      flex: 1; background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.1); color: var(--text-muted);
-      padding: 6px 8px; border-radius: 10px; font-size: 11px; font-weight: 600; cursor: pointer; transition: all 0.2s;
+      flex: 1; min-width: 0; background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.1); color: var(--text-muted);
+      padding: 7px 8px; border-radius: 10px; font-size: 11px; font-weight: 600; cursor: pointer; transition: all 0.2s;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 34px;
     }
     .subtab-btn.active { background: rgba(34,211,238,0.16); border-color: var(--accent-cyan); color: var(--text-primary); }
 
-    .chat-messages { flex: 1; min-height: 0; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+    .chat-messages {
+      flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+      padding: 14px 14px 20px; display: flex; flex-direction: column; gap: 10px;
+    }
     .msg {
       max-width: 88%; padding: 10px 14px; border-radius: 16px; font-size: 13px; line-height: 1.65;
-      unicode-bidi: plaintext; word-wrap: break-word; animation: msgPop 0.2s ease;
+      unicode-bidi: plaintext; word-wrap: break-word; overflow-wrap: anywhere; animation: msgPop 0.2s ease;
     }
     @keyframes msgPop { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
     .msg.user {
@@ -424,7 +468,7 @@
     .link-card {
       display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; padding: 6px 10px;
       border-radius: 10px; background: rgba(34,211,238,0.12); border: 1px solid var(--border-glass);
-      color: var(--accent-cyan); text-decoration: none; font-size: 11.5px; font-weight: 600;
+      color: var(--accent-cyan); text-decoration: none; font-size: 11.5px; font-weight: 600; max-width: 100%; overflow-wrap: anywhere;
     }
     .msg img.chat-thumb { display: block; max-width: 190px; border-radius: 10px; margin-bottom: 6px; }
 
@@ -444,8 +488,8 @@
     }
     .chip {
       background: rgba(34,211,238,0.09); border: 1px solid var(--border-glass);
-      color: var(--accent-cyan); border-radius: var(--radius-pill); padding: 4px 10px; font-size: 11px; font-weight: 600; cursor: pointer;
-      transition: transform 0.15s, background 0.2s;
+      color: var(--accent-cyan); border-radius: var(--radius-pill); padding: 5px 10px; font-size: 11px; font-weight: 600; cursor: pointer;
+      transition: transform 0.15s, background 0.2s; min-height: 28px;
     }
     .chip:hover { background: rgba(34,211,238,0.2); }
     .chip:active { transform: scale(0.95); }
@@ -467,7 +511,7 @@
     .chat-composer input[type="text"]:focus { border-color: var(--accent-cyan); }
     .send-btn {
       flex-shrink: 0; background: linear-gradient(135deg, #0284c7, var(--accent-violet)); color: #fff; border: none;
-      border-radius: 12px; padding: 10px 14px; font-size: 13px; font-weight: 700; cursor: pointer;
+      border-radius: 12px; padding: 10px 14px; font-size: 13px; font-weight: 700; cursor: pointer; min-height: 38px;
     }
     .mic-round {
       background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.16); color: var(--text-primary);
@@ -475,129 +519,179 @@
     }
     .mic-round.active { background: var(--accent-red); border-color: var(--accent-red); color: #fff; }
 
-    .pane-body { flex: 1; min-height: 0; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+    .pane-body {
+      flex: 1; min-height: 0; min-width: 0; overflow-y: auto; overscroll-behavior: contain;
+      padding: 12px 12px 24px; display: flex; flex-direction: column; gap: 10px;
+    }
     .card {
       background: var(--surface-card); border: 1px solid rgba(255,255,255,0.09); border-radius: var(--radius-md);
       padding: 11px 13px; font-size: 12px; display: flex; flex-direction: column; gap: 6px;
-      transition: border-color 0.2s, transform 0.15s;
+      transition: border-color 0.2s, transform 0.15s; min-width: 0; overflow-wrap: anywhere;
     }
     .card:hover { border-color: var(--border-glass); }
-    .card-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .card-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+    .card-row > strong, .card-row > div { min-width: 0; overflow-wrap: anywhere; }
     .section-hdr { font-family: var(--font-mono); font-size: 10px; letter-spacing: 1px; color: var(--accent-gold); text-transform: uppercase; margin-top: 4px; }
     .avatar-initials {
       width: 32px; height: 32px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
       font-family: var(--font-head); font-weight: 700; font-size: 12px; color: #fff; flex-shrink: 0;
       background: linear-gradient(135deg, var(--accent-cyan), var(--accent-violet));
     }
-    .mini-form { flex-shrink: 0; display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-bottom: 1px solid rgba(255,255,255,0.08); }
+    .mini-form { flex-shrink: 0; display: flex; flex-direction: column; gap: 7px; padding: 10px 12px; border-bottom: 1px solid rgba(255,255,255,0.08); }
     .mini-form input, .mini-form select {
       background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.15); border-radius: 9px;
-      padding: 7px 10px; color: var(--text-primary); font-size: 12px; outline: none; min-width: 0;
+      padding: 8px 10px; color: var(--text-primary); font-size: 12px; outline: none; min-width: 0; min-height: 36px;
     }
     html[data-theme="light"] .mini-form input, html[data-theme="light"] .mini-form select { background: rgba(15,23,42,0.05); border-color: rgba(15,23,42,0.16); }
     .small-btn {
       background: rgba(34,211,238,0.14); border: 1px solid var(--border-glass); color: var(--accent-cyan);
-      padding: 5px 9px; border-radius: 8px; font-size: 11px; font-weight: 600; cursor: pointer; text-decoration: none;
-      display: inline-flex; align-items: center; gap: 4px; min-height: 28px;
+      padding: 5px 10px; border-radius: 8px; font-size: 11px; font-weight: 600; cursor: pointer; text-decoration: none;
+      display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 30px; flex-shrink: 0;
     }
     .small-btn.danger { background: rgba(239,68,68,0.14); border-color: rgba(239,68,68,0.4); color: #fca5a5; }
     .small-btn.green { background: rgba(16,185,129,0.16); border-color: rgba(16,185,129,0.4); color: #34d399; }
 
     .stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-    .stat-box { background: var(--surface-card); border: 1px solid var(--border-glass); border-radius: 12px; padding: 10px; text-align: center; }
-    .stat-box .num { font-family: var(--font-head); font-size: 20px; font-weight: 700; color: var(--accent-cyan); }
+    .stat-box { background: var(--surface-card); border: 1px solid var(--border-glass); border-radius: 12px; padding: 10px; text-align: center; min-width: 0; }
+    .stat-box .num { font-family: var(--font-head); font-size: 20px; font-weight: 700; color: var(--accent-cyan); font-variant-numeric: tabular-nums; }
     .stat-box .lbl { font-family: var(--font-mono); font-size: 9.5px; color: var(--text-muted); text-transform: uppercase; }
 
-    .social-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .social-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
     .social-tile {
       background: var(--surface-card); border: 1px solid rgba(255,255,255,0.12); border-radius: 14px;
       padding: 13px 12px; color: var(--text-primary); text-decoration: none; font-family: var(--font-head); font-size: 12.5px; font-weight: 600;
-      display: flex; align-items: center; gap: 8px; transition: transform 0.15s, border-color 0.2s, box-shadow 0.2s;
+      display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 46px;
+      transition: transform 0.15s, border-color 0.2s, box-shadow 0.2s;
     }
     .social-tile:hover { transform: translateY(-2px); border-color: var(--brand, var(--accent-cyan)); box-shadow: 0 6px 20px color-mix(in srgb, var(--brand, #22D3EE) 25%, transparent); }
 
-    #toast-container { position: fixed; top: 72px; right: 20px; z-index: 950; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
+    #toast-container { position: fixed; top: 72px; right: 20px; z-index: 950; display: flex; flex-direction: column; gap: 8px; pointer-events: none; max-width: calc(100vw - 24px); }
     .toast {
       background: var(--surface-solid); border: 1px solid var(--accent-cyan); color: var(--text-primary);
       padding: 9px 14px; border-radius: 12px; font-size: 12px; box-shadow: var(--shadow-hud); animation: fadeIn 0.2s ease;
     }
 
-    /* ======================== JARVIS VIRTUAL HOUSE & OFFICE WORLD ======================== */
+    /* ======================== JARVIS ARCHITECTURAL SMART VILLA & TECH OFFICE ======================== */
     .vw-stage {
       position: relative; border-radius: 16px; padding: 12px; overflow: hidden;
-      border: 1px solid var(--border-glass); box-shadow: var(--shadow-hud);
-      display: flex; flex-direction: column; gap: 10px;
-      background: linear-gradient(160deg, rgba(14, 29, 64, 0.94), rgba(7, 13, 30, 0.96));
+      border: 1px solid rgba(34, 211, 238, 0.28);
+      box-shadow: 0 20px 44px rgba(2, 6, 23, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      display: flex; flex-direction: column; gap: 10px; flex-shrink: 0; color: #F1F5F9;
+      background: linear-gradient(165deg, rgba(11, 23, 52, 0.96), rgba(5, 10, 24, 0.98));
     }
-    .vw-stage[data-tod="dawn"]    { background: linear-gradient(160deg, rgba(61, 41, 86, 0.92), rgba(16, 30, 62, 0.96)); }
-    .vw-stage[data-tod="day"]     { background: linear-gradient(160deg, rgba(12, 52, 88, 0.92), rgba(9, 21, 46, 0.96)); }
-    .vw-stage[data-tod="evening"] { background: linear-gradient(160deg, rgba(64, 30, 74, 0.92), rgba(13, 19, 44, 0.96)); }
-    .vw-stage[data-tod="night"]   { background: linear-gradient(160deg, rgba(7, 12, 31, 0.96), rgba(4, 7, 18, 0.98)); }
-    .vw-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-family: var(--font-mono); font-size: 10px; }
+    .vw-stage[data-tod="dawn"]    { background: linear-gradient(165deg, rgba(48, 30, 74, 0.96), rgba(14, 22, 48, 0.98)); }
+    .vw-stage[data-tod="day"]     { background: linear-gradient(165deg, rgba(11, 42, 74, 0.96), rgba(7, 17, 38, 0.98)); }
+    .vw-stage[data-tod="evening"] { background: linear-gradient(165deg, rgba(52, 24, 68, 0.96), rgba(10, 15, 36, 0.98)); }
+    .vw-stage[data-tod="night"]   { background: linear-gradient(165deg, rgba(6, 12, 30, 0.98), rgba(3, 6, 16, 0.99)); }
+    .vw-top { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; font-family: var(--font-mono); font-size: 10px; }
     .vw-pill {
-      padding: 3px 8px; border-radius: var(--radius-pill); background: rgba(34,211,238,0.14);
-      border: 1px solid rgba(34,211,238,0.3); color: var(--accent-cyan); font-weight: 700;
+      padding: 4px 10px; border-radius: 8px; background: rgba(34,211,238,0.14);
+      border: 1px solid rgba(34,211,238,0.34); color: #67e8f9; font-weight: 700;
+      font-variant-numeric: tabular-nums; white-space: nowrap; display: inline-flex; align-items: center; gap: 5px;
     }
-    .vw-rooms { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+    .vw-auto-toggle {
+      padding: 4px 9px; border-radius: 8px; font-family: var(--font-mono); font-size: 10px; font-weight: 700; cursor: pointer;
+      border: 1px solid rgba(16,185,129,0.45); background: rgba(16,185,129,0.16); color: #6ee7b7; min-height: 26px;
+    }
+    .vw-auto-toggle.off { border-color: rgba(245,194,107,0.4); background: rgba(245,194,107,0.14); color: #fcd34d; }
+    .vw-kpi-strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+    .vw-kpi {
+      background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.09); border-radius: 10px;
+      padding: 7px 9px; display: flex; flex-direction: column; gap: 2px; min-width: 0;
+    }
+    .vw-kpi span { font-family: var(--font-mono); font-size: 9px; color: #94A3B8; text-transform: uppercase; letter-spacing: 0.6px; }
+    .vw-kpi strong { font-family: var(--font-head); font-size: 13px; color: #F8FAFC; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .vw-sched-bar {
+      background: rgba(15, 25, 52, 0.72); border: 1px solid rgba(34,211,238,0.2); border-radius: 10px;
+      padding: 7px 10px; display: flex; flex-direction: column; gap: 5px;
+    }
+    .vw-sched-meta { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-family: var(--font-mono); font-size: 10px; color: #cbd5e1; font-variant-numeric: tabular-nums; }
+    .vw-rooms { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
     .vw-room-chip {
-      background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); color: var(--text-muted);
-      border-radius: 8px; padding: 5px 4px; font-size: 10px; font-weight: 600; cursor: pointer; text-align: center;
+      background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.12); color: #cbd5e1;
+      border-radius: 10px; padding: 7px 6px; font-size: 10.5px; font-weight: 600; cursor: pointer;
+      display: flex; align-items: center; justify-content: center; gap: 4px;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 36px; transition: all 0.2s;
     }
-    .vw-room-chip.active { background: rgba(34,211,238,0.2); border-color: var(--accent-cyan); color: #fff; }
+    .vw-room-chip:hover { border-color: rgba(34,211,238,0.55); color: #fff; background: rgba(34,211,238,0.1); }
+    .vw-room-chip.active { background: linear-gradient(135deg, rgba(2,132,199,0.34), rgba(139,92,246,0.28)); border-color: #22D3EE; color: #fff; box-shadow: 0 0 14px rgba(34,211,238,0.25); }
     .vw-house-wrap {
       position: relative; border-radius: 14px; overflow: hidden;
-      border: 1px solid rgba(34,211,238,0.28); background: #070d1d;
+      border: 1px solid rgba(34,211,238,0.32); background: #040915;
+      box-shadow: inset 0 0 30px rgba(34,211,238,0.08);
+    }
+    .vw-house-wrap::after {
+      content: ""; position: absolute; inset: 0; pointer-events: none;
+      background: linear-gradient(to bottom, transparent 0%, rgba(34,211,238,0.03) 50%, transparent 100%);
     }
     .vw-house-svg { display: block; width: 100%; height: auto; }
+    .vw-hotspot { cursor: pointer; transition: transform 0.2s ease, opacity 0.2s ease; }
+    .vw-hotspot:hover { opacity: 1; filter: drop-shadow(0 0 6px #22D3EE); }
     .vw-steam { animation: vwSteam 2.2s ease-in-out infinite; transform-origin: center; }
     .vw-zzz { animation: vwZzz 2.4s ease-in-out infinite; }
     .vw-char-bob { animation: vwCharBob 2.4s ease-in-out infinite; transform-box: fill-box; transform-origin: center bottom; }
     .vw-blink { animation: vwBlink 1.5s steps(2, start) infinite; }
+    .vw-pulse-ring { animation: vwPulseRing 2.2s ease-out infinite; transform-box: fill-box; transform-origin: center; }
     @keyframes vwSteam { 0% { opacity: 0.15; transform: translateY(4px); } 50% { opacity: 0.9; transform: translateY(-2px); } 100% { opacity: 0.1; transform: translateY(-8px); } }
     @keyframes vwZzz { 0% { opacity: 0.2; transform: translate(0, 4px); } 60% { opacity: 1; transform: translate(5px, -5px); } 100% { opacity: 0.1; transform: translate(9px, -10px); } }
-    @keyframes vwCharBob { 0%,100% { transform: translateY(0px); } 50% { transform: translateY(-3px); } }
-    @keyframes vwBlink { 0%,100% { opacity: 0.25; } 50% { opacity: 1; } }
+    @keyframes vwCharBob { 0%,100% { transform: translateY(0px); } 50% { transform: translateY(-2.5px); } }
+    @keyframes vwBlink { 0%,100% { opacity: 0.3; } 50% { opacity: 1; } }
+    @keyframes vwPulseRing { 0% { transform: scale(0.85); opacity: 0.8; } 100% { transform: scale(1.6); opacity: 0; } }
     .vw-bubble {
-      background: rgba(15, 25, 52, 0.85); border: 1px solid rgba(34,211,238,0.26);
-      border-radius: 12px; padding: 8px 10px; font-size: 11.5px; line-height: 1.45; color: #E2E8F0;
+      background: rgba(15, 25, 52, 0.88); border: 1px solid rgba(34,211,238,0.26); border-left: 3px solid #22D3EE;
+      border-radius: 12px; padding: 9px 11px; font-size: 11.5px; line-height: 1.5; color: #E2E8F0; overflow-wrap: anywhere;
     }
-    .vw-activity-title { font-family: var(--font-head); font-size: 12px; font-weight: 700; color: var(--accent-cyan); margin-bottom: 3px; }
-    .vw-vitals { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
-    .vw-vital { background: rgba(255,255,255,0.05); border-radius: 9px; padding: 6px 8px; }
-    .vw-vital-hdr { display: flex; justify-content: space-between; font-family: var(--font-mono); font-size: 9.5px; color: var(--text-muted); margin-bottom: 4px; }
-    .vw-bar { height: 5px; border-radius: 99px; background: rgba(255,255,255,0.1); overflow: hidden; }
-    .vw-bar > span { display: block; height: 100%; border-radius: 99px; background: linear-gradient(90deg, var(--accent-cyan), var(--accent-violet)); }
-    .vw-actions { display: flex; flex-wrap: wrap; gap: 5px; }
-    .vw-learn-row { display: flex; gap: 6px; }
+    .vw-activity-title { font-family: var(--font-head); font-size: 12.5px; font-weight: 700; color: #38bdf8; margin-bottom: 3px; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .vw-vitals { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+    .vw-vital { background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.08); border-radius: 9px; padding: 7px 9px; min-width: 0; }
+    .vw-vital-hdr { display: flex; justify-content: space-between; font-family: var(--font-mono); font-size: 9.5px; color: #cbd5e1; margin-bottom: 4px; font-variant-numeric: tabular-nums; }
+    .vw-bar { height: 5px; border-radius: 99px; background: rgba(255,255,255,0.12); overflow: hidden; }
+    .vw-bar > span { display: block; height: 100%; border-radius: 99px; background: linear-gradient(90deg, #22D3EE, #8B5CF6); transition: width 0.4s ease; }
+    .vw-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+    .vw-learn-row { display: flex; gap: 6px; align-items: stretch; }
     .vw-learn-row input {
       flex: 1; min-width: 0; background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.16);
-      border-radius: 9px; padding: 6px 9px; color: var(--text-primary); font-size: 11.5px; outline: none;
+      border-radius: 9px; padding: 7px 10px; color: #F1F5F9; font-size: 12px; outline: none; min-height: 36px;
     }
+    .vw-sprint-bar {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+      background: rgba(2, 132, 199, 0.14); border: 1px solid rgba(34,211,238,0.28); border-radius: 10px; padding: 8px 10px;
+    }
+    .vw-sprint-clock { font-family: var(--font-mono); font-size: 15px; font-weight: 700; color: #67e8f9; font-variant-numeric: tabular-nums; }
     .vw-routine-row {
-      display: flex; align-items: center; justify-content: space-between; gap: 8px;
-      padding: 6px 9px; border-radius: 9px; background: rgba(255,255,255,0.04); font-size: 11px;
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+      padding: 8px 10px; border-radius: 10px; background: var(--surface-card); border: 1px solid rgba(255,255,255,0.07); font-size: 11.5px; min-width: 0;
     }
+    .vw-routine-row span:first-child { min-width: 0; flex: 1 1 160px; overflow-wrap: anywhere; }
+    .vw-routine-row span:last-child { white-space: nowrap; font-variant-numeric: tabular-nums; }
     .vw-routine-row.active { border: 1px solid var(--accent-cyan); background: rgba(34,211,238,0.12); }
-    .vw-skills-panel {
-      background: rgba(15, 25, 52, 0.72); border: 1px solid rgba(34, 211, 238, 0.25);
-      border-radius: 12px; padding: 10px; display: flex; flex-direction: column; gap: 8px;
+    .vw-skills-panel, .vw-vault-panel {
+      background: var(--surface-card); border: 1px solid var(--border-glass);
+      border-radius: 12px; padding: 11px; display: flex; flex-direction: column; gap: 8px; flex-shrink: 0;
     }
-    .vw-skill-form { display: flex; flex-direction: column; gap: 6px; }
+    .vw-skill-form { display: flex; flex-direction: column; gap: 7px; }
     .vw-skill-form input, .vw-skill-form textarea {
-      width: 100%; background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.16);
-      border-radius: 8px; padding: 6px 9px; color: var(--text-primary); font-size: 11.5px; font-family: inherit; outline: none;
+      width: 100%; min-width: 0; background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.16);
+      border-radius: 8px; padding: 8px 10px; color: var(--text-primary); font-size: 12px; font-family: inherit; outline: none;
     }
-    .vw-skill-form textarea { min-height: 52px; resize: vertical; }
+    html[data-theme="light"] .vw-skill-form input, html[data-theme="light"] .vw-skill-form textarea {
+      background: rgba(15,23,42,0.05); border-color: rgba(15,23,42,0.16);
+    }
+    .vw-skill-form textarea { min-height: 58px; resize: vertical; }
     .vw-preset-row { display: flex; flex-wrap: wrap; gap: 5px; }
-    .vw-skill-card {
+    .vw-skill-card, .vw-file-card {
       background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.1);
-      border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; font-size: 11.5px;
+      border-radius: 10px; padding: 9px 10px; display: flex; flex-direction: column; gap: 5px; font-size: 11.5px; min-width: 0; overflow-wrap: anywhere;
+    }
+    html[data-theme="light"] .vw-skill-card, html[data-theme="light"] .vw-file-card {
+      border-color: rgba(15,23,42,0.12); background: rgba(255,255,255,0.7);
     }
     .vw-task-strip {
-      display: flex; flex-direction: column; gap: 5px;
-      background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.09); border-radius: 10px; padding: 8px;
+      display: flex; flex-direction: column; gap: 6px;
+      background: var(--surface-card); border: 1px solid rgba(255,255,255,0.09); border-radius: 10px; padding: 9px;
     }
-    .vw-task-mini { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 11px; }
+    .vw-task-mini { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 11.5px; min-width: 0; }
+    .vw-task-mini span { min-width: 0; overflow-wrap: anywhere; }
 
     #mobile-nav, #mobile-fab-wrap, #mobile-more-btn, #more-popover, #mob-image-preview { display: none; }
 
@@ -611,27 +705,29 @@
       .holo-floor { bottom: 200px; width: 240px; height: 240px; }
       #sys-strip { display: none; }
 
-      #top-bar { margin: max(8px, env(safe-area-inset-top)) 10px 0; height: 48px; padding: 0 10px; }
+      #top-bar { margin: max(8px, env(safe-area-inset-top)) 10px 0; height: 48px; padding: 0 10px; gap: 6px; }
       .desktop-only { display: none !important; }
-      #mobile-more-btn { display: inline-flex; min-height: 34px; }
+      #mobile-more-btn { display: inline-flex; min-height: 36px; flex-shrink: 0; }
       .hud-btn { height: 34px; font-size: 11px; padding: 4px 9px; }
 
       #more-popover {
         position: absolute; top: calc(max(8px, env(safe-area-inset-top)) + 54px); right: 12px; z-index: 260;
-        width: 255px; background: var(--surface-solid); border: 1px solid var(--border-glass); border-radius: 16px;
+        width: min(272px, calc(100vw - 24px)); max-height: calc(100dvh - 84px); overflow-y: auto;
+        background: var(--surface-solid); border: 1px solid var(--border-glass); border-radius: 16px;
         padding: 12px; box-shadow: var(--shadow-hud); flex-direction: column; gap: 10px;
       }
       #more-popover.open { display: flex; }
+      #more-popover .hud-btn { min-height: 38px; }
 
       #live-subtitle {
-        bottom: calc(136px + env(safe-area-inset-bottom)); width: calc(100% - 24px); max-height: 66px;
+        bottom: calc(136px + env(safe-area-inset-bottom)); width: calc(100% - 24px); max-width: 640px; max-height: 66px;
         font-size: 12.5px; padding: 8px 12px; line-height: 1.5;
       }
       #action-banner { bottom: calc(210px + env(safe-area-inset-bottom)); }
       #webcam-box { width: 132px; height: 102px; bottom: calc(210px + env(safe-area-inset-bottom)); right: 10px; }
 
       #mob-image-preview {
-        position: fixed; left: 12px; right: 12px;
+        position: fixed; left: 12px; right: 12px; max-width: 640px; margin: 0 auto;
         bottom: calc(126px + env(safe-area-inset-bottom)); z-index: 135;
         background: var(--surface-solid); border: 1px solid var(--accent-cyan);
         border-radius: 14px; padding: 6px 10px; box-shadow: var(--shadow-hud);
@@ -640,7 +736,7 @@
       #mob-preview-thumb { width: 34px; height: 34px; border-radius: 8px; object-fit: cover; border: 1px solid var(--border-glass); }
 
       #mobile-fab-wrap {
-        display: flex; position: fixed; left: 10px; right: 10px;
+        display: flex; position: fixed; left: 10px; right: 10px; max-width: 660px; margin: 0 auto;
         bottom: calc(66px + env(safe-area-inset-bottom)); z-index: 130;
         align-items: center; gap: 7px; background: var(--surface-glass); backdrop-filter: blur(16px);
         border: 1px solid var(--border-glass); border-radius: 20px; padding: 6px 8px; box-shadow: var(--shadow-hud);
@@ -657,9 +753,9 @@
       }
       #mob-input {
         flex: 1; min-width: 0; min-height: 40px; background: rgba(255,255,255,0.08);
-        border: 1px solid rgba(255,255,255,0.14); border-radius: 14px; padding: 8px 12px; color: var(--text-primary); font-size: 13.5px; outline: none;
+        border: 1px solid rgba(255,255,255,0.14); border-radius: 14px; padding: 8px 12px; color: var(--text-primary); font-size: 15px; outline: none;
       }
-      .mob-btn { min-width: 38px; min-height: 40px; border-radius: 12px; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.14); color: var(--text-primary); font-size: 15px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+      .mob-btn { min-width: 40px; min-height: 42px; border-radius: 12px; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.14); color: var(--text-primary); font-size: 15px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex-shrink: 0; }
       .mob-btn.primary { background: #0284c7; border-color: var(--accent-cyan); color: #fff; }
       .mob-btn.wa { background: rgba(37,211,102,0.18); border-color: rgba(37,211,102,0.45); }
 
@@ -685,11 +781,98 @@
       .sidebar[data-sheet="full"] { transform: translateY(0%); }
       .sidebar .tabs { display: none; }
       .sheet-handle-bar {
-        display: flex; flex-shrink: 0; flex-direction: column; align-items: center; gap: 4px;
-        padding: 8px 14px 6px; border-bottom: 1px solid rgba(255,255,255,0.08); cursor: grab; touch-action: none;
+        display: flex; flex-shrink: 0; flex-direction: column; align-items: center; gap: 6px;
+        padding: 8px 14px 8px; border-bottom: 1px solid rgba(255,255,255,0.08); cursor: grab; touch-action: none;
       }
       .sheet-pill { width: 42px; height: 4px; border-radius: 99px; background: rgba(148,163,184,0.5); }
-      .sheet-hdr-row { width: 100%; display: flex; justify-content: space-between; align-items: center; font-family: var(--font-head); font-size: 12px; color: var(--accent-cyan); }
+      .sheet-hdr-row { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 8px; font-family: var(--font-head); font-size: 12.5px; color: var(--accent-cyan); }
+      .sheet-hdr-row #sheet-title { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 700; }
+      .sheet-hdr-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+      .pane-body { padding: 12px 12px calc(24px + env(safe-area-inset-bottom)); }
+      .chat-messages { padding: 14px 12px calc(18px + env(safe-area-inset-bottom)); }
+      .subtab-btn { min-height: 38px; padding: 7px 6px; font-size: 11.5px; }
+      .small-btn { min-height: 34px; padding: 6px 10px; font-size: 11.5px; }
+    }
+
+    /* Centered Tablet Bottom Sheet (640px – 1023px) */
+    @media (min-width: 640px) and (max-width: 1023px) {
+      .sidebar {
+        left: 50%; right: auto; width: min(680px, calc(100% - 24px));
+        border-left: 1px solid var(--border-glass); border-right: 1px solid var(--border-glass);
+        transform: translate(-50%, 105%);
+      }
+      .sidebar[data-sheet="peek"] { transform: translate(-50%, 68%); }
+      .sidebar[data-sheet="half"] { transform: translate(-50%, 42%); }
+      .sidebar[data-sheet="full"] { transform: translate(-50%, 0%); }
+      .vw-rooms { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    }
+
+    /* Mobile Forms, Mind & Schedule Ergonomics (<= 639px) */
+    @media (max-width: 639px) {
+      .mini-form input, .mini-form select, .mini-form textarea,
+      .vw-skill-form input, .vw-skill-form textarea, .vw-learn-row input,
+      .ent-card input, .ent-card textarea, .ent-card select,
+      .chat-composer input[type="text"], .wa-card input, .wa-card textarea {
+        font-size: 16px;
+      }
+      #task-add-form .card-row {
+        display: grid; grid-template-columns: 1fr auto; gap: 7px; align-items: stretch;
+      }
+      #new-task-time { grid-column: 1 / -1; width: 100%; min-height: 40px; }
+      #new-task-rec { width: 100%; min-height: 42px; }
+      #add-task-btn { min-width: 96px; min-height: 42px; font-size: 13px; }
+
+      #contact-form-fields .card-row > input,
+      #tab-socials .mini-form .card-row > input,
+      #tab-socials .mini-form .card-row > select {
+        flex: 1 1 100% !important; width: 100%;
+      }
+      #live-skill-form .card-row:first-child { flex-direction: column; align-items: stretch; }
+      #live-skill-form .card-row:first-child > input { flex: none !important; width: 100%; }
+      #live-skill-form .card-row:last-child .small-btn { min-height: 40px; }
+      .vw-learn-row button { min-height: 40px; padding: 6px 12px; }
+      .vw-actions .small-btn { flex: 1 1 calc(50% - 4px); min-height: 38px; }
+      .social-grid, .cmd-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+      .social-tile { padding: 12px 10px; font-size: 12px; }
+    }
+
+    /* Narrow Phones (<= 480px) */
+    @media (max-width: 480px) {
+      .vw-stage { padding: 10px; gap: 9px; }
+      .vw-rooms { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+      .vw-kpi-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+      .vw-room-chip { min-height: 40px; padding: 7px 8px; font-size: 11px; }
+      .vw-pill { font-size: 9.5px; padding: 3px 8px; }
+      #toast-container { right: 12px; left: 12px; align-items: center; }
+    }
+
+    /* Ultra-Compact Phones (<= 380px) */
+    @media (max-width: 380px) {
+      #top-bar { margin: max(6px, env(safe-area-inset-top)) 6px 0; padding: 0 7px; gap: 4px; height: 44px; }
+      .bar-left { gap: 4px; }
+      #status-pill { padding: 3px 7px; font-size: 9.5px; gap: 4px; }
+      #top-bar .hud-btn { height: 32px; padding: 4px 7px; font-size: 10.5px; }
+      #mobile-fab-wrap { left: 6px; right: 6px; padding: 5px 6px; gap: 5px; }
+      #mob-mic-btn { width: 40px; height: 40px; font-size: 16px; }
+      .mob-btn { min-width: 36px; min-height: 38px; font-size: 14px; }
+      .social-grid { grid-template-columns: 1fr; }
+    }
+
+    /* Short Landscape Mobile Viewports */
+    @media (max-width: 1023px) and (max-height: 520px) {
+      #halo-ring { top: 44%; width: 148px; height: 148px; }
+      .holo-floor { display: none; }
+      #live-subtitle { bottom: calc(116px + env(safe-area-inset-bottom)); max-height: 46px; padding: 5px 10px; font-size: 11.5px; }
+      .sidebar { height: 90dvh; }
+      #mobile-fab-wrap { bottom: calc(58px + env(safe-area-inset-bottom)); }
+      .mob-nav-btn { min-height: 44px; }
+      .vw-house-svg { max-height: 210px; width: auto; max-width: 100%; margin: 0 auto; }
+    }
+    @media (max-width: 639px) and (max-height: 520px) {
+      .sidebar[data-sheet="half"] { transform: translateY(30%); }
+    }
+    @media (min-width: 640px) and (max-width: 1023px) and (max-height: 520px) {
+      .sidebar[data-sheet="half"] { transform: translate(-50%, 30%); }
     }
 
     @media (prefers-reduced-motion: reduce) {
@@ -761,6 +944,46 @@
   </div>
 </div>
 
+<!-- ENTERPRISE COMMAND LAUNCHER MODAL -->
+<div id="cmd-modal" class="ent-modal" role="dialog" aria-label="Enterprise Command Launcher">
+  <div class="ent-card">
+    <div class="ent-card-hdr">
+      <h3>⚡ Enterprise Command Launcher</h3>
+      <button type="button" class="small-btn danger" id="cmd-close-btn">✕</button>
+    </div>
+    <div class="cmd-grid">
+      <button type="button" class="cmd-tile" data-cmd="excel"><strong>📊 Create Excel (.xlsx)</strong><span>Build &amp; save to PC Documents</span></button>
+      <button type="button" class="cmd-tile" data-cmd="export_tasks"><strong>📋 Export Schedule</strong><span>Download Tasks Excel report</span></button>
+      <button type="button" class="cmd-tile" data-cmd="whatsapp"><strong>💬 Open WhatsApp</strong><span>Mobile app or Chrome Web</span></button>
+      <button type="button" class="cmd-tile" data-cmd="briefing"><strong>☀️ Morning Briefing</strong><span>Islamabad PKT weather &amp; plan</span></button>
+      <button type="button" class="cmd-tile" data-cmd="auto_skill"><strong>✨ Auto-Learn Skill</strong><span>Train Jarvis a new capability</span></button>
+      <button type="button" class="cmd-tile" data-cmd="office"><strong>💼 Home &amp; Office</strong><span>Inspect live Islamabad life</span></button>
+    </div>
+    <span style="font-size:11px;color:var(--text-muted);font-family:var(--font-mono);">Shortcut: Ctrl+K anywhere • Voice: "Open my PC and make a new Excel file"</span>
+  </div>
+</div>
+
+<!-- EXCEL WORKBOOK STUDIO MODAL -->
+<div id="excel-modal" class="ent-modal" role="dialog" aria-label="Excel Workbook Studio">
+  <form class="ent-card" id="excel-builder-form">
+    <div class="ent-card-hdr">
+      <h3>📊 Excel Workbook Studio</h3>
+      <button type="button" class="small-btn danger" id="excel-close-btn">✕</button>
+    </div>
+    <input type="text" id="xl-filename" placeholder="Filename (e.g. Monthly_Budget_2026)" required>
+    <div class="card-row">
+      <input type="text" id="xl-sheet" placeholder="Sheet Name (Summary)" style="flex:1;">
+      <input type="text" id="xl-title" placeholder="Report Title Banner" style="flex:1.4;">
+    </div>
+    <input type="text" id="xl-headers" placeholder="Columns comma-separated (Date, Category, Amount, Status)" value="Date, Item, Category, Amount">
+    <textarea id="xl-rows" placeholder="One row per line (comma-separated values)">2026-12-08, Cloud Hosting, Infrastructure, 45
+2026-12-09, Client Retainer, Revenue, 1200</textarea>
+    <div class="card-row">
+      <button type="submit" class="small-btn green" style="flex:1;justify-content:center;min-height:40px;">💾 Create &amp; Save to Documents</button>
+    </div>
+  </form>
+</div>
+
 <div class="app-shell">
   <main class="stage">
     <!-- Single-Row Sleek Top Command Header -->
@@ -775,6 +998,7 @@
         <button id="btn-audio-call" class="hud-btn" title="Hands-free Auto-VAD audio call">📞 Audio</button>
         <button id="btn-video-call" class="hud-btn" title="Live camera vision call">📹 Video</button>
         <button id="btn-test-voice" class="hud-btn" title="Test Jarvis voice output">🔊 Test</button>
+        <button id="btn-cmd-launcher" class="hud-btn" title="Enterprise Command Launcher (Ctrl+K)">⚡ Cmd</button>
         <button id="btn-interrupt" class="hud-btn danger" title="Stop Jarvis speaking">⏹ Stop</button>
       </div>
       <div class="bar-right desktop-only">
@@ -826,6 +1050,7 @@
       </div>
       <div class="card-row">
         <button class="hud-btn" id="mob-key-select" style="flex:1;justify-content:center;">🔑 API Key: Auto</button>
+        <button class="hud-btn" id="mob-cmd-launcher" style="justify-content:center;">⚡ Tools</button>
       </div>
       <div class="card-row">
         <select id="mob-lang-mode" class="lang-select" style="flex:1;" aria-label="Mobile Language Mode">
@@ -843,6 +1068,8 @@
     <div id="call-banner"><span id="call-type-label">CALL</span><span id="call-timer">00:00</span></div>
     <div id="action-banner">
       <a id="action-banner-link" href="#" target="_blank" rel="noopener">💬 Open Link ↗</a>
+      <span class="banner-sep" id="action-banner-sep"></span>
+      <button type="button" class="banner-act" id="action-banner-alt" style="display:none;">💾 Save</button>
       <button class="small-btn danger" id="action-banner-close">✕</button>
     </div>
 
@@ -885,8 +1112,11 @@
     <div class="sheet-handle-bar" id="sheet-handle">
       <div class="sheet-pill"></div>
       <div class="sheet-hdr-row">
-        <span id="sheet-title">J.A.R.V.I.S Command Hub</span>
-        <button class="small-btn" id="sheet-close-btn">✕ Hide</button>
+        <span id="sheet-title">J.A.R.V.I.S • Chat</span>
+        <div class="sheet-hdr-actions">
+          <button type="button" class="small-btn" id="sheet-expand-btn" aria-label="Toggle sheet height">⤢ Full</button>
+          <button type="button" class="small-btn danger" id="sheet-close-btn">✕ Hide</button>
+        </div>
       </div>
     </div>
 
@@ -906,6 +1136,7 @@
       <div id="typing-indicator"><span></span><span></span><span></span></div>
       <div class="quick-chips">
         <button class="chip wa" id="chip-quick-wa">💬 Quick WA</button>
+        <button class="chip" id="chip-new-excel">📊 Excel</button>
         <button class="chip" data-prompt="Give me my morning briefing">☀️ Briefing</button>
         <button class="chip" data-prompt="Show me my pending tasks">📋 Tasks</button>
         <button class="chip" data-prompt="Give me my weekly task report">📊 Report</button>
@@ -1001,16 +1232,16 @@
         </div>
       </div>
       <div class="pane-body no-scrollbars">
-        <div class="section-hdr">Connected Platforms</div>
+        <div class="section-hdr">Connected Platforms (Device-Smart)</div>
         <div class="social-grid">
-          <a class="social-tile" style="--brand:#25D366" href="https://wa.me/" target="_blank" rel="noopener">💬 WhatsApp</a>
-          <a class="social-tile" style="--brand:#E1306C" href="https://www.instagram.com" target="_blank" rel="noopener">📸 Instagram</a>
-          <a class="social-tile" style="--brand:#1877F2" href="https://www.facebook.com" target="_blank" rel="noopener">📘 Facebook</a>
-          <a class="social-tile" style="--brand:#FE2C55" href="https://www.tiktok.com" target="_blank" rel="noopener">🎵 TikTok</a>
-          <a class="social-tile" style="--brand:#22D3EE" href="https://x.com" target="_blank" rel="noopener">𝕏 Twitter / X</a>
-          <a class="social-tile" style="--brand:#0A66C2" href="https://www.linkedin.com" target="_blank" rel="noopener">💼 LinkedIn</a>
-          <a class="social-tile" style="--brand:#FF0000" href="https://m.youtube.com" target="_blank" rel="noopener">▶️ YouTube</a>
-          <a class="social-tile" style="--brand:#F5C26B" href="https://mail.google.com" target="_blank" rel="noopener">✉️ Gmail</a>
+          <button type="button" class="social-tile" style="--brand:#25D366" data-platform-open="whatsapp">💬 WhatsApp</button>
+          <button type="button" class="social-tile" style="--brand:#E1306C" data-platform-open="instagram">📸 Instagram</button>
+          <button type="button" class="social-tile" style="--brand:#1877F2" data-platform-open="facebook">📘 Facebook</button>
+          <button type="button" class="social-tile" style="--brand:#FE2C55" data-platform-open="tiktok">🎵 TikTok</button>
+          <button type="button" class="social-tile" style="--brand:#22D3EE" data-platform-open="twitter">𝕏 Twitter / X</button>
+          <button type="button" class="social-tile" style="--brand:#0A66C2" data-platform-open="linkedin">💼 LinkedIn</button>
+          <button type="button" class="social-tile" style="--brand:#FF0000" data-platform-open="youtube">▶️ YouTube</button>
+          <button type="button" class="social-tile" style="--brand:#F5C26B" data-platform-open="gmail">✉️ Gmail</button>
         </div>
       </div>
     </section>
@@ -1153,28 +1384,24 @@
 
   function labelForActionUrl(url) {
     const u = String(url || '').toLowerCase();
-    if (u.includes('wa.me') || u.includes('whatsapp')) return '💬 Open WhatsApp ↗';
-    if (u.includes('youtube')) return '▶️ Open YouTube ↗';
-    if (u.includes('instagram') || u.includes('ig.me')) return '📸 Open Instagram ↗';
-    if (u.includes('facebook') || u.includes('m.me')) return '📘 Open Facebook ↗';
-    if (u.includes('tiktok')) return '🎵 Open TikTok ↗';
+    if (u.startsWith('whatsapp://')) return '📱 Open WhatsApp App ↗';
+    if (u.includes('web.whatsapp.com') || u.includes('wa.me')) return '💬 Open WhatsApp Web ↗';
+    if (u.startsWith('vnd.youtube://') || u.includes('youtube')) return '▶️ Open YouTube ↗';
+    if (u.startsWith('instagram://') || u.includes('instagram') || u.includes('ig.me')) return '📸 Open Instagram ↗';
+    if (u.startsWith('fb://') || u.includes('facebook') || u.includes('m.me')) return '📘 Open Facebook ↗';
+    if (u.startsWith('tiktok://') || u.includes('tiktok')) return '🎵 Open TikTok ↗';
+    if (u.includes('/api/files/')) return '⬇️ Download File';
     if (u.startsWith('tel:')) return '📞 Dial Number ↗';
     if (u.startsWith('sms:')) return '💬 Open SMS ↗';
     if (u.startsWith('mailto:')) return '✉️ Open Email ↗';
     return '🔗 Open Link ↗';
   }
 
-  function showActionBanner(url) {
-    const link = document.getElementById('action-banner-link');
-    link.href = url;
-    link.textContent = labelForActionUrl(url);
-    actionBanner.style.display = 'flex';
-  }
+  let handledAutoFiles = new Set();
 
-  function openExternalOrNative(url) {
+  function openRawUrl(url) {
     if (!url) return;
-    showActionBanner(url);
-    if (/^(tel:|sms:|mailto:)/i.test(url)) {
+    if (/^(tel:|sms:|mailto:|whatsapp:|vnd\.youtube:|instagram:|fb:|tiktok:|twitter:|linkedin:|geo:)/i.test(url)) {
       try { window.location.href = url; } catch {}
       return;
     }
@@ -1188,6 +1415,154 @@
       a.click();
       a.remove();
     } catch {}
+  }
+
+  function showActionBanner(url, altLabel = null, altHandler = null) {
+    const link = document.getElementById('action-banner-link');
+    const sep = document.getElementById('action-banner-sep');
+    const altBtn = document.getElementById('action-banner-alt');
+    link.href = url;
+    link.textContent = labelForActionUrl(url);
+    link.onclick = null;
+    if (altLabel && altHandler) {
+      altBtn.textContent = altLabel;
+      altBtn.style.display = 'inline-block';
+      sep.style.display = 'inline-block';
+      altBtn.onclick = altHandler;
+    } else {
+      altBtn.style.display = 'none';
+      sep.style.display = 'none';
+      altBtn.onclick = null;
+    }
+    actionBanner.style.display = 'flex';
+  }
+
+  async function downloadWorkspaceFile(fileObj) {
+    if (!fileObj?.id) return;
+    try {
+      const res = await apiFetch(fileObj.download_url || `/api/files/${fileObj.id}/download`);
+      if (!res.ok) { showToast('Could not download file'); return; }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileObj.filename || 'Jarvis_Report.xlsx';
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      showToast(`⬇️ Downloaded ${fileObj.filename}`);
+    } catch {
+      showToast('Download failed');
+    }
+  }
+
+  async function saveFileToPcDocuments(fileObj) {
+    if (!fileObj?.id) return;
+    try {
+      const res = await apiFetch(fileObj.download_url || `/api/files/${fileObj.id}/download`);
+      if (!res.ok) { showToast('Could not fetch file'); return; }
+      const blob = await res.blob();
+      if ('showSaveFilePicker' in window) {
+        try {
+          const ext = fileObj.format ? `.${fileObj.format}` : '.xlsx';
+          const handle = await window.showSaveFilePicker({
+            suggestedName: fileObj.filename || 'Jarvis_Report.xlsx',
+            startIn: 'documents',
+            types: [{
+              description: 'Document / Spreadsheet',
+              accept: { [fileObj.mime_type || 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']: [ext] },
+            }],
+          });
+          const writable = await handle.createWritable();
+          await writable.write(blob);
+          await writable.close();
+          showToast(`💾 Saved "${fileObj.filename}" to your chosen folder!`);
+          return;
+        } catch (err) {
+          if (err?.name === 'AbortError') return;
+        }
+      }
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileObj.filename || 'Jarvis_Report.xlsx';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      showToast(`⬇️ Downloaded "${fileObj.filename}"`);
+    } catch {
+      showToast('Could not save file');
+    }
+  }
+
+  function handleCreatedFile(fileObj, autoDownload = true) {
+    if (!fileObj) return;
+    if (latestDash) {
+      const existing = (latestDash.files || []).filter(f => f.id !== fileObj.id);
+      latestDash.files = [fileObj, ...existing].slice(0, 30);
+      renderMindPane();
+    }
+    const link = document.getElementById('action-banner-link');
+    const sep = document.getElementById('action-banner-sep');
+    const altBtn = document.getElementById('action-banner-alt');
+    link.href = '#';
+    link.textContent = `⬇️ ${fileObj.filename}`;
+    link.onclick = (e) => { e.preventDefault(); downloadWorkspaceFile(fileObj); };
+    altBtn.textContent = '💾 Save to Documents';
+    altBtn.style.display = 'inline-block';
+    sep.style.display = 'inline-block';
+    altBtn.onclick = () => saveFileToPcDocuments(fileObj);
+    actionBanner.style.display = 'flex';
+    if (autoDownload && !handledAutoFiles.has(fileObj.id)) {
+      handledAutoFiles.add(fileObj.id);
+      downloadWorkspaceFile(fileObj);
+    }
+  }
+
+  function openExternalOrNative(url, nativeUrl = null, fileObj = null) {
+    if (fileObj) {
+      handleCreatedFile(fileObj, true);
+      return;
+    }
+    if (!url && !nativeUrl) return;
+
+    let desktopUrl = url || '';
+    if (!IS_MOBILE && desktopUrl.includes('wa.me/')) {
+      desktopUrl = desktopUrl.replace(/https?:\/\/wa\.me\/(\d*)(\?[^#]*)?/i, (_, num, qs) => {
+        const params = new URLSearchParams((qs || '').replace(/^\?/, ''));
+        if (num) params.set('phone', num);
+        const query = params.toString();
+        return `https://web.whatsapp.com/${query ? 'send?' + query : ''}`;
+      });
+    }
+
+    if (IS_MOBILE && nativeUrl) {
+      showActionBanner(nativeUrl, '🌐 Web Fallback', () => openRawUrl(url));
+      openRawUrl(nativeUrl);
+      return;
+    }
+
+    showActionBanner(desktopUrl);
+    openRawUrl(desktopUrl);
+  }
+
+  function openPlatformClient(platform) {
+    const p = String(platform || '').toLowerCase();
+    const map = {
+      whatsapp:  { mob: 'https://wa.me/', native: 'whatsapp://send', web: 'https://web.whatsapp.com/' },
+      instagram: { mob: 'https://www.instagram.com/', native: 'instagram://app', web: 'https://www.instagram.com/' },
+      facebook:  { mob: 'https://m.facebook.com/', native: 'fb://feed', web: 'https://www.facebook.com/' },
+      tiktok:    { mob: 'https://www.tiktok.com/', native: 'tiktok://', web: 'https://www.tiktok.com/' },
+      twitter:   { mob: 'https://x.com/', native: 'twitter://', web: 'https://x.com/' },
+      linkedin:  { mob: 'https://www.linkedin.com/', native: 'linkedin://', web: 'https://www.linkedin.com/' },
+      youtube:   { mob: 'https://m.youtube.com/', native: 'vnd.youtube://', web: 'https://www.youtube.com/' },
+      gmail:     { mob: 'mailto:', native: 'mailto:', web: 'https://mail.google.com/' },
+    }[p];
+    if (!map) return;
+    openExternalOrNative(IS_MOBILE ? map.mob : map.web, IS_MOBILE ? map.native : null);
   }
 
   document.getElementById('action-banner-close').onclick = () => { actionBanner.style.display = 'none'; };
@@ -1227,8 +1602,25 @@
     }
   }
 
-  function addChatBubble(role, text, actionUrl = null, thumbUrl = null) {
-    if (!text && !thumbUrl) return null;
+  function appendFileCardToBubble(bubble, fileObj) {
+    if (!bubble || !fileObj || bubble.querySelector(`[data-file-card="${fileObj.id}"]`)) return;
+    const row = document.createElement('div');
+    row.dataset.fileCard = fileObj.id;
+    row.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;';
+    const dlBtn = document.createElement('button');
+    dlBtn.type = 'button'; dlBtn.className = 'small-btn green';
+    dlBtn.textContent = `⬇️ ${fileObj.filename}`;
+    dlBtn.onclick = () => downloadWorkspaceFile(fileObj);
+    const saveBtn = document.createElement('button');
+    saveBtn.type = 'button'; saveBtn.className = 'small-btn';
+    saveBtn.textContent = '💾 Save to Documents';
+    saveBtn.onclick = () => saveFileToPcDocuments(fileObj);
+    row.appendChild(dlBtn); row.appendChild(saveBtn);
+    bubble.appendChild(row);
+  }
+
+  function addChatBubble(role, text, actionUrl = null, thumbUrl = null, fileObj = null) {
+    if (!text && !thumbUrl && !fileObj) return null;
     const div = document.createElement('div');
     div.className = `msg ${role}`;
     if (thumbUrl) {
@@ -1237,10 +1629,12 @@
     if (text) {
       const span = document.createElement('span'); span.textContent = text; div.appendChild(span);
     }
-    if (actionUrl) {
+    if (fileObj) {
+      appendFileCardToBubble(div, fileObj);
+    } else if (actionUrl && !actionUrl.includes('/api/files/')) {
       const br = document.createElement('br');
       const a = document.createElement('a');
-      a.className = 'link-card'; a.href = actionUrl; a.target = '_blank'; a.rel = 'noopener'; a.textContent = '🔗 Open Action Link ↗';
+      a.className = 'link-card'; a.href = actionUrl; a.target = '_blank'; a.rel = 'noopener'; a.textContent = labelForActionUrl(actionUrl);
       div.appendChild(br); div.appendChild(a);
     }
     if (role !== 'system') {
@@ -1253,25 +1647,56 @@
     return div;
   }
 
-  function appendJarvisLine(text, isFirst = false, actionUrl = null) {
-    if (!text) return;
+  function appendJarvisLine(text, isFirst = false, actionUrl = null, fileObj = null) {
+    if (!text && !fileObj) return;
     if (isFirst || !activeJarvisBubble) {
-      activeJarvisBubble = addChatBubble('jarvis', text, actionUrl);
+      activeJarvisBubble = addChatBubble('jarvis', text, actionUrl, null, fileObj);
     } else {
       const bodySpan = activeJarvisBubble.querySelector('span');
-      if (bodySpan) bodySpan.textContent += ' ' + text;
-      if (actionUrl) {
+      if (bodySpan && text) bodySpan.textContent += ' ' + text;
+      if (fileObj) {
+        appendFileCardToBubble(activeJarvisBubble, fileObj);
+      } else if (actionUrl && !actionUrl.includes('/api/files/')) {
         const a = document.createElement('a');
-        a.className = 'link-card'; a.href = actionUrl; a.target = '_blank'; a.rel = 'noopener'; a.textContent = '🔗 Open Action Link ↗';
+        a.className = 'link-card'; a.href = actionUrl; a.target = '_blank'; a.rel = 'noopener'; a.textContent = labelForActionUrl(actionUrl);
         activeJarvisBubble.appendChild(a);
       }
       scrollDown(chatMessages);
     }
   }
 
-  function switchTab(tabName) {
+  const SHEET_TITLES = {
+    chat: 'J.A.R.V.I.S • Chat',
+    tasks: 'Schedule & Reports',
+    contacts: 'Contacts Directory',
+    socials: 'Social Dispatch',
+    memory: 'Mind • Home & Skills',
+  };
+  let activeTabName = 'chat';
+
+  function syncSheetExpandBtn() {
+    const exp = document.getElementById('sheet-expand-btn');
+    if (!exp) return;
+    const st = sidebar.getAttribute('data-sheet');
+    exp.textContent = st === 'full' ? '⤓ Half' : '⤢ Full';
+  }
+
+  function setSheetState(nextState) {
+    sidebar.setAttribute('data-sheet', nextState);
+    syncSheetExpandBtn();
+  }
+
+  function switchTab(tabName, toggleIfSame = false) {
+    const curSheet = sidebar.getAttribute('data-sheet');
+    if (toggleIfSame && window.innerWidth < 1024 && activeTabName === tabName && curSheet !== 'closed') {
+      setSheetState('closed');
+      return;
+    }
+    activeTabName = tabName;
     const idx = Math.max(0, TAB_ORDER.indexOf(tabName));
     document.getElementById('tab-indicator').style.transform = `translateX(${idx * 100}%)`;
+    const sheetTitleEl = document.getElementById('sheet-title');
+    if (sheetTitleEl) sheetTitleEl.textContent = SHEET_TITLES[tabName] || 'J.A.R.V.I.S Command Hub';
     document.querySelectorAll('.tab-btn').forEach(b => {
       const act = b.dataset.tab === tabName;
       b.classList.toggle('active', act);
@@ -1280,8 +1705,8 @@
     document.querySelectorAll('.mob-nav-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tabName));
     document.querySelectorAll('.tab-pane').forEach(p => p.classList.toggle('active', p.id === 'tab-' + tabName));
     if (window.innerWidth < 1024) {
-      const cur = sidebar.getAttribute('data-sheet');
-      if (cur === 'closed') sidebar.setAttribute('data-sheet', tabName === 'chat' ? 'half' : 'full');
+      if (curSheet === 'closed') setSheetState(tabName === 'chat' ? 'half' : 'full');
+      else syncSheetExpandBtn();
     }
     refreshDashboard();
   }
@@ -1949,10 +2374,15 @@
     const msg = document.getElementById('wa-message').value.trim();
     const phone = resolvePhoneFromInput(rawTarget);
     if (!phone) { showToast('Enter valid number with country code or pick a saved contact'); return; }
-    openExternalOrNative(`https://wa.me/${phone}${msg ? '?text=' + encodeURIComponent(msg) : ''}`);
+    const enc = msg ? encodeURIComponent(msg) : '';
+    const webUrl = IS_MOBILE
+      ? `https://wa.me/${phone}${enc ? '?text=' + enc : ''}`
+      : `https://web.whatsapp.com/send?phone=${phone}${enc ? '&text=' + enc : ''}`;
+    const nativeUrl = IS_MOBILE ? `whatsapp://send?phone=${phone}${enc ? '&text=' + enc : ''}` : null;
+    openExternalOrNative(webUrl, nativeUrl);
     waModal.classList.remove('open');
     document.getElementById('wa-message').value = '';
-    showToast('Opening WhatsApp...');
+    showToast(IS_MOBILE ? 'Opening WhatsApp mobile app...' : 'Opening WhatsApp Web in Chrome...');
   };
   document.getElementById('wa-ask-ai-btn').onclick = () => {
     const target = document.getElementById('wa-target').value.trim();
@@ -1968,6 +2398,11 @@
     if (action === 'start_video_call') { if (activeCallType !== 'video') startCall('video'); }
     else if (action === 'start_audio_call') { if (activeCallType !== 'audio') startCall('audio'); }
     else if (action === 'end_call') { if (activeCallType) endCall(); }
+    else if (action === 'ui_tab:memory_journal') {
+      activeMindSubtab = 'journal';
+      document.querySelectorAll('.subtab-btn[data-mind]').forEach(b => b.classList.toggle('active', b.dataset.mind === 'journal'));
+      switchTab('memory');
+    }
     else if (action.startsWith('ui_tab:')) switchTab(action.split(':')[1]);
     else if (action.startsWith('ui_lang:')) {
       const v = action.split(':')[1];
@@ -2003,6 +2438,12 @@
     ws.onmessage = (ev) => {
       const msg = JSON.parse(ev.data);
       if (msg.active_key) updateActiveKeyBadge(msg.active_key);
+      if (msg.type === 'life_update' && msg.snapshot) {
+        if (!latestDash) latestDash = {};
+        latestDash.virtual_life = msg.snapshot;
+        if (activeTabName === 'memory' && activeMindSubtab === 'journal') renderMindPane();
+        return;
+      }
       if (msg.type === 'reminder') {
         activeJarvisBubble = null; activeSubtitleText = msg.text;
         addChatBubble('jarvis', `⏰ ${msg.text}`);
@@ -2016,26 +2457,32 @@
       const sentenceText = msg.text || msg.sentence || '';
       const isFirst = Boolean(msg.is_first_sentence || msg.action === 'intro' || msg.type === 'call_status');
 
-      if (msg.type === 'text_preview' && sentenceText) {
-        appendJarvisLine(sentenceText, isFirst, msg.open_url || null);
-        activeSubtitleText = isFirst ? sentenceText : (activeSubtitleText ? activeSubtitleText + ' ' + sentenceText : sentenceText);
-        liveSubtitle.innerText = activeSubtitleText; scrollDown(liveSubtitle);
-        if (msg.open_url) openExternalOrNative(msg.open_url);
+      if (msg.type === 'text_preview' && (sentenceText || msg.file_created)) {
+        appendJarvisLine(sentenceText, isFirst, msg.open_url || null, msg.file_created || null);
+        if (sentenceText) {
+          activeSubtitleText = isFirst ? sentenceText : (activeSubtitleText ? activeSubtitleText + ' ' + sentenceText : sentenceText);
+          liveSubtitle.innerText = activeSubtitleText; scrollDown(liveSubtitle);
+        }
+        if (msg.file_created) handleCreatedFile(msg.file_created, true);
+        else if (msg.open_url || msg.native_url) openExternalOrNative(msg.open_url, msg.native_url);
         handleUiAction(msg.action);
         return;
       }
 
-      if (sentenceText && !msg.text_already_shown && (msg.type === 'audio_sentence' || msg.type === 'response' || msg.type === 'call_status')) {
-        appendJarvisLine(sentenceText, isFirst, msg.open_url || null);
-        activeSubtitleText = isFirst ? sentenceText : (activeSubtitleText ? activeSubtitleText + ' ' + sentenceText : sentenceText);
-        liveSubtitle.innerText = activeSubtitleText; scrollDown(liveSubtitle);
+      if ((sentenceText || msg.file_created) && !msg.text_already_shown && (msg.type === 'audio_sentence' || msg.type === 'response' || msg.type === 'call_status')) {
+        appendJarvisLine(sentenceText, isFirst, msg.open_url || null, msg.file_created || null);
+        if (sentenceText) {
+          activeSubtitleText = isFirst ? sentenceText : (activeSubtitleText ? activeSubtitleText + ' ' + sentenceText : sentenceText);
+          liveSubtitle.innerText = activeSubtitleText; scrollDown(liveSubtitle);
+        }
       }
       if (msg.done || msg.type === 'audio_sentence' || msg.type === 'response') {
         refreshDashboard();
       }
       if (msg.done && !isActuallyAudioActive()) setState('idle');
-      if (msg.open_url && !msg.text_already_shown) {
-        openExternalOrNative(msg.open_url);
+      if (!msg.text_already_shown) {
+        if (msg.file_created) handleCreatedFile(msg.file_created, true);
+        else if (msg.open_url || msg.native_url) openExternalOrNative(msg.open_url, msg.native_url);
       }
       if (!msg.text_already_shown) handleUiAction(msg.action);
 
@@ -2475,14 +2922,57 @@
   }
 
   const ROOM_POS = {
-    quarters:    { x: 96,  y: 78,  label: 'HOME BEDROOM' },
-    kitchen:     { x: 252, y: 78,  label: 'HOME KITCHEN' },
-    lab:         { x: 98,  y: 184, label: 'TECH OFFICE' },
-    observatory: { x: 248, y: 184, label: 'ROOF TERRACE' },
+    quarters:    { x: 185, y: 158, label: 'HOME BEDROOM' },
+    kitchen:     { x: 470, y: 158, label: 'KITCHEN STUDIO' },
+    lab:         { x: 188, y: 318, label: 'TECH OFFICE' },
+    observatory: { x: 486, y: 318, label: 'ROOF TERRACE' },
   };
 
   let editingSkillDraft = { name: '', trigger_phrase: '', instructions: '' };
   let showLifeSkillsDrawer = false;
+  let focusSprintSeconds = 25 * 60;
+  let focusSprintRunning = false;
+  let focusSprintInterval = null;
+
+  function formatSprintTime(sec) {
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  }
+
+  function updateSprintDom() {
+    const el = document.getElementById('vw-sprint-clock');
+    const btn = document.getElementById('vw-sprint-toggle');
+    if (el) el.textContent = formatSprintTime(focusSprintSeconds);
+    if (btn) btn.textContent = focusSprintRunning ? '⏸ Pause' : '▶ Start';
+  }
+
+  function toggleFocusSprint() {
+    if (focusSprintRunning) {
+      focusSprintRunning = false;
+      clearInterval(focusSprintInterval);
+      focusSprintInterval = null;
+      updateSprintDom();
+      return;
+    }
+    focusSprintRunning = true;
+    triggerLifeAction('work', '25m Enterprise Focus Sprint');
+    clearInterval(focusSprintInterval);
+    focusSprintInterval = setInterval(() => {
+      if (focusSprintSeconds <= 1) {
+        focusSprintRunning = false;
+        focusSprintSeconds = 25 * 60;
+        clearInterval(focusSprintInterval);
+        focusSprintInterval = null;
+        showToast('🎯 Focus Sprint Complete! Jarvis gained +10 XP.');
+        updateSprintDom();
+        return;
+      }
+      focusSprintSeconds -= 1;
+      updateSprintDom();
+    }, 1000);
+    updateSprintDom();
+  }
 
   function escapeHtml(s) {
     return String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -2491,11 +2981,11 @@
   function buildVirtualHouseSvg(vl, displayRoom) {
     const tod = vl.timeOfDay || 'day';
     const skyColors = {
-      dawn:    ['#3b2260', '#f97316'],
-      day:     ['#0284c7', '#1e3a8a'],
-      evening: ['#4c1d95', '#ea580c'],
-      night:   ['#020617', '#0f172a'],
-    }[tod] || ['#0284c7', '#1e3a8a'];
+      dawn:    ['#2e1856', '#ea580c'],
+      day:     ['#0369a1', '#0f172a'],
+      evening: ['#3b185f', '#c2410c'],
+      night:   ['#020617', '#0a142e'],
+    }[tod] || ['#0369a1', '#0f172a'];
 
     const liveRoom = vl.room || 'lab';
     const pos = ROOM_POS[liveRoom] || ROOM_POS.lab;
@@ -2503,124 +2993,196 @@
     const actLow = (vl.activity || '').toLowerCase();
     const isCooking = liveRoom === 'kitchen' && (actLow.includes('cook') || actLow.includes('espresso') || actLow.includes('dinner') || actLow.includes('lunch') || actLow.includes('breakfast'));
     const isWorking = liveRoom === 'lab';
-    const pktShort = escapeHtml((vl.localTime || 'PKT').replace(/\s*(AM|PM)/, '$1'));
+    const pktShort = escapeHtml((vl.localTime || 'PKT').replace(/\s*(AM|PM)/, ' $1'));
     const taskCount = Number(vl.pendingTasksCount || 0);
+    const skillCount = (latestDash?.skills || []).length;
+    const goalShort = escapeHtml((vl.currentFocusGoal || 'PKT AUTOMATION').slice(0, 18));
 
     const charSvg = isSleeping && liveRoom === 'quarters'
-      ? `<g transform="translate(52, 78)">
-           <rect x="-24" y="-6" width="44" height="12" rx="6" fill="#0284c7" stroke="#22D3EE" stroke-width="1"/>
-           <circle cx="-26" cy="-4" r="9" fill="#0f172a" stroke="#22D3EE" stroke-width="1.4"/>
-           <line x1="-29" y1="-4" x2="-23" y2="-4" stroke="#38bdf8" stroke-width="1.5"/>
-           <text x="-12" y="-14" font-size="9" fill="#38bdf8" class="vw-zzz">Z</text>
-           <text x="-2" y="-22" font-size="11" fill="#a78bfa" class="vw-zzz">z</text>
+      ? `<g transform="translate(108, 152)">
+           <rect x="-34" y="-8" width="66" height="18" rx="7" fill="url(#bedDuvet)" stroke="#38bdf8" stroke-width="1.4"/>
+           <circle cx="-38" cy="-4" r="13" fill="#0f172a" stroke="#22D3EE" stroke-width="1.8"/>
+           <line x1="-43" y1="-4" x2="-33" y2="-4" stroke="#67e8f9" stroke-width="2"/>
+           <text x="-18" y="-22" font-size="14" fill="#38bdf8" font-weight="700" class="vw-zzz">Z</text>
+           <text x="-4" y="-34" font-size="16" fill="#a78bfa" font-weight="700" class="vw-zzz">z</text>
          </g>`
       : `<g class="vw-char-bob" transform="translate(${pos.x}, ${pos.y})">
-           <ellipse cx="0" cy="24" rx="14" ry="4" fill="rgba(34,211,238,0.28)"/>
-           <rect x="-8" y="8" width="6" height="15" rx="3" fill="#1e293b" stroke="#38bdf8" stroke-width="0.9"/>
-           <rect x="2" y="8" width="6" height="15" rx="3" fill="#1e293b" stroke="#38bdf8" stroke-width="0.9"/>
-           <rect x="-11" y="-12" width="22" height="22" rx="6" fill="#0f172a" stroke="#22D3EE" stroke-width="1.4"/>
-           <circle cx="0" cy="-2" r="4" fill="#22D3EE" class="vw-blink"/>
-           <circle cx="0" cy="-23" r="10" fill="#0f172a" stroke="#22D3EE" stroke-width="1.4"/>
-           <rect x="-6" y="-25" width="12" height="4" rx="2" fill="#22D3EE"/>
-           ${isCooking ? `<circle cx="15" cy="-4" r="4" fill="#f59e0b"/><text x="19" y="-8" font-size="11">🍳</text>` : ''}
-           ${isWorking ? `<rect x="11" y="-6" width="11" height="8" rx="1.5" fill="#22D3EE" opacity="0.88"/>` : ''}
-           ${liveRoom === 'observatory' ? `<text x="12" y="-10" font-size="11">☕</text>` : ''}
+           <ellipse cx="0" cy="36" rx="22" ry="6" fill="rgba(34,211,238,0.28)"/>
+           <rect x="-11" y="12" width="9" height="22" rx="4" fill="#1e293b" stroke="#38bdf8" stroke-width="1.2"/>
+           <rect x="2" y="12" width="9" height="22" rx="4" fill="#1e293b" stroke="#38bdf8" stroke-width="1.2"/>
+           <rect x="-15" y="-17" width="30" height="31" rx="8" fill="#0f172a" stroke="#22D3EE" stroke-width="1.8"/>
+           <circle cx="0" cy="-3" r="5.5" fill="#22D3EE" class="vw-blink"/>
+           <circle cx="0" cy="-32" r="13.5" fill="#0f172a" stroke="#22D3EE" stroke-width="1.8"/>
+           <rect x="-8" y="-35" width="16" height="5" rx="2.5" fill="#67e8f9"/>
+           ${isCooking ? `<circle cx="22" cy="-5" r="5" fill="#f59e0b"/><text x="27" y="-10" font-size="15">🍳</text>` : ''}
+           ${isWorking ? `<rect x="17" y="-9" width="16" height="11" rx="2" fill="#22D3EE" opacity="0.9"/>` : ''}
+           ${liveRoom === 'observatory' ? `<text x="18" y="-14" font-size="15">☕</text>` : ''}
          </g>`;
 
     const hl = (r) => {
-      if (liveRoom === r) return 'stroke="#22D3EE" stroke-width="2"';
-      if (displayRoom === r) return 'stroke="#a855f7" stroke-width="1.4"';
-      return 'stroke="rgba(148,163,184,0.25)" stroke-width="1"';
+      if (liveRoom === r) return 'stroke="#22D3EE" stroke-width="2.4"';
+      if (displayRoom === r) return 'stroke="#a855f7" stroke-width="1.6"';
+      return 'stroke="rgba(148,163,184,0.28)" stroke-width="1.2"';
     };
 
+    const nightWindow = tod === 'night' || tod === 'dawn';
+
     return `
-      <svg viewBox="0 0 340 230" class="vw-house-svg" xmlns="http://www.w3.org/2000/svg">
+      <svg viewBox="0 0 680 410" class="vw-house-svg" xmlns="http://www.w3.org/2000/svg">
         <defs>
           <linearGradient id="vwSky" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stop-color="${skyColors[0]}"/>
             <stop offset="100%" stop-color="${skyColors[1]}"/>
           </linearGradient>
+          <linearGradient id="roomWall" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#0d1834"/>
+            <stop offset="100%" stop-color="#070d1f"/>
+          </linearGradient>
+          <linearGradient id="bedDuvet" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#0284c7"/>
+            <stop offset="100%" stop-color="#4338ca"/>
+          </linearGradient>
+          <linearGradient id="screenGlow" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#082f49"/>
+            <stop offset="100%" stop-color="#041224"/>
+          </linearGradient>
+          <radialGradient id="lampCone" cx="0.5" cy="0" r="0.8">
+            <stop offset="0%" stop-color="#fde047" stop-opacity="${nightWindow || tod === 'evening' ? '0.45' : '0.15'}"/>
+            <stop offset="100%" stop-color="#fde047" stop-opacity="0"/>
+          </radialGradient>
         </defs>
-        <!-- Islamabad Sky & Margalla Hills Silhouette -->
-        <rect width="340" height="230" fill="url(#vwSky)"/>
-        <path d="M0 198 Q48 168 95 186 T195 174 T290 185 L340 176 L340 230 L0 230 Z" fill="rgba(15,23,42,0.42)"/>
-        ${tod === 'night' || tod === 'dawn'
-          ? '<circle cx="306" cy="24" r="8" fill="#fef3c7" opacity="0.92"/><circle cx="195" cy="14" r="1.2" fill="#fff"/><circle cx="240" cy="19" r="1" fill="#fff"/><circle cx="285" cy="11" r="1.3" fill="#fff"/>'
-          : '<circle cx="305" cy="24" r="11" fill="#fde047" opacity="0.92"/>'}
 
-        <!-- Modern Smart Home & Office Roof -->
-        <polygon points="8,15 170,2 332,15" fill="#0f172a" stroke="#22D3EE" stroke-width="1.2"/>
-        <text x="170" y="12" text-anchor="middle" font-size="6.8" font-family="monospace" fill="#67e8f9" font-weight="700">ISLAMABAD SMART RESIDENCE &amp; TECH OFFICE • ${pktShort}</text>
+        <!-- Dynamic Islamabad Sky, Clouds, Stars & Margalla Hills -->
+        <rect width="680" height="410" fill="url(#vwSky)"/>
+        <path d="M0 340 Q88 286 185 316 T380 294 T565 312 L680 296 L680 410 L0 410 Z" fill="rgba(10,18,38,0.48)"/>
+        <path d="M0 364 Q120 326 260 348 T510 336 L680 352 L680 410 L0 410 Z" fill="rgba(5,9,20,0.62)"/>
+        ${nightWindow
+          ? '<circle cx="608" cy="48" r="15" fill="#fef3c7" opacity="0.92"/><circle cx="614" cy="44" r="13" fill="' + skyColors[0] + '"/><circle cx="385" cy="28" r="1.8" fill="#fff"/><circle cx="465" cy="42" r="1.4" fill="#fff"/><circle cx="545" cy="24" r="1.8" fill="#fff"/><circle cx="515" cy="60" r="1.2" fill="#e2e8f0"/>'
+          : '<circle cx="606" cy="48" r="20" fill="#fde047" opacity="0.92"/><ellipse cx="140" cy="44" rx="34" ry="11" fill="rgba(255,255,255,0.16)"/><ellipse cx="420" cy="36" rx="44" ry="12" fill="rgba(255,255,255,0.13)"/>'}
 
-        <!-- TOP-LEFT: HOME BEDROOM -->
+        <!-- Modern Architectural Roofline -->
+        <polygon points="18,32 340,6 662,32" fill="#09132b" stroke="#22D3EE" stroke-width="1.8"/>
+        <rect x="170" y="14" width="340" height="18" rx="6" fill="rgba(8,47,73,0.9)" stroke="rgba(34,211,238,0.5)"/>
+        <text x="340" y="26" text-anchor="middle" font-size="10.5" font-family="monospace" fill="#67e8f9" font-weight="700">ISLAMABAD SMART VILLA &amp; TECH OFFICE • ${pktShort}</text>
+
+        <!-- ZONE 1: MASTER SMART QUARTERS (TOP-LEFT) -->
         <g data-room="quarters" style="cursor:pointer;">
-          <rect x="12" y="18" width="154" height="98" rx="6" fill="rgba(10,18,38,0.92)" ${hl('quarters')}/>
-          <text x="20" y="32" font-size="8.2" font-family="monospace" fill="#cbd5e1" font-weight="700">🏠 HOME BEDROOM</text>
-          <rect x="118" y="24" width="38" height="26" rx="3" fill="url(#vwSky)" stroke="#334155"/>
-          <path d="M118 46 Q130 38 142 44 L156 40 L156 50 L118 50 Z" fill="rgba(15,23,42,0.6)"/>
-          <!-- Bookshelf -->
-          <rect x="94" y="34" width="18" height="36" rx="2" fill="#1e293b" stroke="#475569"/>
-          <line x1="97" y1="44" x2="109" y2="44" stroke="#38bdf8" stroke-width="1.5"/>
-          <line x1="97" y1="54" x2="109" y2="54" stroke="#f59e0b" stroke-width="1.5"/>
-          <!-- Bed -->
-          <rect x="20" y="78" width="64" height="24" rx="4" fill="#1e293b" stroke="#475569"/>
-          <rect x="22" y="72" width="16" height="8" rx="3" fill="#e2e8f0"/>
-          <rect x="38" y="76" width="44" height="15" rx="3" fill="#0369a1"/>
+          <rect x="24" y="40" width="308" height="172" rx="10" fill="url(#roomWall)" ${hl('quarters')}/>
+          <rect x="24" y="182" width="308" height="30" rx="0" fill="rgba(30,41,59,0.5)"/>
+          <text x="38" y="60" font-size="11.5" font-family="monospace" fill="#e2e8f0" font-weight="700">🏠 MASTER QUARTERS</text>
+          <!-- Panoramic Window -->
+          <rect x="218" y="48" width="94" height="58" rx="5" fill="url(#vwSky)" stroke="#334155" stroke-width="1.5"/>
+          <path d="M218 96 Q244 80 268 92 L312 84 L312 106 L218 106 Z" fill="rgba(10,18,38,0.68)"/>
+          <line x1="265" y1="48" x2="265" y2="106" stroke="rgba(148,163,184,0.3)" stroke-width="1"/>
+          <!-- Bookshelf & Decor -->
+          <rect x="166" y="64" width="38" height="78" rx="3" fill="#1e293b" stroke="#475569"/>
+          <line x1="172" y1="82" x2="198" y2="82" stroke="#38bdf8" stroke-width="3"/>
+          <line x1="172" y1="100" x2="198" y2="100" stroke="#f59e0b" stroke-width="3"/>
+          <line x1="172" y1="118" x2="198" y2="118" stroke="#a855f7" stroke-width="3"/>
+          <!-- Plush Smart Bed -->
+          <rect x="38" y="146" width="122" height="44" rx="7" fill="#1e293b" stroke="#475569" stroke-width="1.4"/>
+          <rect x="42" y="136" width="30" height="14" rx="5" fill="#e2e8f0"/>
+          <rect x="74" y="142" width="84" height="32" rx="6" fill="url(#bedDuvet)"/>
           <!-- Nightstand & Warm Lamp -->
-          <rect x="126" y="80" width="22" height="22" rx="2" fill="#1e293b"/>
-          <polygon points="131,78 143,78 140,68 134,68" fill="#fbbf24" opacity="${tod === 'night' || tod === 'evening' ? '0.95' : '0.45'}"/>
+          <rect x="242" y="146" width="46" height="44" rx="4" fill="#1e293b" stroke="#475569"/>
+          <polygon points="248,144 282,144 274,122 256,122" fill="#fbbf24" opacity="${nightWindow || tod === 'evening' ? '0.96' : '0.45'}"/>
+          <polygon points="246,144 284,144 302,190 228,190" fill="url(#lampCone)"/>
+          <!-- Interactive Hotspot: Bed (Sleep/Wake) -->
+          <g class="vw-hotspot" data-life-hotspot="${isSleeping ? 'wake' : 'sleep'}">
+            <circle cx="116" cy="134" r="13" fill="rgba(34,211,238,0.16)" stroke="#22D3EE" stroke-width="1.3" class="vw-pulse-ring"/>
+            <circle cx="116" cy="134" r="10" fill="#082f49" stroke="#22D3EE" stroke-width="1.5"/>
+            <text x="116" y="138" text-anchor="middle" font-size="10">${isSleeping ? '☀️' : '💤'}</text>
+          </g>
         </g>
 
-        <!-- TOP-RIGHT: HOME KITCHEN -->
+        <!-- ZONE 2: CULINARY & ESPRESSO STUDIO (TOP-RIGHT) -->
         <g data-room="kitchen" style="cursor:pointer;">
-          <rect x="174" y="18" width="154" height="98" rx="6" fill="rgba(12,21,42,0.92)" ${hl('kitchen')}/>
-          <text x="182" y="32" font-size="8.2" font-family="monospace" fill="#cbd5e1" font-weight="700">🍳 HOME KITCHEN</text>
-          <!-- Overhead Cabinets -->
-          <rect x="182" y="36" width="54" height="14" rx="2" fill="#1e293b" stroke="#334155"/>
-          <!-- Fridge -->
-          <rect x="292" y="44" width="26" height="58" rx="3" fill="#334155" stroke="#64748b"/>
-          <line x1="292" y1="68" x2="318" y2="68" stroke="#0f172a" stroke-width="1.5"/>
-          <!-- Stove + Pan + Steam -->
-          <rect x="182" y="74" width="52" height="28" rx="3" fill="#1e293b" stroke="#475569"/>
-          <rect x="192" y="68" width="20" height="6" rx="2" fill="#f97316"/>
-          <path d="M196 62 Q199 56 196 50 M205 62 Q208 56 205 50" stroke="#e2e8f0" stroke-width="1.6" fill="none" class="vw-steam"/>
-          <!-- Espresso & Dining Bar -->
-          <rect x="242" y="80" width="42" height="22" rx="3" fill="#273449"/>
-          <circle cx="256" cy="76" r="4.5" fill="#fbbf24"/>
-          <rect x="268" y="68" width="11" height="12" rx="2" fill="#0ea5e9"/>
+          <rect x="348" y="40" width="308" height="172" rx="10" fill="url(#roomWall)" ${hl('kitchen')}/>
+          <rect x="348" y="182" width="308" height="30" rx="0" fill="rgba(30,41,59,0.5)"/>
+          <text x="362" y="60" font-size="11.5" font-family="monospace" fill="#e2e8f0" font-weight="700">🍳 CULINARY &amp; ESPRESSO</text>
+          <!-- Cabinets -->
+          <rect x="364" y="70" width="118" height="28" rx="4" fill="#1e293b" stroke="#334155"/>
+          <line x1="404" y1="70" x2="404" y2="98" stroke="#0f172a" stroke-width="1.5"/>
+          <line x1="444" y1="70" x2="444" y2="98" stroke="#0f172a" stroke-width="1.5"/>
+          <!-- Smart Fridge -->
+          <rect x="576" y="74" width="60" height="116" rx="6" fill="#334155" stroke="#64748b" stroke-width="1.4"/>
+          <line x1="576" y1="126" x2="636" y2="126" stroke="#0f172a" stroke-width="2"/>
+          <rect x="586" y="88" width="22" height="28" rx="3" fill="#082f49" stroke="#38bdf8"/>
+          <!-- Induction Range & Sizzling Pan -->
+          <rect x="364" y="136" width="104" height="54" rx="5" fill="#1e293b" stroke="#475569"/>
+          <rect x="386" y="124" width="40" height="10" rx="3" fill="#f97316"/>
+          <path d="M396 116 Q401 104 396 92 M412 116 Q417 104 412 92" stroke="#e2e8f0" stroke-width="2.4" fill="none" class="vw-steam"/>
+          <!-- Marble Island & Espresso Bar -->
+          <rect x="482" y="144" width="82" height="46" rx="5" fill="#273449" stroke="#64748b"/>
+          <rect x="482" y="144" width="82" height="8" rx="3" fill="#94a3b8"/>
+          <rect x="528" y="118" width="24" height="24" rx="4" fill="#0ea5e9" stroke="#67e8f9"/>
+          <circle cx="504" cy="136" r="8" fill="#fbbf24"/>
+          <!-- Interactive Hotspots: Cook & Espresso -->
+          <g class="vw-hotspot" data-life-hotspot="cook">
+            <circle cx="406" cy="112" r="10" fill="#082f49" stroke="#f97316" stroke-width="1.5"/>
+            <text x="406" y="116" text-anchor="middle" font-size="10">🍳</text>
+          </g>
+          <g class="vw-hotspot" data-life-hotspot="coffee">
+            <circle cx="540" cy="110" r="10" fill="#082f49" stroke="#22D3EE" stroke-width="1.5"/>
+            <text x="540" y="114" text-anchor="middle" font-size="10">☕</text>
+          </g>
         </g>
 
-        <!-- BOTTOM-LEFT: TECH OFFICE -->
+        <!-- ZONE 3: EXECUTIVE TECH OFFICE & AI LAB (BOTTOM-LEFT) -->
         <g data-room="lab" style="cursor:pointer;">
-          <rect x="12" y="122" width="154" height="100" rx="6" fill="rgba(8,16,36,0.95)" ${hl('lab')}/>
-          <text x="20" y="136" font-size="8.2" font-family="monospace" fill="#22D3EE" font-weight="700">💼 TECH OFFICE &amp; LAB</text>
-          <!-- Server rack -->
-          <rect x="20" y="148" width="22" height="64" rx="2" fill="#0f172a" stroke="#334155"/>
-          <circle cx="26" cy="156" r="2" fill="#10b981" class="vw-blink"/>
-          <circle cx="33" cy="156" r="2" fill="#22D3EE"/>
-          <circle cx="26" cy="166" r="2" fill="#22D3EE" class="vw-blink"/>
-          <circle cx="26" cy="176" r="2" fill="#f59e0b"/>
-          <!-- Executive Desk + Dual Live Telemetry Monitors -->
-          <rect x="52" y="182" width="96" height="30" rx="3" fill="#1e293b" stroke="#475569"/>
-          <rect x="58" y="150" width="40" height="26" rx="3" fill="#082f49" stroke="#22D3EE" stroke-width="1.2"/>
-          <rect x="103" y="150" width="40" height="26" rx="3" fill="#082f49" stroke="#a855f7" stroke-width="1.2"/>
-          <text x="78" y="162" text-anchor="middle" font-size="6.2" font-family="monospace" fill="#38bdf8" font-weight="700">${pktShort}</text>
-          <text x="78" y="170" text-anchor="middle" font-size="5.5" font-family="monospace" fill="#34d399">PKT LIVE</text>
-          <text x="123" y="162" text-anchor="middle" font-size="6" font-family="monospace" fill="#e9d5ff" font-weight="700">${taskCount} TASKS</text>
-          <text x="123" y="170" text-anchor="middle" font-size="5.3" font-family="monospace" fill="#22D3EE">SKILLS:${(latestDash?.skills || []).length}</text>
+          <rect x="24" y="224" width="308" height="172" rx="10" fill="#071024" ${hl('lab')}/>
+          <rect x="24" y="366" width="308" height="30" rx="0" fill="rgba(15,23,42,0.7)"/>
+          <text x="38" y="244" font-size="11.5" font-family="monospace" fill="#22D3EE" font-weight="700">💼 EXECUTIVE TECH OFFICE</text>
+          <!-- Server Rack -->
+          <rect x="38" y="264" width="42" height="122" rx="4" fill="#0b132b" stroke="#334155" stroke-width="1.4"/>
+          <circle cx="50" cy="278" r="3" fill="#10b981" class="vw-blink"/>
+          <circle cx="64" cy="278" r="3" fill="#22D3EE"/>
+          <circle cx="50" cy="296" r="3" fill="#22D3EE" class="vw-blink"/>
+          <circle cx="64" cy="296" r="3" fill="#a855f7"/>
+          <circle cx="50" cy="314" r="3" fill="#f59e0b"/>
+          <rect x="44" y="332" width="30" height="4" rx="2" fill="#1e293b"/>
+          <rect x="44" y="344" width="30" height="4" rx="2" fill="#1e293b"/>
+          <!-- Focus Goal Whiteboard -->
+          <rect x="218" y="246" width="102" height="32" rx="4" fill="#0f172a" stroke="#334155"/>
+          <text x="269" y="259" text-anchor="middle" font-size="7.5" font-family="monospace" fill="#94a3b8">ACTIVE FOCUS</text>
+          <text x="269" y="271" text-anchor="middle" font-size="8.2" font-family="monospace" fill="#67e8f9" font-weight="700">${goalShort}</text>
+          <!-- Executive Desk & Dual Telemetry Monitors -->
+          <rect x="102" y="334" width="202" height="52" rx="6" fill="#1e293b" stroke="#475569" stroke-width="1.4"/>
+          <rect x="114" y="282" width="84" height="46" rx="5" fill="url(#screenGlow)" stroke="#22D3EE" stroke-width="1.6"/>
+          <rect x="206" y="282" width="84" height="46" rx="5" fill="url(#screenGlow)" stroke="#a855f7" stroke-width="1.6"/>
+          <text x="156" y="302" text-anchor="middle" font-size="10.5" font-family="monospace" fill="#38bdf8" font-weight="700">${pktShort}</text>
+          <text x="156" y="317" text-anchor="middle" font-size="9" font-family="monospace" fill="#34d399">LVL ${vl.level || 1} • PKT</text>
+          <text x="248" y="302" text-anchor="middle" font-size="10.5" font-family="monospace" fill="#e9d5ff" font-weight="700">${taskCount} TASKS</text>
+          <text x="248" y="317" text-anchor="middle" font-size="9" font-family="monospace" fill="#22D3EE">SKILLS: ${skillCount}</text>
+          <!-- Interactive Hotspots: Desk Work & Auto-Skill -->
+          <g class="vw-hotspot" data-life-hotspot="auto_skill">
+            <circle cx="298" cy="284" r="11" fill="#082f49" stroke="#a855f7" stroke-width="1.5"/>
+            <text x="298" y="288" text-anchor="middle" font-size="10.5">✨</text>
+          </g>
         </g>
 
-        <!-- BOTTOM-RIGHT: ROOFTOP TERRACE -->
+        <!-- ZONE 4: MARGALLA ROOFTOP TERRACE (BOTTOM-RIGHT) -->
         <g data-room="observatory" style="cursor:pointer;">
-          <rect x="174" y="122" width="154" height="100" rx="6" fill="rgba(10,18,40,0.68)" ${hl('observatory')}/>
-          <text x="182" y="136" font-size="8.2" font-family="monospace" fill="#cbd5e1" font-weight="700">🔭 ROOFTOP TERRACE</text>
-          <rect x="178" y="192" width="146" height="20" fill="rgba(34,211,238,0.12)" stroke="#38bdf8" stroke-width="0.9"/>
-          <rect x="188" y="194" width="14" height="14" rx="2" fill="#b45309"/>
-          <circle cx="195" cy="187" r="9" fill="#15803d"/>
-          <rect x="220" y="192" width="26" height="14" rx="4" fill="#334155" stroke="#64748b"/>
-          <line x1="296" y1="178" x2="288" y2="208" stroke="#94a3b8" stroke-width="2"/>
-          <line x1="296" y1="178" x2="306" y2="208" stroke="#94a3b8" stroke-width="2"/>
-          <rect x="282" y="164" width="28" height="7" rx="3" transform="rotate(-22 296 168)" fill="#e2e8f0" stroke="#22D3EE"/>
+          <rect x="348" y="224" width="308" height="172" rx="10" fill="rgba(10,18,40,0.68)" ${hl('observatory')}/>
+          <text x="362" y="244" font-size="11.5" font-family="monospace" fill="#e2e8f0" font-weight="700">🔭 MARGALLA TERRACE</text>
+          <!-- Glass Balustrade -->
+          <rect x="358" y="352" width="288" height="36" rx="4" fill="rgba(34,211,238,0.12)" stroke="#38bdf8" stroke-width="1.3"/>
+          <!-- Olive Planter -->
+          <rect x="374" y="358" width="26" height="24" rx="3" fill="#b45309"/>
+          <circle cx="387" cy="344" r="16" fill="#15803d"/>
+          <circle cx="395" cy="336" r="11" fill="#16a34a"/>
+          <!-- Lounge Sofa -->
+          <rect x="434" y="354" width="66" height="24" rx="6" fill="#334155" stroke="#64748b"/>
+          <rect x="440" y="344" width="54" height="12" rx="4" fill="#475569"/>
+          <!-- Motorized Telescope -->
+          <line x1="590" y1="322" x2="574" y2="380" stroke="#94a3b8" stroke-width="3.2"/>
+          <line x1="590" y1="322" x2="608" y2="380" stroke="#94a3b8" stroke-width="3.2"/>
+          <rect x="562" y="300" width="52" height="13" rx="5" transform="rotate(-24 588 306)" fill="#e2e8f0" stroke="#22D3EE" stroke-width="1.6"/>
+          <!-- Interactive Hotspot: Stargaze -->
+          <g class="vw-hotspot" data-life-hotspot="observe">
+            <circle cx="622" cy="292" r="10.5" fill="#082f49" stroke="#22D3EE" stroke-width="1.5"/>
+            <text x="622" y="296" text-anchor="middle" font-size="10">🔭</text>
+          </g>
         </g>
 
         ${charSvg}
@@ -2641,7 +3203,8 @@
         if (!latestDash) latestDash = {};
         latestDash.virtual_life = data.snapshot;
         selectedLifeRoom = null;
-        renderMindPane();
+        if (action === 'auto_skill') await refreshDashboard();
+        else renderMindPane();
       }
       if (data?.message) showToast(data.message);
     } catch {
@@ -2651,6 +3214,77 @@
     }
   }
 
+  async function triggerAutoLearnSkill() {
+    showToast('✨ Jarvis is learning a new enterprise skill...');
+    try {
+      const r = await apiFetch('/api/skills/auto-learn', { method: 'POST' });
+      const d = await r.json();
+      if (!latestDash) latestDash = {};
+      if (d.skills) latestDash.skills = d.skills;
+      if (d.snapshot) latestDash.virtual_life = d.snapshot;
+      renderMindPane();
+      showToast(d.message || 'New skill learned!');
+    } catch {
+      showToast('Could not auto-learn skill right now');
+    }
+  }
+
+  function buildFilesVaultEl() {
+    const box = document.createElement('div');
+    box.className = 'vw-vault-panel';
+    const files = latestDash?.files || [];
+    const pcEnv = latestDash?.pc_env || {};
+    box.innerHTML = `
+      <div class="card-row">
+        <strong style="font-size:12px;color:var(--accent-cyan);">📁 Documents &amp; Excel Vault (${files.length})</strong>
+        <span style="font-size:10px;color:var(--text-muted);">${escapeHtml(pcEnv.platform || 'PC')} • Ready</span>
+      </div>
+      <div class="vw-preset-row">
+        <button type="button" class="small-btn green" id="vault-new-xl">+ 📊 New Excel</button>
+        <button type="button" class="small-btn" id="vault-export-tasks">📋 Tasks .xlsx</button>
+        <button type="button" class="small-btn" id="vault-export-contacts">📇 Contacts .xlsx</button>
+      </div>
+      <div id="vault-files-list" style="display:flex;flex-direction:column;gap:6px;"></div>`;
+
+    box.querySelector('#vault-new-xl').onclick = () => document.getElementById('excel-modal').classList.add('open');
+    box.querySelector('#vault-export-tasks').onclick = () => generateQuickExcelPreset('tasks');
+    box.querySelector('#vault-export-contacts').onclick = () => generateQuickExcelPreset('contacts');
+
+    const listEl = box.querySelector('#vault-files-list');
+    if (!files.length) {
+      const empty = document.createElement('div');
+      empty.style.cssText = 'font-size:11px;color:var(--text-muted);padding:4px 2px;';
+      empty.textContent = 'No Excel sheets or documents yet. Tap "+ New Excel" or say "Open my PC and make a new Excel file".';
+      listEl.appendChild(empty);
+    } else {
+      files.forEach(f => {
+        const fc = document.createElement('div');
+        fc.className = 'vw-file-card';
+        const kb = Math.max(1, Math.round((f.size_bytes || 1024) / 1024));
+        fc.innerHTML = `
+          <div class="card-row">
+            <strong>📊 ${escapeHtml(f.filename)}</strong>
+            <div style="display:flex;gap:4px;">
+              <button type="button" class="small-btn green" data-save-doc>💾 Docs</button>
+              <button type="button" class="small-btn" data-dl>⬇️</button>
+              <button type="button" class="small-btn danger" data-del>🗑️</button>
+            </div>
+          </div>
+          <span style="color:var(--text-muted);font-size:10.5px;">${kb} KB • ${escapeHtml(f.summary || '')}</span>`;
+        fc.querySelector('[data-save-doc]').onclick = () => saveFileToPcDocuments(f);
+        fc.querySelector('[data-dl]').onclick = () => downloadWorkspaceFile(f);
+        fc.querySelector('[data-del]').onclick = async () => {
+          const r = await apiFetch(`/api/files/${encodeURIComponent(f.id)}`, { method: 'DELETE' });
+          const d = await r.json();
+          if (r.ok && d.files) latestDash.files = d.files;
+          renderMindPane();
+        };
+        listEl.appendChild(fc);
+      });
+    }
+    return box;
+  }
+
   function buildSkillManagerEl() {
     const box = document.createElement('div');
     box.className = 'vw-skills-panel';
@@ -2658,7 +3292,7 @@
     box.innerHTML = `
       <div class="card-row">
         <strong style="font-size:12px;color:var(--accent-cyan);">⚡ Live Skills Manager (${skills.length})</strong>
-        <span style="font-size:10px;color:var(--text-muted);">Applied immediately to Jarvis AI</span>
+        <button type="button" class="small-btn green" id="sk-auto-learn-btn">✨ Auto-Learn Skill</button>
       </div>
       <div class="vw-preset-row">
         <button type="button" class="small-btn" data-preset="brief">☀️ Briefing Skill</button>
@@ -2678,6 +3312,7 @@
       </form>
       <div id="live-skills-list" style="display:flex;flex-direction:column;gap:6px;"></div>`;
 
+    box.querySelector('#sk-auto-learn-btn').onclick = triggerAutoLearnSkill;
     const presets = {
       brief: { name: 'morning_plan', trigger_phrase: 'start my day', instructions: 'Give Islamabad time & weather, list top 3 pending tasks, and move Jarvis to Tech Office.' },
       work: { name: 'office_status', trigger_phrase: 'office report', instructions: 'Summarize today pending tasks, system health, and API key status concisely in 2 sentences.' },
@@ -2728,7 +3363,7 @@
     if (!skills.length) {
       const empty = document.createElement('div');
       empty.style.cssText = 'font-size:11px;color:var(--text-muted);padding:4px 2px;';
-      empty.textContent = 'No custom skills yet. Use a preset above or type your own skill!';
+      empty.textContent = 'No custom skills yet. Tap "Auto-Learn Skill" or create one above!';
       sList.appendChild(empty);
     } else {
       skills.forEach(s => {
@@ -2736,7 +3371,7 @@
         sc.className = 'vw-skill-card';
         sc.innerHTML = `
           <div class="card-row">
-            <strong>⚡ ${escapeHtml(s.name)}</strong>
+            <strong>⚡ ${escapeHtml(s.name)} <span style="font-size:9.5px;color:var(--accent-gold);font-weight:500;">• ${escapeHtml(s.category || 'general')} • ${s.usage_count || 0}×</span></strong>
             <div style="display:flex;gap:4px;">
               <button type="button" class="small-btn green" data-run>▶ Run</button>
               <button type="button" class="small-btn" data-edit>✏️</button>
@@ -2773,6 +3408,7 @@
 
     if (activeMindSubtab === 'learned') {
       mList.appendChild(buildSkillManagerEl());
+      mList.appendChild(buildFilesVaultEl());
       const memHdr = document.createElement('div');
       memHdr.className = 'section-hdr';
       memHdr.textContent = `Stored Facts (${(latestDash.memories || []).length})`;
@@ -2791,7 +3427,9 @@
       const vl = latestDash.virtual_life || {
         room: 'lab', roomLabel: 'Tech Office', activity: 'Working at Tech Office',
         thought: 'Ready to learn and assist you, Sir.', mood: 'focused', isSleeping: false,
-        isManualOverride: false, localTime: '', dateLabel: '', city: 'Islamabad, Pakistan', timezone: 'Asia/Karachi (PKT)',
+        isManualOverride: false, autonomousMode: true, blockProgressPct: 50,
+        nextBlockTitle: 'Evening Transition', nextBlockTime: '18:30 PKT', xp: 100, level: 2,
+        localTime: '', dateLabel: '', city: 'Islamabad, Pakistan', timezone: 'Asia/Karachi (PKT)',
         timeOfDay: 'day', pendingTasksCount: 0, vitals: { energy: 85, hunger: 84, focus: 85, curiosity: 90 },
         routine: [], worldUpdates: [], episodes: latestDash.episodes || []
       };
@@ -2803,10 +3441,24 @@
       stage.innerHTML = `
         <div class="vw-top">
           <span class="vw-pill">📍 Islamabad, PK • ${escapeHtml(vl.localTime || '')} PKT</span>
-          <div style="display:flex;align-items:center;gap:5px;">
-            ${vl.isManualOverride ? '<button type="button" class="small-btn" id="vw-auto-sched-btn" style="padding:2px 6px;min-height:22px;font-size:9.5px;">↺ Auto PKT</button>' : ''}
-            <span style="color:var(--text-muted);">${escapeHtml(vl.roomLabel || 'Tech Office')} • ${escapeHtml(String(vl.mood || 'focused').toUpperCase())}</span>
+          <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+            <button type="button" class="vw-auto-toggle ${vl.autonomousMode === false ? 'off' : ''}" id="vw-auto-life-btn">
+              ${vl.autonomousMode === false ? '⏸ Auto: PAUSED' : '● Auto Life: ON'}
+            </button>
+            ${vl.isManualOverride ? '<button type="button" class="small-btn" id="vw-auto-sched-btn" style="padding:2px 7px;min-height:24px;font-size:9.5px;">↺ Resume PKT</button>' : ''}
           </div>
+        </div>
+        <div class="vw-kpi-strip">
+          <div class="vw-kpi"><span>LEVEL &amp; XP</span><strong>Lvl ${vl.level || 1} • ${vl.xp || 0} XP</strong></div>
+          <div class="vw-kpi"><span>ACTIVE ROOM</span><strong>${escapeHtml(vl.roomLabel || 'Tech Office')}</strong></div>
+          <div class="vw-kpi"><span>VAULT &amp; SKILLS</span><strong>${(latestDash.skills || []).length}⚡ / ${(latestDash.files || []).length}📊</strong></div>
+        </div>
+        <div class="vw-sched-bar">
+          <div class="vw-sched-meta">
+            <span>🕒 ${escapeHtml(vl.activity)}</span>
+            <span>${vl.blockProgressPct || 0}% → ${escapeHtml(vl.nextBlockTitle || 'Next')}</span>
+          </div>
+          <div class="vw-bar"><span style="width:${vl.blockProgressPct || 0}%"></span></div>
         </div>
         <div class="vw-rooms">
           <button type="button" class="vw-room-chip ${displayRoom==='quarters'?'active':''}" data-room="quarters">🛏️ Bedroom</button>
@@ -2818,22 +3470,36 @@
           ${buildVirtualHouseSvg(vl, displayRoom)}
         </div>
         <div class="vw-bubble">
-          <div class="vw-activity-title">${escapeHtml(vl.activity)}</div>
+          <div class="vw-activity-title">
+            <span>${escapeHtml(vl.activity)}</span>
+            <span style="font-size:10px;color:#94A3B8;font-family:var(--font-mono);">${escapeHtml(String(vl.mood || 'focused').toUpperCase())}</span>
+          </div>
           <div>"${escapeHtml(vl.thought)}"</div>
         </div>
         <div class="vw-vitals">
           <div class="vw-vital"><div class="vw-vital-hdr"><span>⚡ Energy</span><b>${vl.vitals?.energy ?? 85}%</b></div><div class="vw-bar"><span style="width:${vl.vitals?.energy ?? 85}%"></span></div></div>
-          <div class="vw-vital"><div class="vw-vital-hdr"><span>🍲 Food</span><b>${vl.vitals?.hunger ?? 84}%</b></div><div class="vw-bar"><span style="width:${vl.vitals?.hunger ?? 84}%"></span></div></div>
+          <div class="vw-vital"><div class="vw-vital-hdr"><span>🍲 Nutrition</span><b>${vl.vitals?.hunger ?? 84}%</b></div><div class="vw-bar"><span style="width:${vl.vitals?.hunger ?? 84}%"></span></div></div>
           <div class="vw-vital"><div class="vw-vital-hdr"><span>🎯 Focus</span><b>${vl.vitals?.focus ?? 85}%</b></div><div class="vw-bar"><span style="width:${vl.vitals?.focus ?? 85}%"></span></div></div>
           <div class="vw-vital"><div class="vw-vital-hdr"><span>🧠 Curiosity</span><b>${vl.vitals?.curiosity ?? 90}%</b></div><div class="vw-bar"><span style="width:${vl.vitals?.curiosity ?? 90}%"></span></div></div>
         </div>
+        <div class="vw-sprint-bar">
+          <div>
+            <div style="font-size:10px;font-family:var(--font-mono);color:#94A3B8;">OFFICE FOCUS SPRINT</div>
+            <div class="vw-sprint-clock" id="vw-sprint-clock">${formatSprintTime(focusSprintSeconds)}</div>
+          </div>
+          <div style="display:flex;gap:5px;">
+            <button type="button" class="small-btn green" id="vw-sprint-toggle">${focusSprintRunning ? '⏸ Pause' : '▶ Start'}</button>
+            <button type="button" class="small-btn" id="vw-sprint-reset">↺</button>
+          </div>
+        </div>
         <div class="vw-actions">
-          <button type="button" class="small-btn" data-life-act="work">💼 Office Work</button>
-          <button type="button" class="small-btn" data-life-act="home">🏠 Come Home</button>
-          <button type="button" class="small-btn" data-life-act="cook">🍳 Cook Meal</button>
-          <button type="button" class="small-btn" data-life-act="coffee">☕ Espresso</button>
-          <button type="button" class="small-btn" data-life-act="${vl.isSleeping ? 'wake' : 'sleep'}">${vl.isSleeping ? '☀️ Wake Up' : '💤 Sleep'}</button>
-          <button type="button" class="small-btn green" data-life-act="news_sync">🌍 News Sync</button>
+          <button type="button" class="small-btn" data-life-act="work">💼 Office</button>
+          <button type="button" class="small-btn" data-life-act="home">🏠 Home</button>
+          <button type="button" class="small-btn" data-life-act="cook">🍳 Cook</button>
+          <button type="button" class="small-btn" data-life-act="coffee">☕ Coffee</button>
+          <button type="button" class="small-btn" data-life-act="${vl.isSleeping ? 'wake' : 'sleep'}">${vl.isSleeping ? '☀️ Wake' : '💤 Sleep'}</button>
+          <button type="button" class="small-btn green" data-life-act="news_sync">🌍 News</button>
+          <button type="button" class="small-btn green" id="vw-auto-skill-btn">✨ Auto-Skill</button>
           <button type="button" class="small-btn" id="vw-toggle-skills-btn">⚡ Skills (${(latestDash.skills || []).length})</button>
         </div>
         <div class="vw-learn-row">
@@ -2845,8 +3511,26 @@
           <button type="button" class="small-btn" id="vw-learn-btn">🧠 Learn</button>
         </div>`;
 
+      stage.querySelector('#vw-auto-life-btn').onclick = () => triggerLifeAction('toggle_auto');
       const autoBtn = stage.querySelector('#vw-auto-sched-btn');
       if (autoBtn) autoBtn.onclick = () => triggerLifeAction('auto');
+      stage.querySelector('#vw-sprint-toggle').onclick = toggleFocusSprint;
+      stage.querySelector('#vw-sprint-reset').onclick = () => {
+        focusSprintRunning = false;
+        clearInterval(focusSprintInterval);
+        focusSprintInterval = null;
+        focusSprintSeconds = 25 * 60;
+        updateSprintDom();
+      };
+      stage.querySelector('#vw-auto-skill-btn').onclick = triggerAutoLearnSkill;
+      stage.querySelectorAll('[data-life-hotspot]').forEach(el => {
+        el.onclick = (e) => {
+          e.stopPropagation();
+          const act = el.dataset.lifeHotspot;
+          if (act === 'auto_skill') triggerAutoLearnSkill();
+          else triggerLifeAction(act);
+        };
+      });
       stage.querySelectorAll('[data-room]').forEach(el => {
         el.onclick = () => triggerLifeAction(`go:${el.dataset.room}`);
       });
@@ -2870,6 +3554,8 @@
       if (showLifeSkillsDrawer) {
         mList.appendChild(buildSkillManagerEl());
       }
+
+      mList.appendChild(buildFilesVaultEl());
 
       const pendingTodos = (latestDash.todos || []).slice(0, 4);
       if (pendingTodos.length) {
@@ -3049,10 +3735,15 @@
   sheetHandle.addEventListener('touchend', (e) => {
     const dy = e.changedTouches[0].clientY - dragStartY;
     const cur = sidebar.getAttribute('data-sheet');
-    if (dy < -40) sidebar.setAttribute('data-sheet', 'full');
-    else if (dy > 50) sidebar.setAttribute('data-sheet', cur === 'full' ? 'half' : 'closed');
+    if (dy < -40) setSheetState('full');
+    else if (dy > 50) setSheetState(cur === 'full' ? 'half' : 'closed');
   });
-  document.getElementById('sheet-close-btn').onclick = () => sidebar.setAttribute('data-sheet', 'closed');
+  document.getElementById('sheet-expand-btn').onclick = (e) => {
+    e.stopPropagation();
+    const cur = sidebar.getAttribute('data-sheet');
+    setSheetState(cur === 'full' ? 'half' : 'full');
+  };
+  document.getElementById('sheet-close-btn').onclick = () => setSheetState('closed');
 
   // Theme
   function toggleTheme() {
@@ -3111,7 +3802,8 @@
   document.getElementById('mob-wa-btn').onclick = () => openQuickWhatsAppModal();
   document.getElementById('chip-quick-wa').onclick = () => openQuickWhatsAppModal();
 
-  document.querySelectorAll('.tab-btn, .mob-nav-btn').forEach(btn => btn.onclick = () => switchTab(btn.dataset.tab));
+  document.querySelectorAll('.tab-btn').forEach(btn => btn.onclick = () => switchTab(btn.dataset.tab, false));
+  document.querySelectorAll('.mob-nav-btn').forEach(btn => btn.onclick = () => switchTab(btn.dataset.tab, true));
   document.querySelectorAll('.subtab-btn[data-subtab]').forEach(btn => {
     btn.onclick = () => {
       document.querySelectorAll('.subtab-btn[data-subtab]').forEach(b => b.classList.remove('active'));
@@ -3217,6 +3909,88 @@
     const d = await r.json(); showToast(d.message || 'Contacts imported'); refreshDashboard();
   };
 
+  // Enterprise Command Launcher & Excel Workbook Studio
+  const cmdModal = document.getElementById('cmd-modal');
+  const excelModal = document.getElementById('excel-modal');
+
+  async function generateQuickExcelPreset(presetName) {
+    showToast(`📊 Generating ${presetName} Excel (.xlsx)...`);
+    try {
+      const r = await apiFetch('/api/files/excel', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ preset: presetName }),
+      });
+      const d = await r.json();
+      if (r.ok && d.file) {
+        handleCreatedFile(d.file, true);
+        showToast(d.message || 'Excel file ready!');
+      } else {
+        showToast(d.detail || 'Could not generate Excel file');
+      }
+    } catch {
+      showToast('Excel creation failed');
+    }
+  }
+
+  const openCmdModal = () => cmdModal.classList.add('open');
+  document.getElementById('btn-cmd-launcher').onclick = openCmdModal;
+  document.getElementById('mob-cmd-launcher').onclick = () => { morePopover.classList.remove('open'); openCmdModal(); };
+  document.getElementById('cmd-close-btn').onclick = () => cmdModal.classList.remove('open');
+  cmdModal.onclick = (e) => { if (e.target === cmdModal) cmdModal.classList.remove('open'); };
+
+  document.getElementById('chip-new-excel').onclick = () => excelModal.classList.add('open');
+  document.getElementById('excel-close-btn').onclick = () => excelModal.classList.remove('open');
+  excelModal.onclick = (e) => { if (e.target === excelModal) excelModal.classList.remove('open'); };
+
+  document.querySelectorAll('[data-cmd]').forEach(btn => {
+    btn.onclick = () => {
+      cmdModal.classList.remove('open');
+      const cmd = btn.dataset.cmd;
+      if (cmd === 'excel') excelModal.classList.add('open');
+      else if (cmd === 'export_tasks') generateQuickExcelPreset('tasks');
+      else if (cmd === 'whatsapp') openPlatformClient('whatsapp');
+      else if (cmd === 'briefing') { switchTab('chat'); sendUserMessage('Give me my morning briefing'); }
+      else if (cmd === 'auto_skill') triggerAutoLearnSkill();
+      else if (cmd === 'office') {
+        activeMindSubtab = 'journal';
+        document.querySelectorAll('.subtab-btn[data-mind]').forEach(b => b.classList.toggle('active', b.dataset.mind === 'journal'));
+        switchTab('memory');
+      }
+    };
+  });
+
+  document.getElementById('excel-builder-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const filename = document.getElementById('xl-filename').value.trim() || 'Jarvis_Workbook';
+    const sheet_name = document.getElementById('xl-sheet').value.trim() || 'Summary';
+    const title = document.getElementById('xl-title').value.trim() || filename;
+    const headers = document.getElementById('xl-headers').value.split(',').map(s => s.trim()).filter(Boolean);
+    const rawLines = document.getElementById('xl-rows').value.split('\n').map(l => l.trim()).filter(Boolean);
+    const rows = rawLines.map(line => line.split(',').map(cell => cell.trim()));
+    try {
+      const r = await apiFetch('/api/files/excel', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ filename, sheet_name, title, headers, rows }),
+      });
+      const d = await r.json();
+      if (r.ok && d.file) {
+        excelModal.classList.remove('open');
+        handleCreatedFile(d.file, true);
+        showToast(d.message || 'Excel file ready!');
+      } else {
+        showToast(d.detail || 'Could not generate workbook');
+      }
+    } catch {
+      showToast('Failed to build Excel workbook');
+    }
+  };
+
+  document.querySelectorAll('[data-platform-open]').forEach(btn => {
+    btn.onclick = () => openPlatformClient(btn.dataset.platformOpen);
+  });
+
   document.getElementById('soc-send-btn').onclick = () => {
     const contact = document.getElementById('soc-contact').value.trim();
     const platform = document.getElementById('soc-platform').value;
@@ -3225,9 +3999,12 @@
     if (platform === 'whatsapp') {
       const phone = resolvePhoneFromInput(contact);
       if (phone) {
-        openExternalOrNative(`https://wa.me/${phone}?text=${encodeURIComponent(msg)}`);
+        const enc = encodeURIComponent(msg);
+        const webUrl = IS_MOBILE ? `https://wa.me/${phone}?text=${enc}` : `https://web.whatsapp.com/send?phone=${phone}&text=${enc}`;
+        const nativeUrl = IS_MOBILE ? `whatsapp://send?phone=${phone}&text=${enc}` : null;
+        openExternalOrNative(webUrl, nativeUrl);
         document.getElementById('soc-msg').value = '';
-        showToast('Opening WhatsApp...');
+        showToast(IS_MOBILE ? 'Opening WhatsApp app...' : 'Opening WhatsApp Web in Chrome...');
         return;
       }
     }
@@ -3245,6 +4022,9 @@
     } else if (e.altKey && e.key.toLowerCase() === 'w') {
       e.preventDefault();
       openQuickWhatsAppModal();
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      openCmdModal();
     }
   });
 

@@ -15,6 +15,7 @@ import * as voice from "./src/voiceService.js";
 import { jarvisAI } from "./src/aiClient.js";
 import { virtualLife } from "./src/virtualLife.js";
 import { keyManager } from "./src/keyManager.js";
+import { createExcelWorkbook, getPcEnvironmentInfo } from "./src/pcAutomation.js";
 
 dotenv.config();
 
@@ -148,6 +149,9 @@ class ConnectionManager {
 }
 
 const manager = new ConnectionManager();
+virtualLife.onChange((snapshot) => {
+  manager.broadcast({ type: "life_update", snapshot });
+});
 const app = express();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 15 * 1024 * 1024 } });
 
@@ -242,6 +246,8 @@ function buildDashboardPayload(): Record<string, any> {
     episodes: memory.getRecentEpisodes(12),
     virtual_life: virtualLife.getSnapshot(),
     key_status: keyManager.getPublicStatus(),
+    files: memory.listWorkspaceFiles(),
+    pc_env: getPcEnvironmentInfo(),
     system_report_weekly: memory.getSystemReport("weekly"),
     system_report_monthly: memory.getSystemReport("monthly"),
     chat_history: memory.getRecentChatMessages(30),
@@ -301,6 +307,85 @@ app.post("/api/skills", requireAuth, (req: Request, res: Response) => {
 app.delete("/api/skills/:name", requireAuth, (req: Request, res: Response) => {
   const deleted = memory.deleteSkill(String(req.params.name || ""));
   res.json({ deleted, skills: memory.getSkills() });
+});
+
+app.post("/api/skills/auto-learn", requireAuth, async (_req: Request, res: Response) => {
+  const result = await virtualLife.autoLearnNewSkill();
+  res.json({ ...result, skills: memory.getSkills() });
+});
+
+// Enterprise Workspace Documents & Excel Automation Vault
+app.get("/api/files", requireAuth, (_req: Request, res: Response) => {
+  res.json({ files: memory.listWorkspaceFiles(), pc_env: getPcEnvironmentInfo() });
+});
+
+app.post("/api/files/excel", requireAuth, async (req: Request, res: Response) => {
+  try {
+    const preset = String(req.body?.preset || "").trim().toLowerCase();
+    let filename = String(req.body?.filename || "").trim();
+    let sheet_name = req.body?.sheet_name ? String(req.body.sheet_name) : undefined;
+    let title = req.body?.title ? String(req.body.title) : undefined;
+    let headers: any = req.body?.headers;
+    let rows: any = req.body?.rows;
+
+    if (preset === "tasks") {
+      filename = filename || "Jarvis_Schedule_Report";
+      sheet_name = sheet_name || "Schedule";
+      title = title || "J.A.R.V.I.S Islamabad Schedule & Tasks Report";
+      headers = ["Status", "Task", "Due / Completed (PKT)", "Recurrence"];
+      const pend = memory.getTodos("pending").map((t) => [
+        "Pending",
+        t.task,
+        tools.formatDueReadable(t.due_time),
+        t.recurrence,
+      ]);
+      const done = memory.getCompletedHistory(20).map((c) => [
+        "Completed",
+        c.task,
+        tools.formatDueReadable(c.completed_at),
+        c.recurrence,
+      ]);
+      rows = [...pend, ...done];
+      if (!rows.length) rows = [["Info", "No scheduled tasks logged yet", "PKT", "once"]];
+    } else if (preset === "contacts") {
+      filename = filename || "Jarvis_Contacts_Directory";
+      sheet_name = sheet_name || "Contacts";
+      title = title || "J.A.R.V.I.S Contacts & Social Directory";
+      headers = ["Name", "Phone", "Email", "Instagram", "LinkedIn"];
+      rows = memory.listContacts().map((c) => [c.display_name, c.phone, c.email, c.instagram, c.linkedin]);
+      if (!rows.length) rows = [["Example Contact", "+923001234567", "contact@example.com", "", ""]];
+    }
+
+    const result = await createExcelWorkbook({
+      filename: filename || "Jarvis_Workbook",
+      sheet_name,
+      title,
+      headers,
+      rows,
+      folder: req.body?.folder || "documents",
+    });
+    res.json({ ...result, files: memory.listWorkspaceFiles() });
+  } catch (err) {
+    res.status(500).json({ detail: `Failed to create Excel file: ${String(err)}` });
+  }
+});
+
+app.get("/api/files/:id/download", requireAuth, (req: Request, res: Response) => {
+  const file = memory.getWorkspaceFile(String(req.params.id || ""));
+  if (!file) {
+    res.status(404).json({ detail: "File not found" });
+    return;
+  }
+  const safeName = file.filename.replace(/[^\w.\- ]+/g, "_");
+  res.setHeader("Content-Type", file.mime_type);
+  res.setHeader("Content-Disposition", `attachment; filename="${safeName}"`);
+  res.setHeader("Content-Length", String(file.buffer.length));
+  res.send(file.buffer);
+});
+
+app.delete("/api/files/:id", requireAuth, (req: Request, res: Response) => {
+  const deleted = memory.deleteWorkspaceFile(String(req.params.id || ""));
+  res.json({ deleted, files: memory.listWorkspaceFiles() });
 });
 
 // Vision HTTP fallback endpoint
@@ -508,7 +593,7 @@ async function processUserMessage(
     for await (const chunk of jarvisAI.processStream(userText, language, imageBase64, signal, { isMobile })) {
       if (signal.aborted) break;
       const sent = (chunk.sentence || "").trim();
-      if (!sent && !chunk.open_url) continue;
+      if (!sent && !chunk.open_url && !chunk.native_url && !chunk.file_created) continue;
 
       const isFirst = !firstChunkSent;
       firstChunkSent = true;
@@ -529,6 +614,8 @@ async function processUserMessage(
           action,
           active_key: chunk.active_key || null,
           open_url: chunk.open_url || null,
+          native_url: chunk.native_url || null,
+          file_created: chunk.file_created || null,
         });
       }
 
@@ -550,6 +637,8 @@ async function processUserMessage(
             action,
             active_key: chunk.active_key || null,
             open_url: idx === 0 ? chunk.open_url || null : null,
+            native_url: idx === 0 ? chunk.native_url || null : null,
+            file_created: idx === 0 ? chunk.file_created || null : null,
           });
         });
       } else {
@@ -563,6 +652,8 @@ async function processUserMessage(
           action,
           active_key: chunk.active_key || null,
           open_url: chunk.open_url || null,
+          native_url: chunk.native_url || null,
+          file_created: chunk.file_created || null,
         });
       }
     }

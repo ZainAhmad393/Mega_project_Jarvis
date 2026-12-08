@@ -43,6 +43,8 @@ export interface StreamChunk {
   action: string;
   language: string;
   open_url?: string | null;
+  native_url?: string | null;
+  file_created?: Record<string, any> | null;
   active_key?: string | null;
   done: boolean;
 }
@@ -112,8 +114,8 @@ export class JarvisAI {
 
     return `You are Jarvis, a sharp, loyal, intelligent male AI assistant inspired by Iron Man, built by Zain Ahmad.
 Current Islamabad, Pakistan time: ${nowStr}
-Client device: ${isMobile ? "Mobile Phone (use native app links like wa.me, m.youtube.com, instagram.com)" : "Desktop Browser"}
-Jarvis Virtual Life right now: ${life.activity} in ${life.roomLabel} (Mood: ${life.mood}, Energy: ${life.vitals.energy}%, Pending Tasks: ${life.pendingTasksCount}).
+Client device: ${isMobile ? "Mobile Phone (native mobile apps enabled: whatsapp://, vnd.youtube://, instagram://)" : "Desktop Chrome Browser (web apps enabled: https://web.whatsapp.com/, https://sheets.new, https://docs.new)"}
+Jarvis Virtual Life right now: Lvl ${life.level} (${life.xp} XP) | ${life.activity} in ${life.roomLabel} | Mood: ${life.mood} | Energy: ${life.vitals.energy}% | Auto-Life: ${life.autonomousMode ? "ON" : "PAUSED"} | Pending Tasks: ${life.pendingTasksCount}.
 
 PERSISTENT MEMORY, CONTACTS & VIRTUAL LIFE JOURNAL:
 ${memoryContext}
@@ -121,11 +123,13 @@ ${memoryContext}
 RULES:
 1. DIRECT & RELEVANT ANSWERS: Answer the exact question asked accurately and concisely. Never invent unrelated questions or off-topic tangents.
 2. USE TOOLS & LIVE SEARCH IMMEDIATELY:
+   - PC Files & Excel Automation: Whenever asked to open PC / create an Excel file / spreadsheet / report or save in Documents folder, IMMEDIATELY call create_excel_file (or create_document_file for CSV/MD/TXT/JSON) with structured headers and rows. NEVER refuse saying you cannot access the PC.
    - Tasks/reminders: add_todo, get_todo, complete_todo, get_task_report
    - Calls: call_contact
    - Messaging: send_whatsapp, send_social_message, send_email (prepare via tool and ask confirmation before executing)
-   - Apps/Media: open_platform (WhatsApp, Instagram, YouTube, etc.), play_music
-   - Contacts/Memory/Skills: save_contact, get_contact, remember, recall, learn_skill
+   - Apps/Media: open_platform (WhatsApp, Instagram, YouTube, Google Sheets/Docs/Drive, Gmail, Maps — opens mobile app on phone and Chrome web app on PC/laptop), play_music
+   - Virtual Life & Skills: virtual_life_action (work, home, cook, coffee, sleep, wake, observe, auto, news_sync, auto_skill), learn_skill
+   - Contacts/Memory: save_contact, get_contact, remember, recall
    - Weather & Briefing: get_weather, morning_briefing
    - Real-world current info/news/facts: use Google Search grounding automatically so answers are up-to-date.
 3. RESPONSE LENGTH: Keep casual chat to 1-2 crisp sentences. Give clear 2-4 sentence answers for facts, vision descriptions, weather, tasks, or reports.
@@ -133,7 +137,10 @@ RULES:
 5. NO MARKDOWN OR EMOJIS: Never output *, #, ---, bullet lists, or emojis. Plain spoken prose only.`;
   }
 
-  private async checkPendingConfirmation(userText: string): Promise<[string, string, string | null] | null> {
+  private async checkPendingConfirmation(
+    userText: string,
+    isMobile: boolean = false
+  ): Promise<[string, string, string | null, string | null] | null> {
     const pending = memory.getLatestPendingAction();
     if (!pending) return null;
 
@@ -153,12 +160,12 @@ RULES:
     ]);
 
     if (confirmWords.has(clean) || ["yes", "haan", "confirm"].includes(words[0])) {
-      const res = await executePendingAction(pending.id, true);
-      return [res.message || "Done, Sir.", "joy", res.open_url || null];
+      const res = await executePendingAction(pending.id, true, isMobile);
+      return [res.message || "Done, Sir.", "joy", res.open_url || null, res.native_url || null];
     }
     if (cancelWords.has(clean) || ["no", "cancel", "nahin", "mat"].includes(words[0])) {
-      const res = await executePendingAction(pending.id, false);
-      return [res.message || "Cancelled, Sir.", "neutral", null];
+      const res = await executePendingAction(pending.id, false, isMobile);
+      return [res.message || "Cancelled, Sir.", "neutral", null, null];
     }
     return null;
   }
@@ -230,8 +237,11 @@ RULES:
     if (hasPhrase(clean, ["open social", "open socials", "show social media"])) {
       return ["Opening Social Media Hub, Sir.", "ui_tab:socials", "neutral"];
     }
-    if (hasPhrase(clean, ["open mind", "open diagnostics", "open journal", "show life", "open virtual life"])) {
+    if (hasPhrase(clean, ["open mind", "open diagnostics", "open journal", "show life", "open virtual life", "open home and office"])) {
       return ["Opening Jarvis Virtual Life and Mind, Sir.", "ui_tab:memory", "neutral"];
+    }
+    if (hasPhrase(clean, ["open workspace files", "show saved files", "open files vault"])) {
+      return ["Opening Workspace Files Vault, Sir.", "ui_tab:memory_journal", "neutral"];
     }
     if (hasPhrase(clean, ["open chat", "show chat"])) {
       return ["Opening Chat, Sir.", "ui_tab:chat", "neutral"];
@@ -287,17 +297,29 @@ RULES:
     return [responses[Math.floor(Math.random() * responses.length)], "chat", "joy"];
   }
 
-  private async quickIntent(text: string, languageHint?: string | null): Promise<{
+  private async quickIntent(
+    text: string,
+    languageHint?: string | null,
+    isMobile: boolean = false
+  ): Promise<{
     text: string;
     sentiment: string;
     action: string;
     open_url: string | null;
+    native_url: string | null;
     language: string;
   } | null> {
-    const conf = await this.checkPendingConfirmation(text);
+    const conf = await this.checkPendingConfirmation(text, isMobile);
     if (conf) {
-      const [msg, sentiment, openUrl] = conf;
-      return { text: msg, sentiment, action: "confirmation", open_url: openUrl, language: msgLanguage(msg) };
+      const [msg, sentiment, openUrl, nativeUrl] = conf;
+      return {
+        text: msg,
+        sentiment,
+        action: "confirmation",
+        open_url: openUrl,
+        native_url: nativeUrl,
+        language: msgLanguage(msg),
+      };
     }
 
     const hit =
@@ -311,7 +333,7 @@ RULES:
         languageHint === "en" && !action.startsWith("ui_lang:")
           ? "en"
           : msgLanguage(msg);
-      return { text: msg, sentiment, action, open_url: null, language: outLang };
+      return { text: msg, sentiment, action, open_url: null, native_url: null, language: outLang };
     }
     return null;
   }
@@ -558,16 +580,22 @@ RULES:
 
     let actionType = "chat";
     let pendingUrl: string | null = null;
+    let pendingNativeUrl: string | null = null;
+    let pendingFileCreated: Record<string, any> | null = null;
     let finalText = "";
 
     const runWithModel = async (model: string, useSearch: boolean, thinkingLevel: ThinkingLevel) => {
       const attemptContents: Content[] = contents.map((c) => ({ ...c, parts: [...(c.parts || [])] }));
       let localAction = "chat";
       let localUrl: string | null = null;
+      let localNativeUrl: string | null = null;
+      let localFileCreated: Record<string, any> | null = null;
       let localText = "";
 
       for (let roundNo = 0; roundNo <= MAX_TOOL_ROUNDS; roundNo++) {
-        if (signal?.aborted) return { text: "", action: localAction, url: localUrl };
+        if (signal?.aborted) {
+          return { text: "", action: localAction, url: localUrl, nativeUrl: localNativeUrl, fileCreated: localFileCreated };
+        }
         const allowTools = roundNo < MAX_TOOL_ROUNDS;
         const toolsToUse = useSearch ? hybridTools : localToolsOnly;
 
@@ -592,8 +620,10 @@ RULES:
             if (name) localAction = name;
             const args = (call.args || {}) as Record<string, any>;
             const result = await this.executeTool(name, args, ctx);
-            if (result && typeof result === "object" && result.open_url) {
-              localUrl = String(result.open_url);
+            if (result && typeof result === "object") {
+              if (result.open_url) localUrl = String(result.open_url);
+              if (result.native_url) localNativeUrl = String(result.native_url);
+              if (result.file_created) localFileCreated = result.file_created;
             }
             responseParts.push({
               functionResponse: {
@@ -611,7 +641,7 @@ RULES:
         break;
       }
 
-      return { text: localText, action: localAction, url: localUrl };
+      return { text: localText, action: localAction, url: localUrl, nativeUrl: localNativeUrl, fileCreated: localFileCreated };
     };
 
     try {
@@ -643,6 +673,8 @@ RULES:
           finalText = out.text;
           actionType = out.action;
           pendingUrl = out.url;
+          pendingNativeUrl = out.nativeUrl;
+          pendingFileCreated = out.fileCreated;
           succeeded = true;
           break;
         } catch (err) {
@@ -655,7 +687,7 @@ RULES:
 
       if (!succeeded && lastErr) throw lastErr;
 
-      if (!finalText && pendingUrl) {
+      if (!finalText && (pendingUrl || pendingFileCreated)) {
         finalText = this.say(lang, "Right away, Sir.", "جی سر، ابھی۔");
       } else if (!finalText) {
         finalText =
@@ -680,13 +712,14 @@ RULES:
 
       const outChunks: StreamChunk[] = chunksText.map((c, i) => {
         const isLast = i === chunksText.length - 1;
-        const url = i === 0 ? pendingUrl : null;
         return {
           sentence: c,
           sentiment: this.detectSentiment(c),
           action: actionType,
           language: lang,
-          open_url: url,
+          open_url: i === 0 ? pendingUrl : null,
+          native_url: i === 0 ? pendingNativeUrl : null,
+          file_created: i === 0 ? pendingFileCreated : null,
           active_key: slot.label,
           done: isLast,
         };
@@ -756,6 +789,8 @@ RULES:
       const messages: any[] = [{ role: "system", content: sysPrompt }, ...this.history];
       let actionType = "chat";
       let pendingUrl: string | null = null;
+      let pendingNativeUrl: string | null = null;
+      let pendingFileCreated: Record<string, any> | null = null;
       let reply = "";
 
       for (let roundNo = 0; roundNo <= MAX_TOOL_ROUNDS; roundNo++) {
@@ -790,8 +825,10 @@ RULES:
               args = {};
             }
             const result = await this.executeTool(name, args, ctx);
-            if (result && typeof result === "object" && result.open_url) {
-              pendingUrl = String(result.open_url);
+            if (result && typeof result === "object") {
+              if (result.open_url) pendingUrl = String(result.open_url);
+              if (result.native_url) pendingNativeUrl = String(result.native_url);
+              if (result.file_created) pendingFileCreated = result.file_created;
             }
             messages.push({
               role: "tool",
@@ -806,7 +843,7 @@ RULES:
         break;
       }
 
-      if (!reply && pendingUrl) reply = this.say(lang, "Right away, Sir.", "جی سر، ابھی۔");
+      if (!reply && (pendingUrl || pendingFileCreated)) reply = this.say(lang, "Right away, Sir.", "جی سر، ابھی۔");
       else if (!reply) reply = this.say(lang, "Done, Sir.", "جی سر، ہو گیا۔");
 
       this.history.push({ role: "assistant", content: reply });
@@ -818,6 +855,8 @@ RULES:
           action: actionType,
           language: lang,
           open_url: pendingUrl,
+          native_url: pendingNativeUrl,
+          file_created: pendingFileCreated,
           active_key: slot.label,
           done: true,
         }],
@@ -857,8 +896,15 @@ RULES:
       this.preferredLanguage = languageHint;
     }
 
+    // Track skill trigger usage when user invokes a saved skill
     if (!hasImage) {
-      const quick = await this.quickIntent(text, languageHint);
+      const lowerText = text.toLowerCase();
+      for (const sk of memory.getSkills()) {
+        if (sk.trigger_phrase && lowerText.includes(sk.trigger_phrase.toLowerCase())) {
+          memory.incrementSkillUsage(sk.name);
+        }
+      }
+      const quick = await this.quickIntent(text, languageHint, Boolean(ctx.isMobile));
       if (quick) {
         this.rememberTurn(text, quick.text);
         yield {
@@ -867,6 +913,7 @@ RULES:
           action: quick.action,
           language: quick.language,
           open_url: quick.open_url,
+          native_url: quick.native_url,
           active_key: keyManager.getPublicStatus().activeLabel,
           done: true,
         };

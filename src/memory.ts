@@ -56,8 +56,22 @@ export interface SkillRecord {
   name: string;
   trigger_phrase: string;
   instructions: string;
+  category: string;
   usage_count: number;
   updated_at: string;
+}
+
+export interface WorkspaceFileRecord {
+  id: string;
+  filename: string;
+  format: string;
+  mime_type: string;
+  size_bytes: number;
+  local_path: string | null;
+  saved_to_documents: boolean;
+  summary: string;
+  created_at: string;
+  buffer: Buffer;
 }
 
 export interface EpisodeRecord {
@@ -209,6 +223,7 @@ export class MemoryManager {
   private systemIssues: SystemIssue[] = [];
   private pendingActions: PendingAction[] = [];
   private chatMessages: ChatMessage[] = [];
+  private workspaceFiles: WorkspaceFileRecord[] = [];
 
   private nextTodoId = 1;
   private nextCompletionId = 1;
@@ -216,11 +231,27 @@ export class MemoryManager {
   private nextIssueId = 1;
   private nextPendingId = 1;
   private nextChatId = 1;
+  private nextFileId = 1;
 
   private promptCache: string | null = null;
   private promptCacheTs = 0;
 
   public isPostgres = false;
+
+  constructor() {
+    this.learnSkill(
+      "executive_briefing",
+      "executive summary",
+      "Deliver Islamabad PKT time, live weather, pending tasks count, and system key readiness in 2 crisp sentences.",
+      "productivity"
+    );
+    this.learnSkill(
+      "excel_report_builder",
+      "export tasks to excel",
+      "Gather pending and completed tasks and call create_excel_file so a formatted .xlsx report saves cleanly.",
+      "automation"
+    );
+  }
 
   invalidatePromptCache(): void {
     this.promptCache = null;
@@ -528,13 +559,19 @@ export class MemoryManager {
   }
 
   // ------------------ Skills, Episodes & Self-Diagnostics ------------------
-  learnSkill(name: string, triggerPhrase: string, instructions: string): SkillRecord {
-    const key = name.trim().toLowerCase();
+  learnSkill(
+    name: string,
+    triggerPhrase: string,
+    instructions: string,
+    category: string = "general"
+  ): SkillRecord {
+    const key = name.trim().toLowerCase().replace(/\s+/g, "_");
     const prev = this.skillsMap.get(key);
     const skill: SkillRecord = {
       name: key,
       trigger_phrase: triggerPhrase.trim(),
       instructions: instructions.trim(),
+      category: (category || prev?.category || "general").trim().toLowerCase(),
       usage_count: prev ? prev.usage_count : 0,
       updated_at: toLocalIsoSeconds(localNow()),
     };
@@ -545,7 +582,7 @@ export class MemoryManager {
 
   getSkills(): SkillRecord[] {
     return Array.from(this.skillsMap.values())
-      .sort((a, b) => a.name.localeCompare(b.name))
+      .sort((a, b) => b.usage_count - a.usage_count || a.name.localeCompare(b.name))
       .map((s) => ({ ...s }));
   }
 
@@ -564,6 +601,52 @@ export class MemoryManager {
       existing.updated_at = toLocalIsoSeconds(localNow());
       this.invalidatePromptCache();
     }
+  }
+
+  // ------------------ Enterprise Workspace Files Vault ------------------
+  saveWorkspaceFile(params: {
+    filename: string;
+    format: string;
+    mime_type: string;
+    local_path: string | null;
+    saved_to_documents: boolean;
+    summary: string;
+    buffer: Buffer;
+  }): Omit<WorkspaceFileRecord, "buffer"> {
+    const id = `file-${this.nextFileId++}-${Date.now().toString(36)}`;
+    const record: WorkspaceFileRecord = {
+      id,
+      filename: params.filename,
+      format: params.format,
+      mime_type: params.mime_type,
+      size_bytes: params.buffer.length,
+      local_path: params.local_path,
+      saved_to_documents: params.saved_to_documents,
+      summary: params.summary,
+      created_at: toLocalIsoSeconds(localNow()),
+      buffer: params.buffer,
+    };
+    this.workspaceFiles.unshift(record);
+    if (this.workspaceFiles.length > 30) {
+      this.workspaceFiles = this.workspaceFiles.slice(0, 30);
+    }
+    const { buffer: _buf, ...meta } = record;
+    return meta;
+  }
+
+  listWorkspaceFiles(): Array<Omit<WorkspaceFileRecord, "buffer">> {
+    return this.workspaceFiles.map(({ buffer: _buf, ...meta }) => meta);
+  }
+
+  getWorkspaceFile(id: string): WorkspaceFileRecord | null {
+    return this.workspaceFiles.find((f) => f.id === id) || null;
+  }
+
+  deleteWorkspaceFile(id: string): boolean {
+    const idx = this.workspaceFiles.findIndex((f) => f.id === id);
+    if (idx === -1) return false;
+    this.workspaceFiles.splice(idx, 1);
+    return true;
   }
 
   logEpisode(summary: string, importance: number = 1): number {

@@ -2,6 +2,8 @@ import { FunctionDeclaration, Type } from "@google/genai";
 import nodemailer from "nodemailer";
 import { memory, localNow, getZonedParts, APP_TIMEZONE, MemoryFact } from "./memory.js";
 import { musicLibrary } from "./musicLibrary.js";
+import { createExcelWorkbook, createTextOrCsvDocument, getPcEnvironmentInfo } from "./pcAutomation.js";
+import { virtualLife } from "./virtualLife.js";
 
 // ------------------------------------------------------------------ helpers
 export function formatDueReadable(isoStr?: string | null): string {
@@ -208,13 +210,22 @@ export async function morningBriefing(city: string = ""): Promise<Record<string,
   };
 }
 
-// ------------------------------------------------------------------ media / web (mobile app deep-link aware)
-export function playMusic(name: string): Record<string, any> {
+// ------------------------------------------------------------------ media / web (mobile native app vs Chrome web app)
+export function playMusic(name: string, isMobile: boolean = false): Record<string, any> {
   const key = (name || "").trim().toLowerCase();
-  const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(name || "")}`;
+  const q = encodeURIComponent(name || "");
+  const searchUrl = isMobile ? `https://m.youtube.com/results?search_query=${q}` : `https://www.youtube.com/results?search_query=${q}`;
   const url = musicLibrary[key];
+  const nativeUrl = isMobile && !url ? `vnd.youtube://results?search_query=${q}` : undefined;
   if (!url) {
-    return { status: "search", song: name, url: searchUrl, open_url: searchUrl, message: `Searching YouTube for ${name}` };
+    return {
+      status: "search",
+      song: name,
+      url: searchUrl,
+      open_url: searchUrl,
+      ...(nativeUrl ? { native_url: nativeUrl } : {}),
+      message: `Searching YouTube for ${name}`,
+    };
   }
   return { status: "success", song: key, url, open_url: url, message: `Playing ${key}` };
 }
@@ -229,13 +240,23 @@ export function openPlatform(platform: string, query: string = "", isMobile: boo
     fb: "facebook",
     tt: "tiktok",
     x: "twitter",
+    excel: "sheets",
+    spreadsheet: "sheets",
+    "google sheets": "sheets",
+    word: "docs",
+    "google docs": "docs",
+    "google drive": "drive",
+    "google calendar": "calendar",
+    "google maps": "maps",
+    email: "gmail",
+    chrome: "google",
   };
   const p = aliases[rawP] || rawP;
   const q = query ? encodeURIComponent(query.trim()) : "";
   const handle = query ? query.trim().replace(/^@+/, "") : "";
 
-  const mobileUrls: Record<string, string> = {
-    whatsapp: "https://wa.me/",
+  const mobileWebUrls: Record<string, string> = {
+    whatsapp: q ? `https://wa.me/?text=${q}` : "https://wa.me/",
     youtube: q ? `https://m.youtube.com/results?search_query=${q}` : "https://m.youtube.com/",
     instagram: handle ? `https://www.instagram.com/${handle}/` : "https://www.instagram.com/",
     facebook: q ? `https://m.facebook.com/search/top?q=${q}` : "https://m.facebook.com/",
@@ -244,11 +265,31 @@ export function openPlatform(platform: string, query: string = "", isMobile: boo
     twitter: q ? `https://x.com/search?q=${q}` : "https://x.com/",
     google: q ? `https://www.google.com/search?q=${q}` : "https://www.google.com/",
     gmail: "mailto:",
+    sheets: "https://docs.google.com/spreadsheets/",
+    docs: "https://docs.google.com/document/",
+    drive: "https://drive.google.com/",
+    calendar: "https://calendar.google.com/",
+    maps: q ? `https://maps.google.com/?q=${q}` : "https://maps.google.com/",
+    github: "https://github.com/",
   };
 
-  const desktopUrls: Record<string, string> = {
+  // Native URI schemes on Android/iOS so mobile opens the actual installed app, not mobile browser
+  const mobileNativeUrls: Record<string, string> = {
+    whatsapp: q ? `whatsapp://send?text=${q}` : "whatsapp://send",
+    youtube: q ? `vnd.youtube://results?search_query=${q}` : "vnd.youtube://",
+    instagram: handle ? `instagram://user?username=${handle}` : "instagram://app",
+    facebook: "fb://feed",
+    tiktok: "tiktok://",
+    twitter: q ? `twitter://search?query=${q}` : "twitter://",
+    linkedin: "linkedin://",
+    gmail: "mailto:",
+    maps: q ? `geo:0,0?q=${q}` : "geo:0,0",
+  };
+
+  // On laptop/PC Chrome, always open pure web apps (e.g. web.whatsapp.com instead of local Windows desktop prompt)
+  const desktopWebUrls: Record<string, string> = {
     youtube: q ? `https://www.youtube.com/results?search_query=${q}` : "https://www.youtube.com",
-    whatsapp: "https://wa.me/",
+    whatsapp: q ? `https://web.whatsapp.com/send?text=${q}` : "https://web.whatsapp.com/",
     instagram: handle ? `https://www.instagram.com/${handle}/` : "https://www.instagram.com",
     facebook: q ? `https://www.facebook.com/search/top?q=${q}` : "https://www.facebook.com",
     tiktok: handle ? `https://www.tiktok.com/@${handle}` : "https://www.tiktok.com",
@@ -256,11 +297,27 @@ export function openPlatform(platform: string, query: string = "", isMobile: boo
     twitter: q ? `https://x.com/search?q=${q}` : "https://x.com",
     google: q ? `https://www.google.com/search?q=${q}` : "https://www.google.com",
     gmail: "https://mail.google.com",
+    sheets: "https://sheets.new",
+    docs: "https://docs.new",
+    drive: "https://drive.google.com",
+    calendar: "https://calendar.google.com",
+    maps: q ? `https://www.google.com/maps/search/?api=1&query=${q}` : "https://maps.google.com",
+    github: "https://github.com",
   };
 
-  const table = isMobile ? mobileUrls : desktopUrls;
+  const table = isMobile ? mobileWebUrls : desktopWebUrls;
   const targetUrl = table[p] || `https://www.google.com/search?q=${encodeURIComponent(`${platform} ${query}`.trim())}`;
-  return { status: "success", platform: p, open_url: targetUrl, message: `Opening ${p}, Sir.` };
+  const nativeUrl = isMobile ? mobileNativeUrls[p] : undefined;
+
+  return {
+    status: "success",
+    platform: p,
+    open_url: targetUrl,
+    ...(nativeUrl ? { native_url: nativeUrl } : {}),
+    message: isMobile
+      ? `Opening ${p} mobile app, Sir.`
+      : `Opening ${p} web app in Chrome, Sir.`,
+  };
 }
 
 export async function webSearch(query: string): Promise<Record<string, any>> {
@@ -291,7 +348,7 @@ export async function webSearch(query: string): Promise<Record<string, any>> {
 }
 
 // ------------------------------------------------------------------ contacts / calls
-export function callContact(name: string, via: string = "ask"): Record<string, any> {
+export function callContact(name: string, via: string = "ask", isMobile: boolean = false): Record<string, any> {
   const contact = memory.getContact(name);
   if (!contact || !contact.phone) {
     return { status: "not_found", message: `I could not find a phone number for ${name} in Contacts, Sir.` };
@@ -304,7 +361,16 @@ export function callContact(name: string, via: string = "ask"): Record<string, a
   }
   if (v === "whatsapp") {
     const waNum = phone.replace(/[^\d]/g, "");
-    return { status: "ready", open_url: `https://wa.me/${waNum}`, message: `Opening WhatsApp for ${display}, Sir.` };
+    const openUrl = isMobile
+      ? `https://wa.me/${waNum}`
+      : `https://web.whatsapp.com/send?phone=${waNum}`;
+    const nativeUrl = isMobile ? `whatsapp://send?phone=${waNum}` : undefined;
+    return {
+      status: "ready",
+      open_url: openUrl,
+      ...(nativeUrl ? { native_url: nativeUrl } : {}),
+      message: isMobile ? `Opening WhatsApp app for ${display}, Sir.` : `Opening WhatsApp Web in Chrome for ${display}, Sir.`,
+    };
   }
   return {
     status: "need_channel",
@@ -611,12 +677,22 @@ async function sendEmailSmtp(toAddr: string, subject: string, body: string): Pro
   return { status: "sent", message: `Email sent to ${toAddr}, Sir.` };
 }
 
-function sendWhatsappReal(phoneOrContact: string, message: string): Record<string, any> {
+function sendWhatsappReal(phoneOrContact: string, message: string, isMobile: boolean = false): Record<string, any> {
   const cleanPhone = phoneOrContact.replace(/[^\d]/g, "");
-  // Universal link: opens native WhatsApp app on Android/iOS and WhatsApp Web/Desktop on PC
-  const openUrl = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(message)}`;
+  const encodedMsg = encodeURIComponent(message || "");
+  const openUrl = isMobile
+    ? `https://wa.me/${cleanPhone}?text=${encodedMsg}`
+    : `https://web.whatsapp.com/send?phone=${cleanPhone}&text=${encodedMsg}`;
+  const nativeUrl = isMobile ? `whatsapp://send?phone=${cleanPhone}&text=${encodedMsg}` : undefined;
   memory.logEpisode(`Prepared WhatsApp message to ${cleanPhone}`);
-  return { status: "sent", open_url: openUrl, message: `Opening WhatsApp for ${phoneOrContact}, Sir.` };
+  return {
+    status: "sent",
+    open_url: openUrl,
+    ...(nativeUrl ? { native_url: nativeUrl } : {}),
+    message: isMobile
+      ? `Opening WhatsApp app for ${phoneOrContact}, Sir.`
+      : `Opening WhatsApp Web in Chrome for ${phoneOrContact}, Sir.`,
+  };
 }
 
 function openSocialDm(platform: string, handle: string, message: string, displayName: string): Record<string, any> {
@@ -639,7 +715,11 @@ function openSocialDm(platform: string, handle: string, message: string, display
   };
 }
 
-export async function executePendingAction(actionId: number, confirm: boolean): Promise<Record<string, any>> {
+export async function executePendingAction(
+  actionId: number,
+  confirm: boolean,
+  isMobile: boolean = false
+): Promise<Record<string, any>> {
   const pending = memory.getLatestPendingAction();
   if (!pending || pending.id !== actionId) {
     return { message: "No pending action found, Sir.", status: "error" };
@@ -656,7 +736,7 @@ export async function executePendingAction(actionId: number, confirm: boolean): 
     if (actionType === "email") {
       result = await sendEmailSmtp(payload.to, payload.subject, payload.body);
     } else if (actionType === "whatsapp") {
-      result = sendWhatsappReal(payload.contact, payload.message);
+      result = sendWhatsappReal(payload.contact, payload.message, isMobile);
     } else if (actionType === "sms") {
       const smsUrl = `sms:${payload.contact}?body=${encodeURIComponent(payload.message)}`;
       result = {
@@ -707,11 +787,11 @@ export const TOOLS: ToolDefinition[] = [
     name: "play_music",
     description: "Play a song or search YouTube.",
     parameters: { type: "object", properties: { name: { type: "string" } }, required: ["name"] },
-    func: (args) => playMusic(args.name),
+    func: (args, ctx) => playMusic(args.name, Boolean(ctx?.isMobile)),
   },
   {
     name: "open_platform",
-    description: "Open WhatsApp, Instagram, YouTube, Facebook, TikTok, LinkedIn, X, Gmail, or Google app/site.",
+    description: "Open WhatsApp, Instagram, YouTube, Facebook, TikTok, LinkedIn, X, Gmail, Google Sheets/Docs/Drive, Maps, or Google. Uses native app on mobile and Chrome Web App on PC/laptop.",
     parameters: {
       type: "object",
       properties: { platform: { type: "string" }, query: { type: "string" } },
@@ -727,7 +807,7 @@ export const TOOLS: ToolDefinition[] = [
       properties: { name: { type: "string" }, via: { type: "string", enum: ["ask", "sim", "whatsapp"] } },
       required: ["name"],
     },
-    func: (args) => callContact(args.name, args.via),
+    func: (args, ctx) => callContact(args.name, args.via, Boolean(ctx?.isMobile)),
   },
   {
     name: "send_social_message",
@@ -742,6 +822,96 @@ export const TOOLS: ToolDefinition[] = [
       required: ["contact", "platform", "message"],
     },
     func: (args) => sendSocialMessage(args.contact, args.platform, args.message),
+  },
+  {
+    name: "create_excel_file",
+    description: "Create a real styled Microsoft Excel (.xlsx) workbook with headers and rows, save it to the PC Documents folder / Workspace Vault, and prepare immediate download/Save-to-Documents.",
+    parameters: {
+      type: "object",
+      properties: {
+        filename: { type: "string", description: "File name e.g. Monthly_Expenses or Sales_Report" },
+        sheet_name: { type: "string", description: "Worksheet tab name e.g. Summary" },
+        title: { type: "string", description: "Optional title banner at top of sheet" },
+        headers: { type: "string", description: "JSON array string or comma-separated column names e.g. '[\"Date\",\"Item\",\"Amount\"]'" },
+        rows: { type: "string", description: "JSON 2D array string of row values e.g. '[[\"2026-12-08\",\"Hosting\",45]]'" },
+        folder: { type: "string", enum: ["documents", "desktop", "downloads"] },
+      },
+      required: ["filename"],
+    },
+    func: async (args) => {
+      const res = await createExcelWorkbook({
+        filename: String(args.filename || "Jarvis_Workbook"),
+        sheet_name: args.sheet_name,
+        title: args.title,
+        headers: args.headers,
+        rows: args.rows,
+        folder: args.folder || "documents",
+      });
+      return {
+        status: res.status,
+        file_created: res.file,
+        open_url: res.file.download_url,
+        message: res.message,
+      };
+    },
+  },
+  {
+    name: "create_document_file",
+    description: "Create a CSV, Markdown, Text, or JSON document and save it for Documents / Workspace Vault.",
+    parameters: {
+      type: "object",
+      properties: {
+        filename: { type: "string" },
+        content: { type: "string" },
+        format: { type: "string", enum: ["csv", "md", "txt", "json"] },
+        folder: { type: "string", enum: ["documents", "desktop", "downloads"] },
+      },
+      required: ["filename", "content"],
+    },
+    func: (args) => {
+      const res = createTextOrCsvDocument({
+        filename: String(args.filename || "Jarvis_Notes"),
+        content: String(args.content || ""),
+        format: args.format || "md",
+        folder: args.folder || "documents",
+      });
+      return {
+        status: res.status,
+        file_created: res.file,
+        open_url: res.file.download_url,
+        message: res.message,
+      };
+    },
+  },
+  {
+    name: "virtual_life_action",
+    description: "Control or update Jarvis's Islamabad Home & Tech Office live virtual life (go to office/kitchen/bedroom/terrace, brew coffee, cook meal, sleep, wake, sync world news, or auto-learn a new skill).",
+    parameters: {
+      type: "object",
+      properties: {
+        action: {
+          type: "string",
+          enum: ["work", "home", "cook", "coffee", "sleep", "wake", "observe", "auto", "news_sync", "auto_skill"],
+        },
+        topic: { type: "string", description: "Optional topic or office focus goal" },
+      },
+      required: ["action"],
+    },
+    func: async (args) => {
+      const res = await virtualLife.performAction(String(args.action || "auto"), args.topic);
+      return {
+        status: "success",
+        room: res.snapshot.roomLabel,
+        activity: res.snapshot.activity,
+        message: res.message,
+      };
+    },
+  },
+  {
+    name: "get_pc_environment",
+    description: "Check the host PC operating system and Documents folder availability.",
+    parameters: { type: "object", properties: {} },
+    func: () => getPcEnvironmentInfo(),
   },
   {
     name: "add_todo",

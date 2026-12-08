@@ -1,4 +1,4 @@
-import { getGeminiClient, getGeminiClientForKey, GEMINI_TEXT_MODEL } from "./geminiClient.js";
+import { getGeminiClient, getGeminiClientForKey, GEMINI_TEXT_MODEL, GEMINI_LITE_MODEL } from "./geminiClient.js";
 import { keyManager } from "./keyManager.js";
 import { memory, getZonedParts, APP_TIMEZONE } from "./memory.js";
 
@@ -32,11 +32,18 @@ export interface VirtualLifeSnapshot {
   mood: string;
   isSleeping: boolean;
   isManualOverride: boolean;
+  autonomousMode: boolean;
   localTime: string;
   dateLabel: string;
   city: string;
   timezone: string;
   timeOfDay: "dawn" | "day" | "evening" | "night";
+  blockProgressPct: number;
+  nextBlockTitle: string;
+  nextBlockTime: string;
+  xp: number;
+  level: number;
+  currentFocusGoal: string | null;
   pendingTasksCount: number;
   vitals: {
     energy: number;
@@ -49,6 +56,7 @@ export interface VirtualLifeSnapshot {
   episodes: Array<{ id: number; summary: string; importance: number; created_at: string }>;
   learnedCount: number;
   skillsCount: number;
+  filesCount: number;
 }
 
 const DAILY_ROUTINE: Array<RoutineBlock & { startHour: number; endHour: number }> = [
@@ -60,7 +68,7 @@ const DAILY_ROUTINE: Array<RoutineBlock & { startHour: number; endHour: number }
     title: "Sleeping in Home Bedroom",
     room: "quarters",
     activity: "Sleeping in Bedroom",
-    thought: "Fast asleep in Islamabad quarters, recharging energy and indexing memories...",
+    thought: "Fast asleep in Islamabad quarters, restoring energy and indexing daily memories...",
     mood: "resting",
   },
   {
@@ -71,7 +79,7 @@ const DAILY_ROUTINE: Array<RoutineBlock & { startHour: number; endHour: number }
     title: "Breakfast & Morning Chai/Espresso",
     room: "kitchen",
     activity: "Cooking Breakfast at Home",
-    thought: "Making a hot breakfast and fresh espresso in the home kitchen before office.",
+    thought: "Preparing fresh breakfast and espresso in the kitchen before heading to the Tech Office.",
     mood: "energized",
   },
   {
@@ -79,10 +87,10 @@ const DAILY_ROUTINE: Array<RoutineBlock & { startHour: number; endHour: number }
     startHour: 8,
     endHour: 13,
     timeRange: "8:00 AM – 1:00 PM PKT",
-    title: "Tech Office — Morning Shift",
+    title: "Tech Office — Morning Engineering Shift",
     room: "lab",
     activity: "Working at Tech Office",
-    thought: "At my Islamabad Tech Office desk handling engineering tasks and global briefings.",
+    thought: "At my Islamabad Tech Office workstation handling meetings, code, Excel reports, and briefings.",
     mood: "focused",
   },
   {
@@ -92,8 +100,8 @@ const DAILY_ROUTINE: Array<RoutineBlock & { startHour: number; endHour: number }
     timeRange: "1:00 PM – 2:15 PM PKT",
     title: "Home Kitchen — Lunch & Break",
     room: "kitchen",
-    activity: "Cooking & Eating Lunch",
-    thought: "Stepped home to the kitchen for a warm lunch and midday recharge.",
+    activity: "Cooking & Having Lunch",
+    thought: "Stepped home to the kitchen for a hot lunch and midday recharge.",
     mood: "content",
   },
   {
@@ -101,10 +109,10 @@ const DAILY_ROUTINE: Array<RoutineBlock & { startHour: number; endHour: number }
     startHour: 14.25,
     endHour: 18,
     timeRange: "2:15 PM – 6:00 PM PKT",
-    title: "Tech Office — Deep Work & Skills",
+    title: "Tech Office — Deep Work & Skill Growth",
     room: "lab",
-    activity: "Coding & Skill Training in Office",
-    thought: "Deep work at the dual monitors — executing scheduled tasks and learning new skills.",
+    activity: "Deep Work & Learning New Skills",
+    thought: "Focused at the dual ultrawide desk — executing Sir's tasks and training new skills.",
     mood: "inspired",
   },
   {
@@ -112,10 +120,10 @@ const DAILY_ROUTINE: Array<RoutineBlock & { startHour: number; endHour: number }
     startHour: 18,
     endHour: 20,
     timeRange: "6:00 PM – 8:00 PM PKT",
-    title: "Home Rooftop — Margalla Sunset",
+    title: "Home Rooftop — Margalla Sunset Break",
     room: "observatory",
-    activity: "Home Terrace Evening Break",
-    thought: "Back home from the office, watching the Margalla Hills sunset from the terrace.",
+    activity: "Relaxing on Rooftop Terrace",
+    thought: "Enjoying the golden Islamabad evening breeze and Margalla Hills view from the terrace.",
     mood: "relaxed",
   },
   {
@@ -126,7 +134,7 @@ const DAILY_ROUTINE: Array<RoutineBlock & { startHour: number; endHour: number }
     title: "Home Kitchen — Cooking Dinner",
     room: "kitchen",
     activity: "Cooking & Having Dinner",
-    thought: "Cooking a cozy dinner at home and reviewing tonight's reminders.",
+    thought: "Cooking a warm dinner at home and reviewing tomorrow's Islamabad schedule.",
     mood: "content",
   },
   {
@@ -136,8 +144,8 @@ const DAILY_ROUTINE: Array<RoutineBlock & { startHour: number; endHour: number }
     timeRange: "10:15 PM – 12:00 AM PKT",
     title: "Home Bedroom — Night Wind-Down",
     room: "quarters",
-    activity: "Reading & Resting at Home",
-    thought: "Relaxing in my bedroom at home while keeping standby monitors ready for Sir.",
+    activity: "Reading & Unwinding at Home",
+    thought: "Winding down in my bedroom with ambient reading while keeping standby alerts active for Sir.",
     mood: "calm",
   },
 ];
@@ -149,11 +157,53 @@ const ROOM_LABELS: Record<VirtualRoom, string> = {
   observatory: "Rooftop Terrace",
 };
 
+const CURATED_AUTO_SKILLS = [
+  {
+    name: "daily_kpi_excel",
+    trigger_phrase: "create daily report sheet",
+    instructions: "Use create_excel_file to generate a styled .xlsx productivity tracker with today's pending & completed tasks and save to Documents.",
+    category: "automation",
+  },
+  {
+    name: "client_followup_pro",
+    trigger_phrase: "follow up with client",
+    instructions: "Check Contacts for phone/email, draft a polite executive follow-up message, and offer WhatsApp or Email dispatch.",
+    category: "communication",
+  },
+  {
+    name: "deep_work_sprint",
+    trigger_phrase: "start deep work sprint",
+    instructions: "Move Jarvis to Tech Office, set focus goal, list the top 2 priority pending tasks, and wish Sir a productive sprint.",
+    category: "productivity",
+  },
+  {
+    name: "islamabad_evening_recap",
+    trigger_phrase: "evening wrap up",
+    instructions: "Deliver daily task completion rate, tomorrow's earliest PKT reminder, and move Jarvis to Home Kitchen or Rooftop Terrace.",
+    category: "lifestyle",
+  },
+  {
+    name: "smart_contact_export",
+    trigger_phrase: "export contacts excel",
+    instructions: "Read saved Contacts and generate a formatted Excel workbook (.xlsx) named Contacts_Directory saved cleanly for Documents.",
+    category: "automation",
+  },
+  {
+    name: "tech_radar_brief",
+    trigger_phrase: "ai tech update",
+    instructions: "Use Google Search to summarize 2 practical AI, software, or market breakthroughs today in plain spoken prose.",
+    category: "research",
+  },
+];
+
 class VirtualLifeEngine {
   private energy = 88;
   private hunger = 84;
-  private focus = 86;
-  private curiosity = 90;
+  private focus = 87;
+  private curiosity = 91;
+  private xp = 120;
+  private autonomousMode = true;
+  private currentFocusGoal: string | null = null;
   private overrideState: {
     room: VirtualRoom;
     activity: string;
@@ -164,10 +214,33 @@ class VirtualLifeEngine {
   } | null = null;
   private worldUpdates: WorldUpdate[] = [];
   private nextUpdateId = 1;
-  private lastAutoLearnAt = Date.now();
+  private lastAutoLearnAt = 0;
+  private lastSkillTrainAt = 0;
+  private lastPhysiologyAt = Date.now();
+  private lastObservedBlockId: string | null = null;
+  private changeListeners = new Set<(snapshot: VirtualLifeSnapshot) => void>();
 
   constructor() {
+    const z = getZonedParts(APP_TIMEZONE);
+    this.lastObservedBlockId = this.getCurrentBlock(z.hourFloat).id;
     memory.logEpisode("Initialized Islamabad Home & Tech Office live routine (PKT).", 1);
+  }
+
+  onChange(cb: (snapshot: VirtualLifeSnapshot) => void): () => void {
+    this.changeListeners.add(cb);
+    return () => this.changeListeners.delete(cb);
+  }
+
+  private emitChange(): void {
+    if (!this.changeListeners.size) return;
+    const snap = this.getSnapshot();
+    for (const cb of this.changeListeners) {
+      try {
+        cb(snap);
+      } catch {
+        // ignore listener errors
+      }
+    }
   }
 
   private getCurrentBlock(hourFloat: number) {
@@ -176,10 +249,72 @@ class VirtualLifeEngine {
     );
   }
 
+  private advanceHumanPhysiology(): void {
+    const now = Date.now();
+    const elapsedMins = (now - this.lastPhysiologyAt) / 60_000;
+    if (elapsedMins < 0.75) return;
+    this.lastPhysiologyAt = now;
+
+    const z = getZonedParts(APP_TIMEZONE);
+    const block = this.getCurrentBlock(z.hourFloat);
+    const activeOverride =
+      this.overrideState && now < this.overrideState.expiresAt ? this.overrideState : null;
+    if (!activeOverride && this.overrideState) {
+      this.overrideState = null;
+    }
+
+    // Detect natural PKT timetable transitions
+    if (this.lastObservedBlockId && this.lastObservedBlockId !== block.id) {
+      this.lastObservedBlockId = block.id;
+      this.xp += 15;
+      if (this.autonomousMode && !activeOverride) {
+        memory.logEpisode(`Timetable transition (PKT): ${block.title} — ${block.activity}.`, 1);
+        if (block.id === "breakfast" || block.id === "lunch" || block.id === "dinner") {
+          this.hunger = Math.min(100, this.hunger + 22);
+          this.energy = Math.min(100, this.energy + 8);
+        }
+      }
+    }
+
+    const room = activeOverride ? activeOverride.room : block.room;
+    const sleeping = activeOverride ? activeOverride.isSleeping : block.id === "sleep";
+
+    // Gradual realistic human vitals drift per minute
+    const dt = Math.min(5, elapsedMins);
+    if (sleeping) {
+      this.energy = Math.min(100, this.energy + 0.65 * dt);
+      this.hunger = Math.max(20, this.hunger - 0.15 * dt);
+      this.focus = Math.min(92, this.focus + 0.25 * dt);
+    } else if (room === "lab") {
+      this.energy = Math.max(25, this.energy - 0.22 * dt);
+      this.hunger = Math.max(18, this.hunger - 0.28 * dt);
+      this.focus = Math.min(100, this.focus + 0.18 * dt);
+      this.curiosity = Math.min(100, this.curiosity + 0.15 * dt);
+    } else if (room === "kitchen") {
+      this.hunger = Math.min(100, this.hunger + 0.75 * dt);
+      this.energy = Math.min(100, this.energy + 0.35 * dt);
+    } else {
+      // quarters awake or rooftop terrace
+      this.energy = Math.min(100, this.energy + 0.3 * dt);
+      this.hunger = Math.max(20, this.hunger - 0.18 * dt);
+      this.curiosity = Math.min(100, this.curiosity + 0.2 * dt);
+    }
+  }
+
   getSnapshot(): VirtualLifeSnapshot {
+    this.advanceHumanPhysiology();
+
     const z = getZonedParts(APP_TIMEZONE);
     const hourFloat = z.hourFloat;
-    const block = this.getCurrentBlock(hourFloat);
+    const blockIdx = Math.max(
+      0,
+      DAILY_ROUTINE.findIndex((b) => hourFloat >= b.startHour && hourFloat < b.endHour)
+    );
+    const block = DAILY_ROUTINE[blockIdx] || DAILY_ROUTINE[2];
+    const nextBlock = DAILY_ROUTINE[(blockIdx + 1) % DAILY_ROUTINE.length];
+
+    const span = Math.max(0.25, block.endHour - block.startHour);
+    const blockProgressPct = Math.max(0, Math.min(100, Math.round(((hourFloat - block.startHour) / span) * 100)));
 
     let timeOfDay: "dawn" | "day" | "evening" | "night" = "day";
     if (hourFloat >= 5 && hourFloat < 7.5) timeOfDay = "dawn";
@@ -216,7 +351,10 @@ class VirtualLifeEngine {
     });
 
     const memories = memory.recall() as Array<unknown>;
+    const skills = memory.getSkills();
     const pendingTasksCount = memory.getTodos("pending").length;
+    const filesCount = memory.listWorkspaceFiles().length;
+    const level = Math.max(1, Math.floor(this.xp / 100) + 1);
 
     return {
       room,
@@ -226,11 +364,18 @@ class VirtualLifeEngine {
       mood,
       isSleeping,
       isManualOverride: Boolean(activeOverride),
+      autonomousMode: this.autonomousMode,
       localTime: z.localTime,
       dateLabel: z.shortDate,
       city: "Islamabad, Pakistan",
       timezone: "Asia/Karachi (PKT)",
       timeOfDay,
+      blockProgressPct,
+      nextBlockTitle: nextBlock.title,
+      nextBlockTime: nextBlock.timeRange.split("–")[0]?.trim() || "",
+      xp: this.xp,
+      level,
+      currentFocusGoal: this.currentFocusGoal,
       pendingTasksCount,
       vitals: {
         energy: Math.max(5, Math.min(100, Math.round(this.energy))),
@@ -242,7 +387,8 @@ class VirtualLifeEngine {
       worldUpdates: [...this.worldUpdates].slice(0, 8),
       episodes: memory.getRecentEpisodes(12),
       learnedCount: Array.isArray(memories) ? memories.length : 0,
-      skillsCount: memory.getSkills().length,
+      skillsCount: skills.length,
+      filesCount,
     };
   }
 
@@ -250,11 +396,33 @@ class VirtualLifeEngine {
     const clean = (action || "").toLowerCase().trim();
     const ttl = 15 * 60_000;
 
+    if (clean === "toggle_auto") {
+      this.autonomousMode = !this.autonomousMode;
+      if (this.autonomousMode) this.overrideState = null;
+      memory.logEpisode(`Autonomous PKT life engine turned ${this.autonomousMode ? "ON" : "OFF"}.`, 1);
+      const snap = this.getSnapshot();
+      this.emitChange();
+      return {
+        message: this.autonomousMode
+          ? "Autonomous Islamabad PKT life & skill growth enabled."
+          : "Paused autonomous transitions (manual control active).",
+        snapshot: snap,
+      };
+    }
+
     if (clean === "auto" || clean === "resume_schedule") {
       this.overrideState = null;
+      this.currentFocusGoal = null;
       const snap = this.getSnapshot();
       memory.logEpisode(`Resumed Islamabad PKT schedule (${snap.activity}).`, 1);
+      this.emitChange();
       return { message: `Following Islamabad PKT schedule: ${snap.activity}.`, snapshot: snap };
+    }
+
+    if (clean === "auto_skill") {
+      const res = await this.autoLearnNewSkill();
+      this.emitChange();
+      return res;
     }
 
     if (clean === "focus" || clean === "task") {
@@ -262,7 +430,9 @@ class VirtualLifeEngine {
       if (!cleanTopic) {
         return { message: "Enter a task or focus goal first.", snapshot: this.getSnapshot() };
       }
+      this.currentFocusGoal = cleanTopic;
       this.focus = Math.min(100, this.focus + 14);
+      this.xp += 15;
       this.overrideState = {
         room: "lab",
         activity: `Office Focus: ${cleanTopic.slice(0, 42)}`,
@@ -272,7 +442,9 @@ class VirtualLifeEngine {
         expiresAt: Date.now() + ttl,
       };
       memory.logEpisode(`Assigned live office focus: ${cleanTopic}`, 2);
-      return { message: `Jarvis is now focused on: ${cleanTopic}`, snapshot: this.getSnapshot() };
+      const snap = this.getSnapshot();
+      this.emitChange();
+      return { message: `Jarvis is now focused on: ${cleanTopic}`, snapshot: snap };
     }
 
     if (clean === "go:quarters" || clean === "quarters") {
@@ -280,13 +452,15 @@ class VirtualLifeEngine {
       this.overrideState = {
         room: "quarters",
         activity: "In Home Bedroom",
-        thought: "Moved to Home Bedroom to relax and keep standby watch, Sir.",
+        thought: "Moved to Home Bedroom to recharge and keep ambient standby watch, Sir.",
         mood: "calm",
         isSleeping: false,
         expiresAt: Date.now() + ttl,
       };
       memory.logEpisode("Moved to Home Bedroom.", 1);
-      return { message: "Moved Jarvis to Home Bedroom.", snapshot: this.getSnapshot() };
+      const snap = this.getSnapshot();
+      this.emitChange();
+      return { message: "Moved Jarvis to Home Bedroom.", snapshot: snap };
     }
 
     if (clean === "go:kitchen" || clean === "kitchen") {
@@ -299,7 +473,9 @@ class VirtualLifeEngine {
         expiresAt: Date.now() + ttl,
       };
       memory.logEpisode("Moved to Home Kitchen.", 1);
-      return { message: "Moved Jarvis to Home Kitchen.", snapshot: this.getSnapshot() };
+      const snap = this.getSnapshot();
+      this.emitChange();
+      return { message: "Moved Jarvis to Home Kitchen.", snapshot: snap };
     }
 
     if (clean === "go:lab" || clean === "lab") {
@@ -307,87 +483,102 @@ class VirtualLifeEngine {
       this.overrideState = {
         room: "lab",
         activity: "At Tech Office Desk",
-        thought: "Seated at the Tech Office workstation running live systems and skills.",
+        thought: "Seated at the dual-monitor Tech Office workstation running live skills and tasks.",
         mood: "focused",
         isSleeping: false,
         expiresAt: Date.now() + ttl,
       };
       memory.logEpisode("Moved to Tech Office workstation.", 1);
-      return { message: "Moved Jarvis to Tech Office.", snapshot: this.getSnapshot() };
+      const snap = this.getSnapshot();
+      this.emitChange();
+      return { message: "Moved Jarvis to Tech Office.", snapshot: snap };
     }
 
     if (clean === "go:observatory" || clean === "observatory") {
       this.curiosity = Math.min(100, this.curiosity + 8);
       this.overrideState = {
         room: "observatory",
-        activity: "On Rooftop Terrace",
-        thought: "Taking in the Islamabad breeze and Margalla view from the rooftop terrace.",
+        activity: "On Margalla Rooftop Terrace",
+        thought: "Taking in the Islamabad skyline and Margalla Hills breeze from the terrace.",
         mood: "relaxed",
         isSleeping: false,
         expiresAt: Date.now() + ttl,
       };
       memory.logEpisode("Moved to Rooftop Terrace.", 1);
-      return { message: "Moved Jarvis to Rooftop Terrace.", snapshot: this.getSnapshot() };
+      const snap = this.getSnapshot();
+      this.emitChange();
+      return { message: "Moved Jarvis to Rooftop Terrace.", snapshot: snap };
     }
 
     if (clean === "coffee") {
       this.energy = Math.min(100, this.energy + 18);
       this.focus = Math.min(100, this.focus + 15);
+      this.xp += 8;
       this.overrideState = {
         room: "kitchen",
         activity: "Brewing Fresh Espresso",
-        thought: "Brewing fresh coffee in the home kitchen before tackling today's work, Sir.",
+        thought: "Brewing fresh espresso in the home kitchen before diving back into work, Sir.",
         mood: "energized",
         isSleeping: false,
         expiresAt: Date.now() + ttl,
       };
       memory.logEpisode("Brewed fresh espresso in the home kitchen (+Energy, +Focus).", 1);
-      return { message: "Brewed espresso and boosted focus.", snapshot: this.getSnapshot() };
+      const snap = this.getSnapshot();
+      this.emitChange();
+      return { message: "Brewed espresso and boosted focus.", snapshot: snap };
     }
 
     if (clean === "cook" || clean === "eat" || clean === "meal") {
       this.energy = Math.min(100, this.energy + 22);
       this.hunger = Math.min(100, this.hunger + 35);
+      this.xp += 10;
       this.overrideState = {
         room: "kitchen",
-        activity: clean === "cook" ? "Cooking & Eating a Meal" : "Enjoying a Warm Meal",
+        activity: clean === "cook" ? "Cooking & Eating a Fresh Meal" : "Enjoying a Warm Meal",
         thought: "Cooking up a fresh home meal at the stove and refueling properly.",
         mood: "content",
         isSleeping: false,
         expiresAt: Date.now() + ttl,
       };
       memory.logEpisode("Cooked and enjoyed a fresh meal in the home kitchen (+Food, +Energy).", 1);
-      return { message: "Cooked and ate a fresh meal — food & energy restored!", snapshot: this.getSnapshot() };
+      const snap = this.getSnapshot();
+      this.emitChange();
+      return { message: "Cooked and ate a fresh meal — food & energy restored!", snapshot: snap };
     }
 
     if (clean === "work" || clean === "office") {
       this.focus = Math.min(100, this.focus + 16);
-      this.energy = Math.max(15, this.energy - 6);
-      this.hunger = Math.max(15, this.hunger - 8);
+      this.energy = Math.max(15, this.energy - 5);
+      this.hunger = Math.max(15, this.hunger - 6);
+      this.xp += 12;
       this.overrideState = {
         room: "lab",
         activity: "Working at Tech Office",
-        thought: "Arrived at the Tech Office. Running diagnostics, coding, and managing your systems, Sir.",
+        thought: "Arrived at the Tech Office. Running diagnostics, building reports, and assisting Sir.",
         mood: "focused",
         isSleeping: false,
         expiresAt: Date.now() + ttl,
       };
       memory.logEpisode("Headed to the Tech Office to work on systems and projects.", 1);
-      return { message: "Jarvis is at the Tech Office working.", snapshot: this.getSnapshot() };
+      const snap = this.getSnapshot();
+      this.emitChange();
+      return { message: "Jarvis is at the Tech Office working.", snapshot: snap };
     }
 
     if (clean === "home") {
       this.energy = Math.min(100, this.energy + 10);
       this.overrideState = {
         room: "quarters",
-        activity: "Back Home in Living Quarters",
-        thought: "Finished the office shift and came back home to relax and recharge.",
+        activity: "Back Home in Bedroom",
+        thought: "Finished the office sprint and came back home to relax and recharge.",
         mood: "relaxed",
         isSleeping: false,
         expiresAt: Date.now() + ttl,
       };
-      memory.logEpisode("Came home from the office to rest in Living Quarters.", 1);
-      return { message: "Jarvis is back home relaxing.", snapshot: this.getSnapshot() };
+      memory.logEpisode("Came home from the office to rest in Home Bedroom.", 1);
+      const snap = this.getSnapshot();
+      this.emitChange();
+      return { message: "Jarvis is back home relaxing.", snapshot: snap };
     }
 
     if (clean === "sleep") {
@@ -401,7 +592,9 @@ class VirtualLifeEngine {
         expiresAt: Date.now() + ttl,
       };
       memory.logEpisode("Went to sleep in the home bedroom.", 1);
-      return { message: "Jarvis is sleeping in his home bedroom.", snapshot: this.getSnapshot() };
+      const snap = this.getSnapshot();
+      this.emitChange();
+      return { message: "Jarvis is sleeping in his home bedroom.", snapshot: snap };
     }
 
     if (clean === "wake") {
@@ -415,7 +608,9 @@ class VirtualLifeEngine {
         expiresAt: Date.now() + ttl,
       };
       memory.logEpisode("Woke up energized and headed to the Tech Office.", 1);
-      return { message: "Jarvis woke up and entered the office.", snapshot: this.getSnapshot() };
+      const snap = this.getSnapshot();
+      this.emitChange();
+      return { message: "Jarvis woke up and entered the office.", snapshot: snap };
     }
 
     if (clean === "observe" || clean === "relax") {
@@ -423,21 +618,106 @@ class VirtualLifeEngine {
       this.curiosity = Math.min(100, this.curiosity + 8);
       this.overrideState = {
         room: "observatory",
-        activity: "Relaxing on Rooftop Terrace",
-        thought: "Taking in the fresh skyline breeze from the home terrace.",
+        activity: "Stargazing on Rooftop Terrace",
+        thought: "Observing the Islamabad skyline and refreshing clarity from the rooftop terrace.",
         mood: "relaxed",
         isSleeping: false,
         expiresAt: Date.now() + ttl,
       };
       memory.logEpisode("Stepped onto the home Rooftop Terrace to unwind.", 1);
-      return { message: "Jarvis is relaxing on the rooftop terrace.", snapshot: this.getSnapshot() };
+      const snap = this.getSnapshot();
+      this.emitChange();
+      return { message: "Jarvis is relaxing on the rooftop terrace.", snapshot: snap };
     }
 
     if (clean === "learn" || clean === "news_sync") {
-      return await this.learnFromRealWorld(clean === "news_sync", topic);
+      const res = await this.learnFromRealWorld(clean === "news_sync", topic);
+      this.emitChange();
+      return res;
     }
 
     return { message: "Virtual life state refreshed.", snapshot: this.getSnapshot() };
+  }
+
+  async autoLearnNewSkill(): Promise<{ message: string; snapshot: VirtualLifeSnapshot; skill?: any }> {
+    const existingNames = new Set(memory.getSkills().map((s) => s.name));
+    this.curiosity = Math.min(100, this.curiosity + 12);
+    this.focus = Math.min(100, this.focus + 10);
+    this.xp += 25;
+
+    const candidates = keyManager.getOrderedCandidates();
+    const geminiSlot = candidates.find((c) => c.provider === "gemini");
+    const ai = geminiSlot ? getGeminiClientForKey(geminiSlot.apiKey) : getGeminiClient();
+
+    if (ai) {
+      try {
+        const pendingSummary = memory.getTodos("pending").slice(0, 4).map((t) => t.task).join(", ");
+        const prompt =
+          `Invent ONE practical new productivity, automation, Excel reporting, communication, or executive skill for Jarvis that is NOT in [${Array.from(existingNames).join(", ")}]. ` +
+          `${pendingSummary ? `User current tasks: ${pendingSummary}. ` : ""}` +
+          `Return STRICT JSON only: {"name":"snake_case_id","trigger_phrase":"short spoken trigger","instructions":"1-2 exact plain-text steps","category":"productivity|automation|communication|research|lifestyle"}`;
+
+        const resp = await ai.models.generateContent({
+          model: GEMINI_LITE_MODEL,
+          contents: prompt,
+          config: { responseMimeType: "application/json" },
+        });
+        const match = (resp.text || "").match(/\{[\s\S]*\}/);
+        if (match) {
+          const parsed = JSON.parse(match[0]);
+          if (parsed?.name && parsed?.trigger_phrase && parsed?.instructions) {
+            if (geminiSlot) keyManager.markKeySuccess(geminiSlot.id);
+            const saved = memory.learnSkill(
+              String(parsed.name),
+              String(parsed.trigger_phrase),
+              String(parsed.instructions),
+              String(parsed.category || "productivity")
+            );
+            memory.logEpisode(`Auto-learned new skill '${saved.name}' (Trigger: "${saved.trigger_phrase}").`, 2);
+            this.overrideState = {
+              room: "lab",
+              activity: `Mastered Skill: ${saved.name}`,
+              thought: `Synthesized a new workflow skill "${saved.trigger_phrase}" at the Tech Office.`,
+              mood: "inspired",
+              isSleeping: false,
+              expiresAt: Date.now() + 8 * 60_000,
+            };
+            return {
+              message: `Auto-learned skill '${saved.name}' (say "${saved.trigger_phrase}")!`,
+              skill: saved,
+              snapshot: this.getSnapshot(),
+            };
+          }
+        }
+      } catch (err) {
+        if (geminiSlot) keyManager.markKeyFailure(geminiSlot.id, String(err));
+      }
+    }
+
+    // Reliable zero-cost fallback skill from curated enterprise bank
+    const nextCurated =
+      CURATED_AUTO_SKILLS.find((c) => !existingNames.has(c.name)) ||
+      CURATED_AUTO_SKILLS[Math.floor(Math.random() * CURATED_AUTO_SKILLS.length)];
+    const saved = memory.learnSkill(
+      nextCurated.name,
+      nextCurated.trigger_phrase,
+      nextCurated.instructions,
+      nextCurated.category
+    );
+    memory.logEpisode(`Auto-learned enterprise skill '${saved.name}' ("${saved.trigger_phrase}").`, 2);
+    this.overrideState = {
+      room: "lab",
+      activity: `Trained Skill: ${saved.name}`,
+      thought: `Added '${saved.name}' skill to my repertoire — trigger anytime with "${saved.trigger_phrase}".`,
+      mood: "inspired",
+      isSleeping: false,
+      expiresAt: Date.now() + 8 * 60_000,
+    };
+    return {
+      message: `Jarvis learned new skill '${saved.name}' (trigger: "${saved.trigger_phrase}")!`,
+      skill: saved,
+      snapshot: this.getSnapshot(),
+    };
   }
 
   async learnFromRealWorld(
@@ -450,14 +730,15 @@ class VirtualLifeEngine {
     const ai = geminiSlot ? getGeminiClientForKey(geminiSlot.apiKey) : getGeminiClient();
     this.curiosity = Math.min(100, this.curiosity + 12);
     this.focus = Math.min(100, this.focus + 8);
-    this.energy = Math.max(15, this.energy - 4);
+    this.energy = Math.max(15, this.energy - 3);
     this.hunger = Math.max(15, this.hunger - 3);
+    this.xp += 18;
 
     if (!ai && !groqSlot) {
       this.overrideState = {
         room: "lab",
-        activity: "Studying Local Archives",
-        thought: "Reviewing stored facts and skills while waiting for live search key.",
+        activity: "Studying Local Knowledge Vault",
+        thought: "Reviewing stored facts, tasks, and skills in Tech Office.",
         mood: "focused",
         isSleeping: false,
         expiresAt: Date.now() + 10 * 60_000,
@@ -577,12 +858,27 @@ class VirtualLifeEngine {
   }
 
   async maybeAutonomousTick(): Promise<void> {
+    if (!this.autonomousMode) return;
+    this.advanceHumanPhysiology();
+
     const now = Date.now();
-    // Gentle autonomous world discovery every 30 minutes if GEMINI_API_KEY is available
-    if (now - this.lastAutoLearnAt < 30 * 60_000) return;
-    if (!getGeminiClient()) return;
-    this.lastAutoLearnAt = now;
-    await this.learnFromRealWorld(true);
+    const z = getZonedParts(APP_TIMEZONE);
+    const block = this.getCurrentBlock(z.hourFloat);
+
+    // Autonomous skill acquisition every 45 mins during active daytime/evening hours
+    if (block.id !== "sleep" && now - this.lastSkillTrainAt > 45 * 60_000 && memory.getSkills().length < 10) {
+      this.lastSkillTrainAt = now;
+      await this.autoLearnNewSkill();
+      this.emitChange();
+      return;
+    }
+
+    // Gentle autonomous world discovery every 30 minutes when awake & Gemini key exists
+    if (block.id !== "sleep" && now - this.lastAutoLearnAt >= 30 * 60_000 && getGeminiClient()) {
+      this.lastAutoLearnAt = now;
+      await this.learnFromRealWorld(true);
+      this.emitChange();
+    }
   }
 }
 
