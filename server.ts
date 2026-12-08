@@ -21,9 +21,9 @@ dotenv.config();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const BASE_DIR = fs.existsSync(path.join(__dirname, "face"))
+const BASE_DIR = fs.existsSync(path.join(__dirname, "face", "index.html"))
   ? __dirname
-  : fs.existsSync(path.join(__dirname, "..", "face"))
+  : fs.existsSync(path.join(__dirname, "..", "face", "index.html"))
     ? path.resolve(__dirname, "..")
     : process.cwd();
 const FACE_DIR = path.join(BASE_DIR, "face");
