@@ -1,6 +1,7 @@
 import { getGeminiClient, getGeminiClientForKey, GEMINI_TEXT_MODEL, GEMINI_LITE_MODEL } from "./geminiClient.js";
 import { keyManager } from "./keyManager.js";
-import { memory, getZonedParts, APP_TIMEZONE } from "./memory.js";
+import { db } from "./db/database.js";
+import { memory, getZonedParts, APP_TIMEZONE, localNow, toLocalIsoSeconds } from "./memory.js";
 
 export type VirtualRoom = "quarters" | "kitchen" | "lab" | "observatory";
 
@@ -223,7 +224,43 @@ class VirtualLifeEngine {
   constructor() {
     const z = getZonedParts(APP_TIMEZONE);
     this.lastObservedBlockId = this.getCurrentBlock(z.hourFloat).id;
-    memory.logEpisode("Initialized Islamabad Home & Tech Office live routine (PKT).", 1);
+  }
+
+  hydrateFromDatabase(): void {
+    const saved = db.getState().virtualLife;
+    if (saved) {
+      this.energy = Number.isFinite(saved.energy) ? saved.energy : 88;
+      this.hunger = Number.isFinite(saved.hunger) ? saved.hunger : 84;
+      this.focus = Number.isFinite(saved.focus) ? saved.focus : 87;
+      this.curiosity = Number.isFinite(saved.curiosity) ? saved.curiosity : 91;
+      this.xp = Number.isFinite(saved.xp) ? saved.xp : 120;
+      this.autonomousMode = typeof saved.autonomousMode === "boolean" ? saved.autonomousMode : true;
+      this.currentFocusGoal = saved.currentFocusGoal ?? null;
+      this.overrideState = saved.overrideState && Date.now() < saved.overrideState.expiresAt ? saved.overrideState : null;
+      this.worldUpdates = Array.isArray(saved.worldUpdates) ? saved.worldUpdates : [];
+      this.nextUpdateId = Number.isFinite(saved.nextUpdateId) ? saved.nextUpdateId : this.worldUpdates.length + 1;
+    }
+    if (memory.getRecentEpisodes(1).length === 0) {
+      memory.logEpisode("Initialized Islamabad Home & Tech Office live routine (PKT).", 1);
+    }
+    this.persistState();
+  }
+
+  private persistState(): void {
+    if (!db.isInitialized()) return;
+    db.saveVirtualLifeState({
+      energy: this.energy,
+      hunger: this.hunger,
+      focus: this.focus,
+      curiosity: this.curiosity,
+      xp: this.xp,
+      autonomousMode: this.autonomousMode,
+      currentFocusGoal: this.currentFocusGoal,
+      overrideState: this.overrideState,
+      worldUpdates: this.worldUpdates.slice(0, 12),
+      nextUpdateId: this.nextUpdateId,
+      updatedAt: toLocalIsoSeconds(localNow()),
+    });
   }
 
   onChange(cb: (snapshot: VirtualLifeSnapshot) => void): () => void {
@@ -232,6 +269,7 @@ class VirtualLifeEngine {
   }
 
   private emitChange(): void {
+    this.persistState();
     if (!this.changeListeners.size) return;
     const snap = this.getSnapshot();
     for (const cb of this.changeListeners) {
@@ -299,6 +337,7 @@ class VirtualLifeEngine {
       this.hunger = Math.max(20, this.hunger - 0.18 * dt);
       this.curiosity = Math.min(100, this.curiosity + 0.2 * dt);
     }
+    this.persistState();
   }
 
   getSnapshot(): VirtualLifeSnapshot {
@@ -713,6 +752,7 @@ class VirtualLifeEngine {
       isSleeping: false,
       expiresAt: Date.now() + 8 * 60_000,
     };
+    this.persistState();
     return {
       message: `Jarvis learned new skill '${saved.name}' (trigger: "${saved.trigger_phrase}")!`,
       skill: saved,

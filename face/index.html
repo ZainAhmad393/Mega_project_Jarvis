@@ -309,6 +309,8 @@
     .hud-btn.wa-quick:hover { background: var(--accent-wa); color: #052e16; }
     #btn-audio-call.active { background: linear-gradient(135deg, #059669, #10b981); border-color: #6ee7b7; }
     #btn-video-call.active { background: linear-gradient(135deg, #7c3aed, #a855f7); border-color: #d8b4fe; }
+    #btn-screen-share.active { background: linear-gradient(135deg, #0284c7, #06b6d4); border-color: #67e8f9; color: #fff; }
+    .hud-btn.live-btn.active { background: linear-gradient(135deg, #0ea5e9, #10b981); border-color: #67e8f9; color: #fff; box-shadow: 0 0 14px rgba(16,185,129,0.35); }
     .hud-btn.danger { background: rgba(239,68,68,0.15); border-color: rgba(239,68,68,0.4); color: #fca5a5; }
     .hud-btn.danger:hover { background: var(--accent-red); color: #fff; }
     .icon-only { padding: 5px 8px; min-width: 32px; justify-content: center; }
@@ -382,16 +384,23 @@
     }
     #action-banner .banner-sep { width: 1px; height: 14px; background: rgba(255,255,255,0.18); display: none; }
     #webcam-box {
-      position: absolute; bottom: 115px; right: 18px; width: 204px; height: 156px;
+      position: absolute; bottom: 115px; right: 18px; width: 232px; height: 184px;
       background: #000; border: 1.5px solid var(--accent-cyan); border-radius: var(--radius-md); overflow: hidden; display: none; flex-direction: column; z-index: 95;
       box-shadow: var(--shadow-hud);
     }
-    #webcam-header { background: rgba(5,9,20,0.88); padding: 4px 8px; font-family: var(--font-mono); font-size: 10px; color: var(--accent-cyan); display: flex; justify-content: space-between; align-items: center; gap: 4px; }
-    #webcam-snap-btn {
-      background: rgba(34,211,238,0.22); border: 1px solid rgba(34,211,238,0.5); color: #fff;
-      border-radius: 6px; padding: 2px 6px; font-size: 10px; font-weight: 700; cursor: pointer;
+    #webcam-header { background: rgba(5,9,20,0.92); padding: 4px 8px; font-family: var(--font-mono); font-size: 10px; color: var(--accent-cyan); display: flex; justify-content: space-between; align-items: center; gap: 4px; }
+    .webcam-actions { background: rgba(5,9,20,0.92); padding: 4px 6px; display: flex; gap: 4px; justify-content: space-between; border-top: 1px solid rgba(255,255,255,0.08); }
+    .vision-chip-btn {
+      flex: 1; background: rgba(34,211,238,0.18); border: 1px solid rgba(34,211,238,0.45); color: #fff;
+      border-radius: 6px; padding: 3px 5px; font-size: 10px; font-weight: 700; cursor: pointer; white-space: nowrap;
     }
+    .vision-chip-btn:hover { background: rgba(34,211,238,0.38); }
+    .webcam-stop-btn { background: rgba(239,68,68,0.22); border: 1px solid rgba(239,68,68,0.45); color: #fca5a5; border-radius: 5px; padding: 1px 6px; font-size: 10px; cursor: pointer; font-weight: 700; }
     #user-webcam { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); flex: 1; min-height: 0; }
+    #webcam-box[data-mode="screen"] #user-webcam { transform: none; object-fit: contain; background: #040711; }
+    .ocr-card { margin-top: 8px; background: rgba(3,7,18,0.72); border: 1px solid rgba(34,211,238,0.35); border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
+    .ocr-card-hdr { display: flex; justify-content: space-between; align-items: center; font-size: 10.5px; font-family: var(--font-mono); color: var(--accent-cyan); }
+    .ocr-card pre { margin: 0; font-family: var(--font-mono); font-size: 11px; white-space: pre-wrap; word-break: break-word; max-height: 150px; overflow-y: auto; color: var(--text-primary); }
 
     #live-subtitle {
       position: absolute; bottom: 44px; left: 50%; transform: translateX(-50%);
@@ -878,6 +887,60 @@
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
     }
+
+    /* Phase 5: Proactive Intelligence, Google Workspace & Agent Planner UI */
+    .google-signin-btn {
+      display: inline-flex; align-items: center; gap: 10px;
+      height: 40px; padding: 0 14px; border-radius: 9px;
+      background: #ffffff; color: #1f1f1f; border: 1px solid #cbd5e1;
+      font-family: var(--font-body); font-size: 13.5px; font-weight: 600;
+      cursor: pointer; transition: transform 0.12s ease, box-shadow 0.15s ease;
+    }
+    .google-signin-btn:hover { box-shadow: 0 2px 10px rgba(255,255,255,0.22); transform: translateY(-1px); }
+    .google-signin-btn:disabled { opacity: 0.55; cursor: not-allowed; transform: none; }
+    .google-g-badge {
+      display: inline-flex; align-items: center; justify-content: center;
+      width: 20px; height: 20px; border-radius: 50%;
+      background: conic-gradient(#ea4335 0 90deg, #4285f4 90deg 180deg, #34a853 180deg 270deg, #fbbc05 270deg 360deg);
+      color: #fff; font-weight: 800; font-size: 12px;
+    }
+    .pro-tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--border-glass); padding-bottom: 8px; }
+    .pro-tab-btn {
+      flex: 1; padding: 7px 10px; border-radius: 9px; border: 1px solid var(--border-glass);
+      background: rgba(255,255,255,0.04); color: var(--text-muted); font-size: 12px;
+      font-weight: 600; cursor: pointer; transition: all 0.15s ease;
+    }
+    .pro-tab-btn.active {
+      color: var(--accent-cyan); border-color: rgba(34,211,238,0.55);
+      background: rgba(34,211,238,0.14);
+    }
+    .pro-pane { display: none; flex-direction: column; gap: 10px; max-height: 62dvh; overflow-y: auto; padding-right: 2px; }
+    .pro-pane.active { display: flex; }
+    .pro-section {
+      display: flex; flex-direction: column; gap: 7px; padding: 10px 12px;
+      border-radius: 12px; background: rgba(15,23,42,0.55); border: 1px solid var(--border-glass);
+    }
+    .pro-section-hdr { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .pro-section-hdr h4 { margin: 0; font-size: 12.5px; color: var(--accent-cyan); font-family: var(--font-head); letter-spacing: 0.04em; }
+    .ws-confirm-box {
+      display: none; flex-direction: column; gap: 8px; padding: 10px 12px;
+      border-radius: 12px; background: rgba(245,194,107,0.14); border: 1px solid rgba(245,194,107,0.5);
+      font-size: 12px;
+    }
+    .ws-item-row, .mon-row, .insight-card, .plan-step {
+      display: flex; justify-content: space-between; align-items: flex-start; gap: 8px;
+      padding: 8px 10px; border-radius: 9px; background: rgba(255,255,255,0.04);
+      border: 1px solid rgba(255,255,255,0.08); font-size: 12px;
+    }
+    .ws-item-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+    .ws-item-meta strong { font-size: 12.5px; color: var(--text-primary); word-break: break-word; }
+    .ws-item-meta span { font-size: 11px; color: var(--text-muted); word-break: break-word; }
+    .insight-card { border-left: 3px solid var(--accent-cyan); cursor: pointer; }
+    .insight-card:hover { background: rgba(34,211,238,0.1); }
+    .plan-step.done { border-left: 3px solid #10b981; }
+    .plan-step.running { border-left: 3px solid var(--accent-cyan); }
+    .plan-step.awaiting_confirmation { border-left: 3px solid #f59e0b; }
+    .plan-step.error { border-left: 3px solid #ef4444; }
   </style>
 
   <script type="importmap">
@@ -954,12 +1017,221 @@
     <div class="cmd-grid">
       <button type="button" class="cmd-tile" data-cmd="excel"><strong>📊 Create Excel (.xlsx)</strong><span>Build &amp; save to PC Documents</span></button>
       <button type="button" class="cmd-tile" data-cmd="export_tasks"><strong>📋 Export Schedule</strong><span>Download Tasks Excel report</span></button>
+      <button type="button" class="cmd-tile" data-cmd="vision"><strong>👁️ Vision Cortex</strong><span>Screen share, OCR docs &amp; debug errors</span></button>
+      <button type="button" class="cmd-tile" data-cmd="proactive"><strong>🧠 Proactive &amp; Workspace</strong><span>Calendar, Gmail, Drive, Watchers &amp; Agent</span></button>
+      <button type="button" class="cmd-tile" data-cmd="pc_agent"><strong>🖥️ Real PC Agent</strong><span>Control apps, files, shell &amp; screen</span></button>
       <button type="button" class="cmd-tile" data-cmd="whatsapp"><strong>💬 Open WhatsApp</strong><span>Mobile app or Chrome Web</span></button>
       <button type="button" class="cmd-tile" data-cmd="briefing"><strong>☀️ Morning Briefing</strong><span>Islamabad PKT weather &amp; plan</span></button>
       <button type="button" class="cmd-tile" data-cmd="auto_skill"><strong>✨ Auto-Learn Skill</strong><span>Train Jarvis a new capability</span></button>
       <button type="button" class="cmd-tile" data-cmd="office"><strong>💼 Home &amp; Office</strong><span>Inspect live Islamabad life</span></button>
     </div>
-    <span style="font-size:11px;color:var(--text-muted);font-family:var(--font-mono);">Shortcut: Ctrl+K anywhere • Voice: "Open my PC and make a new Excel file"</span>
+    <span style="font-size:11px;color:var(--text-muted);font-family:var(--font-mono);">Shortcut: Ctrl+K Command • Ctrl+V Paste Screenshot • Voice: "What's on my screen?"</span>
+  </div>
+</div>
+
+<!-- VISION & SCREEN AWARENESS CORTEX MODAL -->
+<div id="vision-modal" class="ent-modal" role="dialog" aria-label="Vision & Screen Awareness Cortex">
+  <div class="ent-card" style="max-width:540px;">
+    <div class="ent-card-hdr">
+      <h3>👁️ Vision &amp; Screen Cortex</h3>
+      <button type="button" class="small-btn danger" id="vis-close-btn">✕</button>
+    </div>
+    <div style="font-size:11.5px;color:var(--text-muted);">Analyze your live Screen Share, Camera, connected PC Screenshot, or any pasted (Ctrl+V) / uploaded image with Gemini Multimodal.</div>
+    <div class="card-row" style="flex-wrap:wrap;gap:6px;">
+      <button type="button" class="small-btn" id="vis-src-screen">🖥️ Toggle Screen Share</button>
+      <button type="button" class="small-btn" id="vis-src-cam">📷 Live Camera</button>
+      <button type="button" class="small-btn" id="vis-src-pc">🖼️ PC Screenshot</button>
+      <label class="small-btn" style="cursor:pointer;">📁 Upload Image<input type="file" id="vis-file-input" accept="image/*" style="display:none;"></label>
+    </div>
+    <input type="text" id="vis-prompt" placeholder="Ask anything (e.g., What's on my screen? / Debug this error / Read this invoice)">
+    <div class="card-row" style="flex-wrap:wrap;gap:6px;">
+      <button type="button" class="small-btn green" data-vis-mode="screen_summary">📊 Summarize Screen</button>
+      <button type="button" class="small-btn" data-vis-mode="ocr">📄 Read Doc / OCR</button>
+      <button type="button" class="small-btn" data-vis-mode="debug">🐛 Debug Error</button>
+      <button type="button" class="small-btn" data-vis-mode="objects">🔍 Identify Objects</button>
+    </div>
+    <img id="vis-thumb-preview" alt="Analyzed visual frame" style="display:none;width:100%;max-height:190px;object-fit:contain;border-radius:10px;border:1px solid var(--border-glass);background:#020617;">
+    <div id="vis-result-box" style="display:none;padding:10px 12px;border-radius:11px;background:rgba(15,23,42,0.72);border:1px solid var(--border-glass);font-size:12.5px;line-height:1.5;"></div>
+    <div id="vis-extracted-wrap" style="display:none;flex-direction:column;gap:6px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <strong style="font-size:11px;color:var(--accent-cyan);font-family:var(--font-mono);">EXTRACTED OCR / CODE TEXT</strong>
+        <button type="button" class="small-btn" id="vis-copy-ocr-btn">📋 Copy Text</button>
+      </div>
+      <pre id="vis-extracted-text" style="margin:0;padding:8px 10px;border-radius:9px;background:rgba(0,0,0,0.45);border:1px solid var(--border-glass);font-family:var(--font-mono);font-size:11px;max-height:150px;overflow:auto;white-space:pre-wrap;word-break:break-word;"></pre>
+    </div>
+  </div>
+</div>
+
+<!-- PROACTIVE INTELLIGENCE, WORKSPACE & MULTI-STEP AGENT MODAL -->
+<div id="proactive-modal" class="ent-modal" role="dialog" aria-label="Proactive Intelligence and Workspace">
+  <div class="ent-card" style="max-width:600px;">
+    <div class="ent-card-hdr">
+      <h3>🧠 Proactive Intel &amp; Workspace</h3>
+      <button type="button" class="small-btn danger" id="pro-close-btn">✕</button>
+    </div>
+    <div class="pro-tabs" role="tablist">
+      <button type="button" class="pro-tab-btn active" data-pro-tab="ws">Google Workspace</button>
+      <button type="button" class="pro-tab-btn" data-pro-tab="watchers">Watchers &amp; Insights</button>
+      <button type="button" class="pro-tab-btn" data-pro-tab="agent">Multi-Step Agent</button>
+    </div>
+
+    <!-- PANE 1: GOOGLE WORKSPACE (Calendar, Gmail, Drive) -->
+    <div class="pro-pane active" id="pro-pane-ws">
+      <div class="pro-section">
+        <div class="card-row" style="justify-content:space-between;flex-wrap:wrap;gap:8px;">
+          <button type="button" class="google-signin-btn" id="btn-google-signin">
+            <span class="google-g-badge" aria-hidden="true">G</span>
+            <span>Sign in with Google</span>
+          </button>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <span id="ws-user-badge" style="font-size:11.5px;color:var(--text-muted);">Not connected</span>
+            <button type="button" class="small-btn danger" id="btn-google-logout" style="display:none;">Sign out</button>
+          </div>
+        </div>
+        <div style="font-size:11px;color:var(--text-muted);">Session OAuth token stays strictly in browser memory and clears on sign-out.</div>
+      </div>
+
+      <div id="ws-confirm-box" class="ws-confirm-box">
+        <strong style="color:#fcd34d;">⚠️ Confirm Google Calendar Change</strong>
+        <div id="ws-confirm-text"></div>
+        <div class="card-row">
+          <button type="button" class="small-btn green" id="ws-confirm-yes">✓ Confirm Action</button>
+          <button type="button" class="small-btn danger" id="ws-confirm-no">✕ Cancel</button>
+        </div>
+      </div>
+
+      <div class="pro-section">
+        <div class="pro-section-hdr">
+          <h4>📅 GOOGLE CALENDAR</h4>
+          <button type="button" class="small-btn" id="ws-cal-load-btn">Load Upcoming</button>
+        </div>
+        <div class="card-row" style="flex-wrap:wrap;gap:6px;">
+          <input type="text" id="ws-cal-title" placeholder="New event title" style="flex:1.4;min-width:140px;">
+          <input type="datetime-local" id="ws-cal-start" style="flex:1;min-width:160px;">
+          <button type="button" class="small-btn green" id="ws-cal-add-btn">+ Event</button>
+        </div>
+        <div id="ws-cal-list" style="display:flex;flex-direction:column;gap:6px;"></div>
+      </div>
+
+      <div class="pro-section">
+        <div class="pro-section-hdr">
+          <h4>📧 GMAIL DIGEST</h4>
+          <div class="card-row" style="gap:6px;">
+            <input type="text" id="ws-gmail-q" placeholder="Search query (e.g. is:unread)" style="width:165px;">
+            <button type="button" class="small-btn" id="ws-gmail-btn">Summarize</button>
+          </div>
+        </div>
+        <div id="ws-gmail-summary" style="display:none;padding:8px 10px;border-radius:8px;background:rgba(34,211,238,0.1);font-size:12px;line-height:1.45;"></div>
+        <div id="ws-gmail-list" style="display:flex;flex-direction:column;gap:6px;"></div>
+      </div>
+
+      <div class="pro-section">
+        <div class="pro-section-hdr">
+          <h4>📁 GOOGLE DRIVE</h4>
+          <div class="card-row" style="gap:6px;">
+            <input type="text" id="ws-drive-q" placeholder="File name..." style="width:165px;">
+            <button type="button" class="small-btn" id="ws-drive-btn">Search Drive</button>
+          </div>
+        </div>
+        <div id="ws-drive-list" style="display:flex;flex-direction:column;gap:6px;"></div>
+      </div>
+    </div>
+
+    <!-- PANE 2: PROACTIVE WATCHERS & PATTERN INSIGHTS -->
+    <div class="pro-pane" id="pro-pane-watchers">
+      <div class="card-row" style="flex-wrap:wrap;gap:6px;">
+        <button type="button" class="small-btn green" id="pro-briefing-btn">☀️ Run Daily Briefing</button>
+        <button type="button" class="small-btn" id="pro-insights-btn">🔄 Refresh Patterns</button>
+      </div>
+      <div class="pro-section">
+        <div class="pro-section-hdr"><h4>✨ DETECTED PATTERNS &amp; SUGGESTIONS</h4></div>
+        <div id="pro-insights-list" style="display:flex;flex-direction:column;gap:6px;"></div>
+      </div>
+      <form class="pro-section" id="mon-add-form">
+        <div class="pro-section-hdr"><h4>👁️ ADD PROACTIVE WATCHER</h4></div>
+        <div class="card-row" style="flex-wrap:wrap;gap:6px;">
+          <input type="text" id="mon-label" placeholder="Label (e.g. AI Tech News)" required style="flex:1.2;">
+          <select id="mon-kind" style="flex:0.8;">
+            <option value="news">News Topic</option>
+            <option value="url">Web URL</option>
+            <option value="weather">Weather City</option>
+            <option value="schedule">Schedule Check</option>
+          </select>
+        </div>
+        <div class="card-row" style="flex-wrap:wrap;gap:6px;">
+          <input type="text" id="mon-target" placeholder="Target topic, URL, or city" required style="flex:1.5;">
+          <input type="number" id="mon-interval" min="5" max="1440" value="30" title="Interval (mins)" style="width:78px;">
+          <button type="submit" class="small-btn green">+ Watch</button>
+        </div>
+      </form>
+      <div class="pro-section">
+        <div class="pro-section-hdr"><h4>📡 ACTIVE WATCHERS</h4></div>
+        <div id="mon-list" style="display:flex;flex-direction:column;gap:6px;"></div>
+      </div>
+    </div>
+
+    <!-- PANE 3: MULTI-STEP AGENT PLANNER -->
+    <div class="pro-pane" id="pro-pane-agent">
+      <form class="pro-section" id="agent-plan-form">
+        <div class="pro-section-hdr">
+          <h4>🤖 AGENT PLAN → EXECUTE → VERIFY → REPORT</h4>
+          <button type="button" class="small-btn" id="agent-preset-btn">Use Briefing Preset</button>
+        </div>
+        <textarea id="agent-goal-input" rows="2" placeholder="Describe a multi-step goal (e.g. Check my pending tasks, inspect Islamabad weather, and summarize recent news)"></textarea>
+        <button type="submit" class="small-btn green" id="agent-run-btn" style="justify-content:center;">🚀 Launch Autonomous Plan</button>
+      </form>
+      <div class="pro-section">
+        <div class="pro-section-hdr"><h4>⚡ ACTIVE EXECUTION TRACE</h4></div>
+        <div id="agent-plan-live" style="display:flex;flex-direction:column;gap:6px;font-size:12px;color:var(--text-muted);">No active run yet.</div>
+      </div>
+      <div class="pro-section">
+        <div class="pro-section-hdr"><h4>🕘 RECENT AGENT RUNS</h4></div>
+        <div id="agent-plan-history" style="display:flex;flex-direction:column;gap:6px;"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- REAL PC DESKTOP AGENT MODAL -->
+<div id="pc-agent-modal" class="ent-modal" role="dialog" aria-label="Local PC Desktop Agent">
+  <div class="ent-card" style="max-width:520px;">
+    <div class="ent-card-hdr">
+      <h3>🖥️ Local PC Desktop Agent</h3>
+      <button type="button" class="small-btn danger" id="pc-close-btn">✕</button>
+    </div>
+    <div id="pc-status-box" style="padding:10px 12px;border-radius:12px;background:var(--surface-card);border:1px solid var(--border-glass);font-size:12.5px;"></div>
+    <div id="pc-pending-box" style="display:none;padding:10px 12px;border-radius:12px;background:rgba(245,194,107,0.12);border:1px solid rgba(245,194,107,0.45);font-size:12px;flex-direction:column;gap:8px;">
+      <strong style="color:#fcd34d;">⚠️ Confirmation Required</strong>
+      <div id="pc-pending-text"></div>
+      <div class="card-row">
+        <button type="button" class="small-btn green" id="pc-confirm-yes">✓ Confirm &amp; Run</button>
+        <button type="button" class="small-btn danger" id="pc-confirm-no">✕ Cancel</button>
+      </div>
+    </div>
+    <div id="pc-connect-box" style="display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:12px;background:rgba(255,255,255,0.04);font-size:11.5px;">
+      <div style="font-weight:700;color:var(--accent-cyan);">Run on your Windows / Mac / Linux PC:</div>
+      <code id="pc-connect-cmd" style="word-break:break-all;font-family:var(--font-mono);font-size:10.5px;background:rgba(0,0,0,0.35);padding:8px;border-radius:8px;user-select:all;">Loading command...</code>
+      <div class="card-row">
+        <button type="button" class="small-btn" id="pc-copy-cmd-btn">📋 Copy Connect Command</button>
+        <button type="button" class="small-btn" id="pc-refresh-btn">🔄 Refresh</button>
+      </div>
+    </div>
+    <div class="card-row" style="flex-wrap:wrap;gap:6px;">
+      <button type="button" class="small-btn" id="pc-act-shot">📸 Screenshot</button>
+      <button type="button" class="small-btn" id="pc-act-clip">📋 Clipboard</button>
+      <button type="button" class="small-btn" id="pc-act-docs">📁 List Docs</button>
+      <button type="button" class="small-btn" id="pc-act-voldown">🔉 Vol -</button>
+      <button type="button" class="small-btn" id="pc-act-volup">🔊 Vol +</button>
+      <button type="button" class="small-btn" id="pc-act-mute">🔇 Mute</button>
+    </div>
+    <div class="card-row">
+      <input type="text" id="pc-app-input" placeholder="App name (chrome, vscode, notepad, excel, calc)" style="flex:1;">
+      <button type="button" class="small-btn green" id="pc-act-openapp">🚀 Open App</button>
+    </div>
+    <img id="pc-shot-preview" alt="PC Screenshot Preview" style="display:none;width:100%;max-height:210px;object-fit:contain;border-radius:10px;border:1px solid var(--border-glass);background:#000;">
+    <div id="pc-cmd-output" style="display:none;font-family:var(--font-mono);font-size:11px;padding:8px 10px;border-radius:9px;background:rgba(15,23,42,0.7);max-height:110px;overflow:auto;white-space:pre-wrap;"></div>
+    <div style="font-size:11px;font-weight:700;color:var(--accent-gold);margin-top:2px;">SECURITY AUDIT LOG</div>
+    <div id="pc-audit-list" style="display:flex;flex-direction:column;gap:5px;max-height:160px;overflow-y:auto;"></div>
   </div>
 </div>
 
@@ -991,17 +1263,21 @@
       <div class="bar-left">
         <span class="brand-tag">J.A.R.V.I.S</span>
         <div id="status-pill"><div id="status-dot"></div><span id="status-text">IDLE</span></div>
-        <button id="btn-wake" class="hud-btn active" title="Hands-free 'Hey Jarvis' wake listener">🎙️ Wake: ON</button>
+        <button id="btn-wake" class="hud-btn active" title="Always-on 'Hey Jarvis' wake word listener">🎙️ Wake: Always-On</button>
+        <button id="btn-live-voice" class="hud-btn live-btn active" title="Toggle Gemini Live Native Real-Time Voice + Barge-in (auto-falls back to Classic)">⚡ Live: ON</button>
         <button id="btn-quick-wa" class="hud-btn wa-quick" title="Quick WhatsApp (Alt+W)">💬 WA</button>
       </div>
       <div class="bar-center desktop-only">
-        <button id="btn-audio-call" class="hud-btn" title="Hands-free Auto-VAD audio call">📞 Audio</button>
+        <button id="btn-audio-call" class="hud-btn" title="Real-time voice call (Gemini Live + VAD fallback)">📞 Audio</button>
         <button id="btn-video-call" class="hud-btn" title="Live camera vision call">📹 Video</button>
+        <button id="btn-screen-share" class="hud-btn" title="Share screen/tab for live Gemini vision">🖥️ Share</button>
         <button id="btn-test-voice" class="hud-btn" title="Test Jarvis voice output">🔊 Test</button>
+        <button id="btn-proactive-hub" class="hud-btn" title="Proactive Intelligence, Google Workspace & Agent Planner">🧠 Intel</button>
         <button id="btn-cmd-launcher" class="hud-btn" title="Enterprise Command Launcher (Ctrl+K)">⚡ Cmd</button>
-        <button id="btn-interrupt" class="hud-btn danger" title="Stop Jarvis speaking">⏹ Stop</button>
+        <button id="btn-interrupt" class="hud-btn danger" title="Barge-in / Stop Jarvis speaking">⏹ Stop</button>
       </div>
       <div class="bar-right desktop-only">
+        <button id="btn-pc-agent" class="hud-btn" title="Local PC Desktop Agent status & controls">🖥️ PC: OFF</button>
         <button id="btn-key-select" class="hud-btn" title="Select active API key or auto-find a free working key">🔑 Auto</button>
         <select id="lang-mode" class="lang-select" title="Language Mode" aria-label="Language Mode">
           <option value="auto">AUTO</option>
@@ -1045,11 +1321,21 @@
         <button class="hud-btn" id="mob-video-call" style="flex:1;justify-content:center;">📹 Video Call</button>
       </div>
       <div class="card-row">
+        <button class="hud-btn live-btn active" id="mob-live-voice" style="flex:1;justify-content:center;">⚡ Live Voice: ON</button>
+        <button class="hud-btn active" id="mob-wake-btn" style="flex:1;justify-content:center;">🎙️ Wake: Always-On</button>
+      </div>
+      <div class="card-row">
         <button class="hud-btn" id="mob-test-voice" style="flex:1;justify-content:center;">🔊 Test Voice</button>
         <button class="hud-btn danger" id="mob-stop-btn" style="flex:1;justify-content:center;">⏹ Stop</button>
       </div>
       <div class="card-row">
+        <button class="hud-btn" id="mob-screen-share" style="flex:1;justify-content:center;">🖥️ Share Screen</button>
+        <button class="hud-btn" id="mob-vision-btn" style="flex:1;justify-content:center;">👁️ Vision</button>
+      </div>
+      <div class="card-row">
         <button class="hud-btn" id="mob-key-select" style="flex:1;justify-content:center;">🔑 API Key: Auto</button>
+        <button class="hud-btn" id="mob-proactive-hub" style="justify-content:center;">🧠 Intel</button>
+        <button class="hud-btn" id="mob-pc-agent" style="justify-content:center;">🖥️ PC</button>
         <button class="hud-btn" id="mob-cmd-launcher" style="justify-content:center;">⚡ Tools</button>
       </div>
       <div class="card-row">
@@ -1073,12 +1359,17 @@
       <button class="small-btn danger" id="action-banner-close">✕</button>
     </div>
 
-    <div id="webcam-box">
+    <div id="webcam-box" data-mode="camera">
       <div id="webcam-header">
-        <span>CAM ● LIVE</span>
-        <button type="button" id="webcam-snap-btn" title="Snap & ask Jarvis what he sees">📸 Snap</button>
+        <span id="visual-feed-label">CAM ● LIVE</span>
+        <button type="button" class="webcam-stop-btn" id="webcam-stop-btn" title="Stop visual stream">✕</button>
       </div>
       <video id="user-webcam" autoplay muted playsinline></video>
+      <div class="webcam-actions">
+        <button type="button" class="vision-chip-btn" id="webcam-snap-btn" title="Ask what Jarvis sees">📸 Ask</button>
+        <button type="button" class="vision-chip-btn" id="webcam-ocr-btn" title="Read document / Extract text (OCR)">📄 OCR</button>
+        <button type="button" class="vision-chip-btn" id="webcam-debug-btn" title="Debug code or error on screen">🐛 Debug</button>
+      </div>
     </div>
 
     <div id="live-subtitle" class="no-scrollbars">Say "Hey Jarvis" once to activate hands-free chat, or press Ctrl+Space.</div>
@@ -1270,13 +1561,24 @@
   import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
   import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
   import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
+  import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.1.0/firebase-app.js';
+  import { getAuth, signInWithPopup, signOut, GoogleAuthProvider, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/11.1.0/firebase-auth.js';
 
   const IS_MOBILE = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+  let firebaseApp = null, firebaseAuth = null, workspaceConfig = null;
+  let googleAccessToken = null; // Strictly in-memory ONLY — never stored in localStorage/sessionStorage
+  let workspaceUserEmail = null;
+  let pendingWorkspaceConfirm = null;
   let currentVrm = null, avatarPivot = null;
   let scene, camera, renderer, clock, controls;
   let currentState = 'idle', currentSentiment = 'neutral';
   let ws = null, recognition = null, isRecognizing = false, micPermissionDenied = false;
-  let wakeEnabled = true;
+  let wakeEnabled = localStorage.getItem('jarvis_wake_always_on') !== 'false';
+  let liveVoiceEnabled = localStorage.getItem('jarvis_live_voice') !== 'false';
+  let liveWs = null, liveReady = false, liveAudioCtx = null, liveMicSource = null, liveProcessorNode = null;
+  let liveVideoTimer = null, liveNextPlayTime = 0, liveUserBubble = null, liveAssistantBubble = null;
+  let liveVadSpeechFrames = 0, liveVadActive = false;
+  const liveScheduledSources = new Set();
   let activeConvUntil = 0;
   const ACTIVE_CONV_TTL_MS = 65000;
   let audioQueue = [], isPlayingAudio = false, isPreparingAudio = false, masterVolume = 1.0;
@@ -1292,6 +1594,7 @@
   let latestDash = null, activeTaskSubtab = 'pending', activeMindSubtab = 'learned', editingContactKey = null;
   let selectedLifeRoom = null, isLifeActionPending = false;
   let activeCallType = null, callTimer = null, callStart = 0, callStream = null, callGen = 0;
+  let screenStream = null;
   let vadAudioCtx = null, vadAnalyser = null, vadTimer = null;
   let vadRecorder = null, vadChunks = [], vadSpeaking = false, vadLastSpeech = 0, vadStartTime = 0, vadSending = false;
   let listeningHoldUntil = 0, speechFallbackGen = 0, speechFallbackTimer = null;
@@ -1313,8 +1616,13 @@
   const mobSendBtn = document.getElementById('mob-send-btn');
   const mobMicBtn = document.getElementById('mob-mic-btn');
   const btnWake = document.getElementById('btn-wake');
+  const mobWakeBtn = document.getElementById('mob-wake-btn');
+  const btnLiveVoice = document.getElementById('btn-live-voice');
+  const mobLiveVoice = document.getElementById('mob-live-voice');
   const btnAudioCall = document.getElementById('btn-audio-call');
   const btnVideoCall = document.getElementById('btn-video-call');
+  const btnScreenShare = document.getElementById('btn-screen-share');
+  const mobScreenShare = document.getElementById('mob-screen-share');
   const btnInterrupt = document.getElementById('btn-interrupt');
   const btnKeySelect = document.getElementById('btn-key-select');
   const mobKeySelect = document.getElementById('mob-key-select');
@@ -1333,8 +1641,9 @@
   function isActuallyAudioActive() {
     const htmlPlaying = Boolean(fallbackAudioEl && !fallbackAudioEl.paused && !fallbackAudioEl.ended);
     const webAudioPlaying = Boolean(audioSourceNode);
+    const liveAudioPlaying = liveScheduledSources.size > 0;
     const synthSpeaking = Boolean(('speechSynthesis' in window) && window.speechSynthesis.speaking);
-    return Boolean(htmlPlaying || webAudioPlaying || synthSpeaking);
+    return Boolean(htmlPlaying || webAudioPlaying || liveAudioPlaying || synthSpeaking);
   }
 
   // Bidirectional status watchdog every 450ms:
@@ -1343,7 +1652,7 @@
   // - Never shows LISTENING when mic capture is inactive
   setInterval(() => {
     const audioActive = isActuallyAudioActive();
-    const micCapturing = Boolean(isRecordingVoiceNote || vadSpeaking || Date.now() < listeningHoldUntil);
+    const micCapturing = Boolean(isRecordingVoiceNote || vadSpeaking || liveVadActive || Date.now() < listeningHoldUntil);
 
     if (audioActive && currentState !== 'speaking') {
       setState('speaking');
@@ -1570,6 +1879,7 @@
   function apiFetch(url, options = {}) {
     const headers = new Headers(options.headers || {});
     if (authToken) headers.set('Authorization', `Bearer ${authToken}`);
+    if (googleAccessToken) headers.set('X-Workspace-Token', googleAccessToken);
     return fetch(url, { ...options, headers, credentials: 'same-origin' }).then(res => {
       if (res.status === 401) { isAuthed = false; authOverlay.style.display = 'flex'; }
       return res;
@@ -1619,8 +1929,31 @@
     bubble.appendChild(row);
   }
 
-  function addChatBubble(role, text, actionUrl = null, thumbUrl = null, fileObj = null) {
-    if (!text && !thumbUrl && !fileObj) return null;
+  function appendExtractedTextCard(bubble, extractedText, modeLabel = 'ocr') {
+    if (!bubble || !extractedText || bubble.querySelector('.ocr-card')) return;
+    const card = document.createElement('div');
+    card.className = 'ocr-card';
+    const hdr = document.createElement('div');
+    hdr.className = 'ocr-card-hdr';
+    const ttl = document.createElement('span');
+    ttl.textContent = `EXTRACTED (${String(modeLabel || 'OCR').toUpperCase()})`;
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button'; copyBtn.className = 'small-btn';
+    copyBtn.style.cssText = 'padding:2px 7px;font-size:10px;';
+    copyBtn.textContent = '📋 Copy';
+    copyBtn.onclick = async () => {
+      try { await navigator.clipboard.writeText(extractedText); showToast('Copied extracted text!'); } catch { showToast('Copy failed'); }
+    };
+    hdr.append(ttl, copyBtn);
+    const pre = document.createElement('pre');
+    pre.textContent = extractedText;
+    card.append(hdr, pre);
+    bubble.appendChild(card);
+    scrollDown(chatMessages);
+  }
+
+  function addChatBubble(role, text, actionUrl = null, thumbUrl = null, fileObj = null, extractedText = null, visionMode = null) {
+    if (!text && !thumbUrl && !fileObj && !extractedText) return null;
     const div = document.createElement('div');
     div.className = `msg ${role}`;
     if (thumbUrl) {
@@ -1628,6 +1961,9 @@
     }
     if (text) {
       const span = document.createElement('span'); span.textContent = text; div.appendChild(span);
+    }
+    if (extractedText) {
+      appendExtractedTextCard(div, extractedText, visionMode || 'ocr');
     }
     if (fileObj) {
       appendFileCardToBubble(div, fileObj);
@@ -1647,13 +1983,14 @@
     return div;
   }
 
-  function appendJarvisLine(text, isFirst = false, actionUrl = null, fileObj = null) {
-    if (!text && !fileObj) return;
+  function appendJarvisLine(text, isFirst = false, actionUrl = null, fileObj = null, extractedText = null, visionMode = null) {
+    if (!text && !fileObj && !extractedText) return;
     if (isFirst || !activeJarvisBubble) {
-      activeJarvisBubble = addChatBubble('jarvis', text, actionUrl, null, fileObj);
+      activeJarvisBubble = addChatBubble('jarvis', text, actionUrl, null, fileObj, extractedText, visionMode);
     } else {
       const bodySpan = activeJarvisBubble.querySelector('span');
       if (bodySpan && text) bodySpan.textContent += ' ' + text;
+      if (extractedText) appendExtractedTextCard(activeJarvisBubble, extractedText, visionMode || 'ocr');
       if (fileObj) {
         appendFileCardToBubble(activeJarvisBubble, fileObj);
       } else if (actionUrl && !actionUrl.includes('/api/files/')) {
@@ -1711,15 +2048,113 @@
     refreshDashboard();
   }
 
-  function captureWebcamFrame() {
+  function syncVisualBox() {
+    const box = document.getElementById('webcam-box');
     const vid = document.getElementById('user-webcam');
-    if (activeCallType !== 'video' || !vid || vid.readyState < 2) return null;
+    const lbl = document.getElementById('visual-feed-label');
+    const sysCam = document.getElementById('sys-cam-lbl');
+    if (screenStream && screenStream.getVideoTracks().some(t => t.readyState === 'live')) {
+      box.dataset.mode = 'screen';
+      vid.srcObject = screenStream;
+      box.style.display = 'flex';
+      if (lbl) lbl.textContent = 'SCREEN ● LIVE';
+      if (sysCam) sysCam.textContent = 'SCREEN';
+      if (btnScreenShare) btnScreenShare.classList.add('active');
+      if (mobScreenShare) mobScreenShare.classList.add('active');
+      void vid.play().catch(() => {});
+      return;
+    }
+    if (btnScreenShare) btnScreenShare.classList.remove('active');
+    if (mobScreenShare) mobScreenShare.classList.remove('active');
+    if (callStream && activeCallType === 'video' && callStream.getVideoTracks().some(t => t.readyState === 'live')) {
+      box.dataset.mode = 'camera';
+      vid.srcObject = callStream;
+      box.style.display = 'flex';
+      if (lbl) lbl.textContent = 'CAM ● LIVE';
+      if (sysCam) sysCam.textContent = 'LIVE';
+      void vid.play().catch(() => {});
+      return;
+    }
+    vid.srcObject = null;
+    box.style.display = 'none';
+    if (sysCam) sysCam.textContent = 'OFF';
+  }
+
+  function stopScreenShare(silent = false) {
+    if (screenStream) {
+      try { screenStream.getTracks().forEach(t => { t.onended = null; t.stop(); }); } catch {}
+      screenStream = null;
+    }
+    syncVisualBox();
+    if (!silent) showToast('Screen sharing stopped.');
+  }
+
+  function releaseAllMediaStreams() {
+    if (callStream) {
+      try { callStream.getTracks().forEach(t => t.stop()); } catch {}
+      callStream = null;
+    }
+    syncVisualBox();
+  }
+
+  async function toggleScreenShare() {
+    if (screenStream) {
+      stopScreenShare();
+      return;
+    }
+    if (!navigator.mediaDevices?.getDisplayMedia) {
+      showToast('Browser screen share unavailable on this device — use Camera, Photo upload, or PC Screenshot.');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getDisplayMedia({
+        video: { frameRate: { ideal: 2, max: 5 } },
+        audio: false,
+      });
+      screenStream = stream;
+      const track = stream.getVideoTracks()[0];
+      if (track) track.onended = () => stopScreenShare(true);
+      syncVisualBox();
+      ensureLiveVideoLoop();
+      showToast('🖥️ Screen Share live! Ask "What\'s on my screen?" or "Debug this error".');
+    } catch {
+      showToast('Screen share cancelled or blocked.');
+    }
+  }
+
+  function ensureLiveVideoLoop() {
+    if (!liveReady || !activeCallType || liveWs?.readyState !== WebSocket.OPEN) return;
+    if (activeCallType !== 'video' && !screenStream) return;
+    if (liveVideoTimer) return;
+    const myGen = callGen;
+    liveVideoTimer = setInterval(() => {
+      if (myGen !== callGen || !activeCallType || !liveReady || liveWs?.readyState !== WebSocket.OPEN) {
+        clearInterval(liveVideoTimer); liveVideoTimer = null;
+        return;
+      }
+      const frame = captureVisualFrame(1024);
+      if (frame) liveWs.send(JSON.stringify({ type: 'video_frame', data: frame }));
+    }, 1500);
+  }
+
+  function captureVisualFrame(maxW = 1280) {
+    const vid = document.getElementById('user-webcam');
+    const hasScreen = Boolean(screenStream && screenStream.getVideoTracks().some(t => t.readyState === 'live'));
+    const hasCam = Boolean(activeCallType === 'video' && callStream);
+    if ((!hasScreen && !hasCam) || !vid || vid.readyState < 2) return null;
+    const targetMax = hasScreen ? maxW : 640;
     const c = document.createElement('canvas');
-    const maxW = 640, scale = Math.min(1, maxW / (vid.videoWidth || 640));
-    c.width = Math.round((vid.videoWidth || 640) * scale);
-    c.height = Math.round((vid.videoHeight || 480) * scale);
+    const w = vid.videoWidth || targetMax;
+    const h = vid.videoHeight || 720;
+    const scale = Math.min(1, targetMax / w);
+    c.width = Math.max(1, Math.round(w * scale));
+    c.height = Math.max(1, Math.round(h * scale));
     c.getContext('2d').drawImage(vid, 0, 0, c.width, c.height);
-    return c.toDataURL('image/jpeg', 0.72);
+    return c.toDataURL('image/jpeg', hasScreen ? 0.84 : 0.74);
+  }
+
+  function captureWebcamFrame() {
+    return captureVisualFrame(1080);
   }
 
   function handleSelectedImageFile(file) {
@@ -1946,7 +2381,7 @@
           if (isAuthed && ws?.readyState === WebSocket.OPEN && !introSent) { introSent = true; ws.send(JSON.stringify({ type: 'intro_greeting' })); }
         }
       } else {
-        if (isPlayingAudio && analyser && audioSourceNode) {
+        if (isPlayingAudio && analyser && (audioSourceNode || liveScheduledSources.size > 0)) {
           const samples = new Uint8Array(analyser.fftSize); analyser.getByteTimeDomainData(samples);
           let sum = 0;
           for (let i = 0; i < samples.length; i++) { const n = (samples[i] - 128) / 128; sum += n * n; }
@@ -2015,10 +2450,19 @@
     return ok;
   }
 
+  function clearLivePlaybackQueue() {
+    liveNextPlayTime = 0;
+    for (const src of Array.from(liveScheduledSources)) {
+      try { src.onended = null; src.stop(0); src.disconnect(); } catch {}
+    }
+    liveScheduledSources.clear();
+  }
+
   function stopActiveAudioSource() {
     audioPlaybackGen++;
     speechFallbackGen++;
     clearTimeout(speechFallbackTimer);
+    clearLivePlaybackQueue();
     if (audioSourceNode) {
       try { audioSourceNode.onended = null; audioSourceNode.stop(0); audioSourceNode.disconnect(); } catch {}
       audioSourceNode = null;
@@ -2219,6 +2663,9 @@
     stopActiveAudioSource(); audioQueue = [];
     listeningHoldUntil = Date.now() + 3500;
     setState('listening');
+    if (liveWs?.readyState === WebSocket.OPEN) {
+      try { liveWs.send(JSON.stringify({ type: 'audio_stream_end' })); } catch {}
+    }
     if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'interrupt' }));
     if (wakeEnabled && !activeCallType) setTimeout(startRecognition, 150);
   }
@@ -2413,7 +2860,13 @@
     else if (action === 'ui_vol:down') { masterVolume = Math.max(0.1, masterVolume - 0.25); syncVolumeSliders(); }
     else if (action === 'ui_vol:mute') { stopActiveAudioSource(); audioQueue = []; }
     else if (action === 'ui_clear_chat') { document.getElementById('clear-chat-btn').click(); }
-    else if (action === 'ui_wake:off') { wakeEnabled = false; btnWake.classList.remove('active'); btnWake.innerText = '🎙️ Wake: OFF'; document.getElementById('sys-mic-lbl').innerText = 'OFF'; stopRecognition(); }
+    else if (action === 'ui_wake:off') {
+      wakeEnabled = false;
+      localStorage.setItem('jarvis_wake_always_on', 'false');
+      deactivateConvWindow();
+      updateWakeBadge();
+      stopRecognition();
+    }
   }
 
   function syncVolumeSliders() {
@@ -2432,6 +2885,7 @@
       document.getElementById('sys-online-dot').classList.remove('off');
       document.getElementById('sys-online-lbl').innerText = 'ONLINE';
       ws.send(JSON.stringify({ type: 'set_language', language: langMode.value === 'auto' ? null : langMode.value }));
+      if (googleAccessToken) ws.send(JSON.stringify({ type: 'set_workspace_token', token: googleAccessToken }));
       if (avatarLoaded && !entranceActive && !introSent) { introSent = true; ws.send(JSON.stringify({ type: 'intro_greeting' })); }
       refreshDashboard();
     };
@@ -2442,6 +2896,28 @@
         if (!latestDash) latestDash = {};
         latestDash.virtual_life = msg.snapshot;
         if (activeTabName === 'memory' && activeMindSubtab === 'journal') renderMindPane();
+        return;
+      }
+      if (msg.type === 'desktop_status') {
+        updatePcAgentBadge(Boolean(msg.connected), msg.agent || null);
+        if (document.getElementById('pc-agent-modal')?.classList.contains('open')) void refreshPcAgentModal();
+        return;
+      }
+      if (msg.type === 'proactive_alert') {
+        const alertTitle = msg.title ? `${msg.title}: ` : '📌 Proactive Alert: ';
+        const textMsg = `${alertTitle}${msg.text || ''}`.trim();
+        addChatBubble('jarvis', textMsg);
+        showToast(msg.title ? `📌 ${msg.title}` : '📌 Proactive Alert');
+        if (msg.text) {
+          liveSubtitle.innerText = msg.text;
+          scrollDown(liveSubtitle);
+        }
+        if (msg.audio_base64) playAudioBase64(msg.audio_base64, msg.text || '', true, msg.audio_mime || 'audio/mpeg');
+        if (document.getElementById('proactive-modal')?.classList.contains('open')) void refreshProactiveInsights();
+        return;
+      }
+      if (msg.type === 'agent_plan_update' && msg.run) {
+        renderAgentPlanRun(msg.run);
         return;
       }
       if (msg.type === 'reminder') {
@@ -2457,8 +2933,8 @@
       const sentenceText = msg.text || msg.sentence || '';
       const isFirst = Boolean(msg.is_first_sentence || msg.action === 'intro' || msg.type === 'call_status');
 
-      if (msg.type === 'text_preview' && (sentenceText || msg.file_created)) {
-        appendJarvisLine(sentenceText, isFirst, msg.open_url || null, msg.file_created || null);
+      if (msg.type === 'text_preview' && (sentenceText || msg.file_created || msg.extracted_text)) {
+        appendJarvisLine(sentenceText, isFirst, msg.open_url || null, msg.file_created || null, msg.extracted_text || null, msg.vision_mode || null);
         if (sentenceText) {
           activeSubtitleText = isFirst ? sentenceText : (activeSubtitleText ? activeSubtitleText + ' ' + sentenceText : sentenceText);
           liveSubtitle.innerText = activeSubtitleText; scrollDown(liveSubtitle);
@@ -2469,8 +2945,8 @@
         return;
       }
 
-      if ((sentenceText || msg.file_created) && !msg.text_already_shown && (msg.type === 'audio_sentence' || msg.type === 'response' || msg.type === 'call_status')) {
-        appendJarvisLine(sentenceText, isFirst, msg.open_url || null, msg.file_created || null);
+      if ((sentenceText || msg.file_created || msg.extracted_text) && !msg.text_already_shown && (msg.type === 'audio_sentence' || msg.type === 'response' || msg.type === 'call_status')) {
+        appendJarvisLine(sentenceText, isFirst, msg.open_url || null, msg.file_created || null, msg.extracted_text || null, msg.vision_mode || null);
         if (sentenceText) {
           activeSubtitleText = isFirst ? sentenceText : (activeSubtitleText ? activeSubtitleText + ' ' + sentenceText : sentenceText);
           liveSubtitle.innerText = activeSubtitleText; scrollDown(liveSubtitle);
@@ -2506,12 +2982,18 @@
     };
   }
 
+  const VISION_INTENT_REGEX = /\b(what'?s on my screen|whats on my screen|on my screen|read this document|read this text|ocr|debug this|what error|summarize screenshot|summarize my screen|what do you see|look at this|what am i holding)\b/i;
+
   async function sendUserMessage(text) {
     if (!text?.trim() && !pendingImageBase64) return;
     ensureAudioUnlocked();
     const clean = (text || 'What do you see in this image?').trim();
-    const imgToSend = pendingImageBase64 || captureWebcamFrame();
-    const userThumb = pendingImageBase64;
+    const hasLiveScreen = Boolean(screenStream && screenStream.getVideoTracks().some(t => t.readyState === 'live'));
+    const shouldAttachLiveVisual =
+      !pendingImageBase64 && (hasLiveScreen || activeCallType === 'video' || VISION_INTENT_REGEX.test(clean));
+    const liveVisualFrame = shouldAttachLiveVisual ? captureVisualFrame(1280) : null;
+    const imgToSend = pendingImageBase64 || liveVisualFrame;
+    const userThumb = pendingImageBase64 || liveVisualFrame;
     clearPendingImage();
 
     stopActiveAudioSource(); audioQueue = [];
@@ -2519,6 +3001,13 @@
     addChatBubble('user', clean, null, userThumb);
     setState('thinking'); liveSubtitle.innerText = `Thinking: "${clean}"`;
     latestReqId = `req-${++requestSeq}`;
+
+    if (liveReady && liveWs?.readyState === WebSocket.OPEN && !imgToSend) {
+      liveUserBubble = null;
+      liveAssistantBubble = null;
+      liveWs.send(JSON.stringify({ type: 'text_turn', text: clean }));
+      return;
+    }
 
     const selectedLang = langMode.value === 'auto' ? null : langMode.value;
     if (ws?.readyState === WebSocket.OPEN) {
@@ -2556,15 +3045,310 @@
     }
   }
 
-  // =========================================================================
-  // CALLS + CLEAN CAMERA TEARDOWN
-  // =========================================================================
-  function releaseAllMediaStreams() {
-    if (callStream) { callStream.getTracks().forEach(t => t.stop()); callStream = null; }
-    const vid = document.getElementById('user-webcam');
-    if (vid.srcObject) { vid.srcObject.getTracks().forEach(t => t.stop()); vid.srcObject = null; }
-    document.getElementById('webcam-box').style.display = 'none';
-    document.getElementById('sys-cam-lbl').innerText = 'OFF';
+  function updateLiveVoiceBadge() {
+    [btnLiveVoice, mobLiveVoice].forEach(el => {
+      if (!el) return;
+      el.classList.toggle('active', liveVoiceEnabled);
+    });
+    if (btnLiveVoice) btnLiveVoice.innerText = liveVoiceEnabled ? '⚡ Live: ON' : '⚡ Live: OFF';
+    if (mobLiveVoice) mobLiveVoice.innerText = liveVoiceEnabled ? '⚡ Live Voice: ON' : '⚡ Live Voice: OFF';
+  }
+
+  function float32ToPcm16Base64(inputFloat32, inputSampleRate) {
+    const targetRate = 16000;
+    let samples;
+    if (inputSampleRate === targetRate) {
+      samples = inputFloat32;
+    } else {
+      const ratio = inputSampleRate / targetRate;
+      const outLen = Math.max(1, Math.floor(inputFloat32.length / ratio));
+      samples = new Float32Array(outLen);
+      for (let i = 0; i < outLen; i++) {
+        const pos = i * ratio;
+        const idx = Math.floor(pos);
+        const frac = pos - idx;
+        const a = inputFloat32[idx] || 0;
+        const b = inputFloat32[Math.min(idx + 1, inputFloat32.length - 1)] || a;
+        samples[i] = a + (b - a) * frac;
+      }
+    }
+    const buf = new ArrayBuffer(samples.length * 2);
+    const view = new DataView(buf);
+    for (let i = 0; i < samples.length; i++) {
+      const clamped = Math.max(-1, Math.min(1, samples[i]));
+      view.setInt16(i * 2, clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff, true);
+    }
+    const bytes = new Uint8Array(buf);
+    let binary = '';
+    const chunkSize = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+    }
+    return btoa(binary);
+  }
+
+  async function playLivePcm24k(base64Str) {
+    if (!base64Str) return;
+    const unlocked = await ensureAudioUnlocked();
+    if (!unlocked || !audioCtx) return;
+
+    try {
+      const bin = atob(base64Str);
+      const byteLen = bin.length;
+      if (byteLen < 2) return;
+      const bytes = new Uint8Array(byteLen);
+      for (let i = 0; i < byteLen; i++) bytes[i] = bin.charCodeAt(i);
+
+      const sampleCount = Math.floor(bytes.length / 2);
+      const floatSamples = new Float32Array(sampleCount);
+      const view = new DataView(bytes.buffer);
+      for (let i = 0; i < sampleCount; i++) {
+        floatSamples[i] = view.getInt16(i * 2, true) / 32768;
+      }
+
+      const audioBuf = audioCtx.createBuffer(1, sampleCount, 24000);
+      audioBuf.copyToChannel(floatSamples, 0);
+
+      const src = audioCtx.createBufferSource();
+      src.buffer = audioBuf;
+      src.connect(analyser);
+
+      const now = audioCtx.currentTime;
+      if (liveNextPlayTime < now + 0.012) {
+        liveNextPlayTime = now + 0.02;
+      }
+      src.start(liveNextPlayTime);
+      liveNextPlayTime += audioBuf.duration;
+
+      liveScheduledSources.add(src);
+      isPlayingAudio = true;
+      setState('speaking');
+
+      src.onended = () => {
+        liveScheduledSources.delete(src);
+        try { src.disconnect(); } catch {}
+        if (liveScheduledSources.size === 0 && !audioSourceNode) {
+          isPlayingAudio = false;
+          currentVoiceRms = 0;
+          setState(activeCallType ? 'listening' : 'idle');
+        }
+      };
+    } catch (err) {
+      console.warn('PCM24k playback error:', err);
+    }
+  }
+
+  function stopLiveVoiceEngine() {
+    liveReady = false;
+    liveVadActive = false;
+    liveVadSpeechFrames = 0;
+    liveUserBubble = null;
+    liveAssistantBubble = null;
+    clearInterval(liveVideoTimer); liveVideoTimer = null;
+    if (liveProcessorNode) {
+      try { liveProcessorNode.onaudioprocess = null; liveProcessorNode.disconnect(); } catch {}
+      liveProcessorNode = null;
+    }
+    if (liveMicSource) {
+      try { liveMicSource.disconnect(); } catch {}
+      liveMicSource = null;
+    }
+    if (liveAudioCtx) {
+      try { liveAudioCtx.close(); } catch {}
+      liveAudioCtx = null;
+    }
+    if (liveWs) {
+      try {
+        liveWs.onopen = null; liveWs.onmessage = null; liveWs.onerror = null; liveWs.onclose = null;
+        if (liveWs.readyState <= 1) liveWs.close();
+      } catch {}
+      liveWs = null;
+    }
+    clearLivePlaybackQueue();
+  }
+
+  function startLiveMicPump(stream, myCallGen) {
+    try {
+      liveAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (liveAudioCtx.state === 'suspended') {
+        void liveAudioCtx.resume().catch(() => {});
+      }
+      const audioOnly = new MediaStream(stream.getAudioTracks());
+      liveMicSource = liveAudioCtx.createMediaStreamSource(audioOnly);
+      liveProcessorNode = liveAudioCtx.createScriptProcessor(4096, 1, 1);
+      const silentGain = liveAudioCtx.createGain();
+      silentGain.gain.value = 0;
+
+      liveProcessorNode.onaudioprocess = (ev) => {
+        if (myCallGen !== callGen || !activeCallType || !liveReady || !liveWs || liveWs.readyState !== WebSocket.OPEN) {
+          return;
+        }
+        const ch = ev.inputBuffer.getChannelData(0);
+        let sum = 0;
+        for (let i = 0; i < ch.length; i++) sum += ch[i] * ch[i];
+        const rms = Math.sqrt(sum / ch.length);
+
+        if (rms > 0.03) {
+          liveVadSpeechFrames++;
+          liveVadActive = true;
+          setMicVisual(true);
+          listeningHoldUntil = Date.now() + 1200;
+
+          // Instant local barge-in on sustained human voice over Jarvis speech
+          if (isActuallyAudioActive() && liveVadSpeechFrames >= 2 && rms > 0.045) {
+            clearLivePlaybackQueue();
+            isPlayingAudio = false;
+            currentVoiceRms = 0;
+            setState('listening');
+          }
+        } else {
+          liveVadSpeechFrames = 0;
+          liveVadActive = false;
+          setMicVisual(false);
+        }
+
+        const b64 = float32ToPcm16Base64(ch, liveAudioCtx.sampleRate);
+        try {
+          liveWs.send(JSON.stringify({ type: 'audio_chunk', data: b64 }));
+        } catch {}
+      };
+
+      liveMicSource.connect(liveProcessorNode);
+      liveProcessorNode.connect(silentGain);
+      silentGain.connect(liveAudioCtx.destination);
+    } catch (err) {
+      console.warn('Live mic pump error:', err);
+      if (activeCallType && myCallGen === callGen) {
+        fallbackLiveCallToClassic(stream, myCallGen, 'Mic PCM capture unavailable; using Classic VAD.');
+      }
+    }
+  }
+
+  function fallbackLiveCallToClassic(stream, myCallGen, reason) {
+    if (!activeCallType || myCallGen !== callGen) return;
+    stopLiveVoiceEngine();
+    document.getElementById('call-type-label').innerText = activeCallType === 'video' ? 'VIDEO CALL (CLASSIC VAD)' : 'AUDIO CALL (CLASSIC VAD)';
+    if (reason) showToast(reason);
+    startCallVAD(stream);
+    if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'start_call', call_type: activeCallType }));
+  }
+
+  function startLiveCallEngine(type, stream, myCallGen) {
+    stopLiveVoiceEngine();
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const params = new URLSearchParams();
+    if (authToken) params.set('token', authToken);
+    if (langMode.value && langMode.value !== 'auto') params.set('language', langMode.value);
+    if (IS_MOBILE) params.set('mobile', '1');
+
+    liveWs = new WebSocket(`${proto}//${location.host}/ws/live?${params.toString()}`);
+    liveWs.onopen = () => {
+      if (googleAccessToken && liveWs?.readyState === WebSocket.OPEN) {
+        liveWs.send(JSON.stringify({ type: 'set_workspace_token', token: googleAccessToken }));
+      }
+    };
+
+    liveWs.onmessage = (ev) => {
+      if (myCallGen !== callGen || !activeCallType) return;
+      let msg;
+      try { msg = JSON.parse(ev.data); } catch { return; }
+
+      if (msg.active_key) updateActiveKeyBadge(msg.active_key);
+
+      if (msg.type === 'live_ready') {
+        liveReady = true;
+        document.getElementById('call-type-label').innerText =
+          type === 'video' ? '⚡ GEMINI LIVE VIDEO + BARGE-IN' : '⚡ GEMINI LIVE AUDIO + BARGE-IN';
+        liveSubtitle.innerText = 'Live Voice active — speak naturally in English or Urdu, interrupt anytime.';
+        showToast('⚡ Gemini Live Voice active');
+        startLiveMicPump(stream, myCallGen);
+        ensureLiveVideoLoop();
+        return;
+      }
+
+      if (msg.type === 'live_audio' && msg.data) {
+        void playLivePcm24k(msg.data);
+        return;
+      }
+
+      if (msg.type === 'live_interrupted') {
+        clearLivePlaybackQueue();
+        isPlayingAudio = false;
+        currentVoiceRms = 0;
+        liveAssistantBubble = null;
+        setState('listening');
+        liveSubtitle.innerText = 'Listening, Sir...';
+        return;
+      }
+
+      if (msg.type === 'input_transcript' && msg.text) {
+        if (!liveUserBubble) {
+          liveUserBubble = addChatBubble('user', msg.text);
+        } else {
+          const span = liveUserBubble.querySelector('span');
+          if (span) span.textContent = msg.text;
+          scrollDown(chatMessages);
+        }
+        liveSubtitle.innerText = `You: ${msg.text}`;
+        return;
+      }
+
+      if (msg.type === 'output_transcript' && (msg.fullText || msg.text)) {
+        const display = msg.fullText || msg.text;
+        if (!liveAssistantBubble) {
+          liveAssistantBubble = addChatBubble('jarvis', display);
+        } else {
+          const span = liveAssistantBubble.querySelector('span');
+          if (span) span.textContent = display;
+          scrollDown(chatMessages);
+        }
+        liveSubtitle.innerText = display; scrollDown(liveSubtitle);
+        return;
+      }
+
+      if (msg.type === 'turn_complete') {
+        liveUserBubble = null;
+        liveAssistantBubble = null;
+        refreshDashboard();
+        return;
+      }
+
+      if (msg.type === 'tool_action') {
+        if (msg.file_created) handleCreatedFile(msg.file_created, true);
+        else if (msg.open_url || msg.native_url) openExternalOrNative(msg.open_url, msg.native_url);
+        if (msg.snapshot) {
+          if (!latestDash) latestDash = {};
+          latestDash.virtual_life = msg.snapshot;
+          if (activeTabName === 'memory' && activeMindSubtab === 'journal') renderMindPane();
+        }
+        refreshDashboard();
+        return;
+      }
+
+      if (msg.type === 'life_update' && msg.snapshot) {
+        if (!latestDash) latestDash = {};
+        latestDash.virtual_life = msg.snapshot;
+        if (activeTabName === 'memory' && activeMindSubtab === 'journal') renderMindPane();
+        return;
+      }
+
+      if (msg.type === 'live_fallback') {
+        fallbackLiveCallToClassic(stream, myCallGen, msg.reason || 'Switched to Classic voice pipeline.');
+      }
+    };
+
+    liveWs.onerror = () => {
+      if (myCallGen === callGen && activeCallType && !liveReady) {
+        fallbackLiveCallToClassic(stream, myCallGen, 'Live WebSocket unavailable — switched to Classic VAD.');
+      }
+    };
+
+    liveWs.onclose = (e) => {
+      if (e.code === 4401) { isAuthed = false; authOverlay.style.display = 'flex'; endCall(false); return; }
+      if (myCallGen === callGen && activeCallType && !liveReady) {
+        fallbackLiveCallToClassic(stream, myCallGen, 'Gemini Live unavailable — Classic VAD active.');
+      }
+    };
   }
 
   async function startCall(type) {
@@ -2597,7 +3381,9 @@
 
     callStream = stream; activeCallType = type; callStart = Date.now();
     document.getElementById('call-banner').style.display = 'flex';
-    document.getElementById('call-type-label').innerText = type === 'video' ? 'VIDEO CALL (VISION)' : 'AUDIO CALL (AUTO-VAD)';
+    document.getElementById('call-type-label').innerText = liveVoiceEnabled
+      ? (type === 'video' ? 'CONNECTING LIVE VIDEO...' : 'CONNECTING GEMINI LIVE...')
+      : (type === 'video' ? 'VIDEO CALL (VISION)' : 'AUDIO CALL (AUTO-VAD)');
     clearInterval(callTimer);
     callTimer = setInterval(() => {
       const s = Math.floor((Date.now() - callStart) / 1000);
@@ -2605,14 +3391,15 @@
     }, 1000);
     btnVideoCall.classList.toggle('active', type === 'video'); btnAudioCall.classList.toggle('active', type === 'audio');
     if (type === 'video') {
-      const vid = document.getElementById('user-webcam');
-      vid.srcObject = callStream;
-      document.getElementById('webcam-box').style.display = 'flex';
-      document.getElementById('sys-cam-lbl').innerText = 'LIVE';
-      try { await vid.play(); } catch {}
+      syncVisualBox();
     }
-    startCallVAD(callStream);
-    if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'start_call', call_type: type }));
+
+    if (liveVoiceEnabled) {
+      startLiveCallEngine(type, callStream, myCallGen);
+    } else {
+      startCallVAD(callStream);
+      if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'start_call', call_type: type }));
+    }
   }
 
   function startCallVAD(stream) {
@@ -2623,7 +3410,7 @@
     const audioOnlyStream = new MediaStream(stream.getAudioTracks());
 
     vadTimer = setInterval(() => {
-      if (!activeCallType || isPlayingAudio || vadSending || currentState === 'thinking') {
+      if (!activeCallType || vadSending || currentState === 'thinking') {
         if (vadSpeaking && vadRecorder && vadRecorder.state === 'recording') { vadSpeaking = false; try { vadRecorder.stop(); } catch {} }
         return;
       }
@@ -2631,6 +3418,16 @@
       let sum = 0;
       for (let i = 0; i < buf.length; i++) { const v = (buf[i] - 128) / 128; sum += v * v; }
       const rms = Math.sqrt(sum / buf.length), now = Date.now();
+
+      // Allow voice barge-in even in Classic VAD call
+      if (isPlayingAudio) {
+        if (rms > 0.075) {
+          interruptSpeech();
+        } else {
+          if (vadSpeaking && vadRecorder && vadRecorder.state === 'recording') { vadSpeaking = false; try { vadRecorder.stop(); } catch {} }
+          return;
+        }
+      }
 
       if (rms > 0.032) {
         vadLastSpeech = now;
@@ -2666,7 +3463,9 @@
   }
 
   function endCall(notify = true) {
+    const wasLive = Boolean(liveWs || liveReady);
     callGen++; activeCallType = null;
+    stopLiveVoiceEngine();
     clearInterval(vadTimer); vadTimer = null; vadSpeaking = false;
     if (vadRecorder && vadRecorder.state === 'recording') { try { vadRecorder.stop(); } catch {} }
     if (vadAudioCtx) { try { vadAudioCtx.close(); } catch {} vadAudioCtx = null; }
@@ -2674,25 +3473,29 @@
     btnAudioCall.classList.remove('active'); btnVideoCall.classList.remove('active');
     document.getElementById('call-banner').style.display = 'none'; clearInterval(callTimer);
     setMicVisual(false);
-    if (notify && ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'end_call' }));
+    if (notify && !wasLive && ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'end_call' }));
     setState('idle');
     if (wakeEnabled) setTimeout(startRecognition, 400);
   }
 
   // =========================================================================
-  // ONE-TIME WAKE ACTIVATION + VOICE BARGE-IN + VOICE NOTE
+  // ALWAYS-ON WAKE WORD + VOICE BARGE-IN + VOICE NOTE
   // =========================================================================
   const isConvActive = () => Date.now() < activeConvUntil;
   function updateWakeBadge() {
     if (!wakeEnabled) {
       btnWake.classList.remove('active');
+      if (mobWakeBtn) mobWakeBtn.classList.remove('active');
       btnWake.innerText = '🎙️ Wake: OFF';
+      if (mobWakeBtn) mobWakeBtn.innerText = '🎙️ Wake: OFF';
       document.getElementById('sys-mic-lbl').innerText = micPermissionDenied ? 'DENIED' : 'OFF';
       return;
     }
     btnWake.classList.add('active');
-    btnWake.innerText = isConvActive() ? '🎙️ Active' : '🎙️ Wake: ON';
-    document.getElementById('sys-mic-lbl').innerText = isConvActive() ? 'ACTIVE' : 'STANDBY';
+    if (mobWakeBtn) mobWakeBtn.classList.add('active');
+    btnWake.innerText = isConvActive() ? '🎙️ Active' : '🎙️ Wake: Always-On';
+    if (mobWakeBtn) mobWakeBtn.innerText = isConvActive() ? '🎙️ Active' : '🎙️ Wake: Always-On';
+    document.getElementById('sys-mic-lbl').innerText = isConvActive() ? 'ACTIVE' : 'ALWAYS-ON';
   }
   function activateConvWindow() { activeConvUntil = Date.now() + ACTIVE_CONV_TTL_MS; updateWakeBadge(); }
   function deactivateConvWindow() { activeConvUntil = 0; updateWakeBadge(); }
@@ -2721,7 +3524,7 @@
 
       // Voice Barge-in: allow interrupting Jarvis mid-speech with stop/wait/pardon/listen keywords
       if (isPlayingAudio) {
-        if (BARGE_IN_REGEX.test(t)) {
+        if (BARGE_IN_REGEX.test(t) || WAKE_REGEX.test(t)) {
           interruptSpeech();
           activateConvWindow();
           const rest = t.replace(BARGE_IN_REGEX, '').replace(WAKE_REGEX, '').replace(/^[,:\s]+/, '').trim();
@@ -2737,14 +3540,19 @@
       if (wakeEnabled && !activeCallType) {
         if (SLEEP_REGEX.test(t)) {
           deactivateConvWindow();
-          liveSubtitle.innerText = 'Wake standby active. Say "Hey Jarvis" anytime.';
+          liveSubtitle.innerText = 'Always-on wake active. Say "Hey Jarvis" anytime.';
           showToast('Standby mode');
           return;
         }
         if (WAKE_REGEX.test(t)) {
           activateConvWindow();
           const cmd = t.replace(WAKE_REGEX, '').replace(/^[,:\s]+/, '').trim();
-          sendUserMessage(cmd || 'hi jarvis');
+          if (!cmd && liveVoiceEnabled) {
+            showToast('🎙️ "Jarvis" heard — opening Live Voice...');
+            void startCall('audio');
+          } else {
+            sendUserMessage(cmd || 'hi jarvis');
+          }
           return;
         }
         if (isConvActive()) {
@@ -2761,13 +3569,14 @@
       if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
         micPermissionDenied = true;
         wakeEnabled = false;
+        localStorage.setItem('jarvis_wake_always_on', 'false');
         deactivateConvWindow();
       }
     };
     recognition.onend = () => {
       isRecognizing = false;
       if (wakeEnabled && !micPermissionDenied && !activeCallType) {
-        setTimeout(startRecognition, 450);
+        setTimeout(startRecognition, 350);
       }
     };
   }
@@ -3672,6 +4481,7 @@
         b.textContent = pCount; b.style.display = pCount > 0 ? 'inline-block' : 'none';
       });
       if (latestDash.key_status) updateActiveKeyBadge(latestDash.key_status);
+      if (latestDash.desktop_agent) updatePcAgentBadge(Boolean(latestDash.desktop_agent.connected), latestDash.desktop_agent.agent || null);
       renderTasksPane(); renderContactsList(); renderMindPane();
     } catch {}
   }
@@ -3779,8 +4589,12 @@
     mobLangMode.value = val;
     localStorage.setItem('jarvis_lang_mode', val);
     if (recognition) recognition.lang = val === 'ur' ? 'ur-PK' : 'en-US';
+    const normLang = val === 'auto' ? null : val;
     if (ws?.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ type: 'set_language', language: val === 'auto' ? null : val }));
+      ws.send(JSON.stringify({ type: 'set_language', language: normLang }));
+    }
+    if (liveWs?.readyState === WebSocket.OPEN) {
+      liveWs.send(JSON.stringify({ type: 'set_language', language: normLang }));
     }
     showToast(`Language locked: ${val.toUpperCase()}`);
   };
@@ -3840,24 +4654,66 @@
   };
   document.getElementById('clear-image-btn').onclick = clearPendingImage;
   document.getElementById('mob-clear-img-btn').onclick = clearPendingImage;
+  document.getElementById('webcam-stop-btn').onclick = () => {
+    if (screenStream) stopScreenShare();
+    else if (activeCallType === 'video') endCall();
+  };
   document.getElementById('webcam-snap-btn').onclick = () => {
-    const snap = captureWebcamFrame();
-    if (!snap) { showToast('Camera stream still warming up...'); return; }
+    const snap = captureVisualFrame(1280);
+    if (!snap) { showToast('Visual feed warming up...'); return; }
     pendingImageBase64 = snap;
-    sendUserMessage('What do you see in my camera right now?');
+    sendUserMessage(screenStream ? "What's on my screen right now? Summarize clearly." : 'What do you see in my camera right now?');
+  };
+  document.getElementById('webcam-ocr-btn').onclick = () => {
+    const snap = captureVisualFrame(1280);
+    if (!snap) { showToast('Visual feed warming up...'); return; }
+    pendingImageBase64 = snap;
+    sendUserMessage('Read this document and extract all readable text cleanly.');
+  };
+  document.getElementById('webcam-debug-btn').onclick = () => {
+    const snap = captureVisualFrame(1280);
+    if (!snap) { showToast('Visual feed warming up...'); return; }
+    pendingImageBase64 = snap;
+    sendUserMessage('Debug this error or code on my screen and explain the exact fix.');
   };
 
   micBtn.onclick = toggleVoiceNote; mobMicBtn.onclick = toggleVoiceNote;
-  btnWake.onclick = () => {
+  const toggleWakeAlwaysOn = () => {
     wakeEnabled = !wakeEnabled;
+    localStorage.setItem('jarvis_wake_always_on', wakeEnabled ? 'true' : 'false');
     if (wakeEnabled) micPermissionDenied = false;
     else deactivateConvWindow();
     updateWakeBadge();
     ensureAudioUnlocked();
-    if (wakeEnabled) startRecognition(); else stopRecognition();
+    if (wakeEnabled) {
+      startRecognition();
+      showToast('Always-On "Jarvis" wake word active');
+    } else {
+      stopRecognition();
+      showToast('Wake word listener paused');
+    }
   };
+  btnWake.onclick = toggleWakeAlwaysOn;
+  if (mobWakeBtn) mobWakeBtn.onclick = () => { morePopover.classList.remove('open'); toggleWakeAlwaysOn(); };
+
+  const toggleLiveVoiceMode = () => {
+    liveVoiceEnabled = !liveVoiceEnabled;
+    localStorage.setItem('jarvis_live_voice', liveVoiceEnabled ? 'true' : 'false');
+    updateLiveVoiceBadge();
+    showToast(liveVoiceEnabled ? '⚡ Gemini Live Voice enabled for calls' : 'Classic VAD Voice enabled (fallback mode)');
+    if (activeCallType) {
+      const currentType = activeCallType;
+      endCall(false);
+      setTimeout(() => void startCall(currentType), 180);
+    }
+  };
+  if (btnLiveVoice) btnLiveVoice.onclick = toggleLiveVoiceMode;
+  if (mobLiveVoice) mobLiveVoice.onclick = () => { morePopover.classList.remove('open'); toggleLiveVoiceMode(); };
+
   btnAudioCall.onclick = () => startCall('audio');
   btnVideoCall.onclick = () => startCall('video');
+  if (btnScreenShare) btnScreenShare.onclick = () => void toggleScreenShare();
+  if (mobScreenShare) mobScreenShare.onclick = () => { morePopover.classList.remove('open'); void toggleScreenShare(); };
   btnInterrupt.onclick = interruptSpeech;
   document.getElementById('volume-slider').oninput = (e) => { masterVolume = parseFloat(e.target.value); syncVolumeSliders(); };
 
@@ -3939,15 +4795,810 @@
   document.getElementById('cmd-close-btn').onclick = () => cmdModal.classList.remove('open');
   cmdModal.onclick = (e) => { if (e.target === cmdModal) cmdModal.classList.remove('open'); };
 
+  // Local PC Desktop Agent Modal & Controls
+  const pcAgentModal = document.getElementById('pc-agent-modal');
+  const btnPcAgent = document.getElementById('btn-pc-agent');
+  const mobPcAgent = document.getElementById('mob-pc-agent');
+
+  function updatePcAgentBadge(connected, agent = null) {
+    if (btnPcAgent) {
+      btnPcAgent.classList.toggle('active', connected);
+      btnPcAgent.textContent = connected ? `🖥️ ${agent?.deviceName || 'PC: ON'}` : '🖥️ PC: OFF';
+    }
+    if (mobPcAgent) {
+      mobPcAgent.classList.toggle('active', connected);
+      mobPcAgent.textContent = connected ? '🖥️ PC: ON' : '🖥️ PC';
+    }
+  }
+
+  async function refreshPcAgentModal() {
+    try {
+      const r = await apiFetch('/api/desktop/status');
+      if (!r.ok) return;
+      const d = await r.json();
+      updatePcAgentBadge(Boolean(d.connected), d.agent);
+
+      const box = document.getElementById('pc-status-box');
+      box.textContent = '';
+      const dot = document.createElement('strong');
+      dot.style.color = d.connected ? '#34d399' : '#f87171';
+      dot.textContent = d.connected
+        ? `● ONLINE — ${d.agent?.deviceName || 'PC'} (${d.agent?.platform || 'desktop'}/${d.agent?.arch || ''})`
+        : '○ OFFLINE — Run desktop-agent/jarvis-agent.mjs on your PC to enable real local control';
+      box.appendChild(dot);
+
+      const pendBox = document.getElementById('pc-pending-box');
+      const pendText = document.getElementById('pc-pending-text');
+      if (d.pending_desktop_action) {
+        pendBox.style.display = 'flex';
+        pendText.textContent = d.pending_desktop_action.description || 'Pending sensitive PC action';
+        pendBox.dataset.actionId = String(d.pending_desktop_action.id);
+      } else {
+        pendBox.style.display = 'none';
+      }
+
+      const wsProto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const cmdStr = `node desktop-agent/jarvis-agent.mjs --url "${wsProto}//${location.host}/ws/agent" --token "${d.connect_token || ''}"`;
+      document.getElementById('pc-connect-cmd').textContent = cmdStr;
+
+      const auditBox = document.getElementById('pc-audit-list');
+      auditBox.textContent = '';
+      if (!(d.audit || []).length) {
+        const empty = document.createElement('div');
+        empty.style.cssText = 'font-size:11px;color:var(--text-muted);';
+        empty.textContent = 'No PC commands recorded yet.';
+        auditBox.appendChild(empty);
+      } else {
+        (d.audit || []).slice(0, 20).forEach(entry => {
+          const row = document.createElement('div');
+          row.style.cssText = 'padding:6px 8px;border-radius:8px;background:rgba(255,255,255,0.04);font-size:11px;display:flex;flex-direction:column;gap:2px;';
+          const top = document.createElement('div');
+          top.style.cssText = 'display:flex;justify-content:space-between;gap:6px;';
+          const actEl = document.createElement('strong');
+          actEl.textContent = `${entry.action} [${entry.permissionLevel}]`;
+          const stEl = document.createElement('span');
+          stEl.style.color = entry.status === 'executed' ? '#34d399' : entry.status === 'pending_confirmation' ? '#fcd34d' : '#f87171';
+          stEl.textContent = entry.status.toUpperCase();
+          top.append(actEl, stEl);
+          const sub = document.createElement('div');
+          sub.style.cssText = 'color:var(--text-muted);font-size:10px;';
+          sub.textContent = `${entry.timestamp} • ${entry.resultSummary}`;
+          row.append(top, sub);
+          auditBox.appendChild(row);
+        });
+      }
+    } catch {
+      showToast('Could not fetch PC Agent status');
+    }
+  }
+
+  function openPcAgentModal() {
+    pcAgentModal.classList.add('open');
+    void refreshPcAgentModal();
+  }
+
+  async function runPcQuickAction(action, payload = {}) {
+    try {
+      const r = await apiFetch('/api/desktop/command', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, payload }),
+      });
+      const d = await r.json();
+      const outEl = document.getElementById('pc-cmd-output');
+      const shotEl = document.getElementById('pc-shot-preview');
+      if (d.screenshot_base64) {
+        shotEl.src = `data:${d.mime_type || 'image/png'};base64,${d.screenshot_base64}`;
+        shotEl.style.display = 'block';
+      }
+      outEl.style.display = 'block';
+      outEl.textContent = d.message || d.output || JSON.stringify(d);
+      showToast(d.message || d.status);
+      void refreshPcAgentModal();
+    } catch {
+      showToast('PC command failed');
+    }
+  }
+
+  if (btnPcAgent) btnPcAgent.onclick = openPcAgentModal;
+  if (mobPcAgent) mobPcAgent.onclick = () => { morePopover.classList.remove('open'); openPcAgentModal(); };
+  document.getElementById('pc-close-btn').onclick = () => pcAgentModal.classList.remove('open');
+  pcAgentModal.onclick = (e) => { if (e.target === pcAgentModal) pcAgentModal.classList.remove('open'); };
+  document.getElementById('pc-refresh-btn').onclick = () => void refreshPcAgentModal();
+  document.getElementById('pc-copy-cmd-btn').onclick = async () => {
+    const cmd = document.getElementById('pc-connect-cmd').textContent || '';
+    try { await navigator.clipboard.writeText(cmd); showToast('Copied connect command!'); } catch { showToast('Select & copy the command text'); }
+  };
+  document.getElementById('pc-act-shot').onclick = () => void runPcQuickAction('screenshot');
+  document.getElementById('pc-act-clip').onclick = () => void runPcQuickAction('clipboard_get');
+  document.getElementById('pc-act-docs').onclick = () => void runPcQuickAction('list_dir', { folder: 'documents' });
+  document.getElementById('pc-act-voldown').onclick = () => void runPcQuickAction('set_volume', { mode: 'down' });
+  document.getElementById('pc-act-volup').onclick = () => void runPcQuickAction('set_volume', { mode: 'up' });
+  document.getElementById('pc-act-mute').onclick = () => void runPcQuickAction('set_volume', { mode: 'mute' });
+  document.getElementById('pc-act-openapp').onclick = () => {
+    const app = document.getElementById('pc-app-input').value.trim();
+    if (!app) return;
+    void runPcQuickAction('open_app', { app });
+  };
+  document.getElementById('pc-confirm-yes').onclick = async () => {
+    const id = Number(document.getElementById('pc-pending-box').dataset.actionId);
+    if (!id) return;
+    await apiFetch('/api/desktop/confirm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action_id: id, confirm: true }) });
+    void refreshPcAgentModal();
+  };
+  document.getElementById('pc-confirm-no').onclick = async () => {
+    const id = Number(document.getElementById('pc-pending-box').dataset.actionId);
+    if (!id) return;
+    await apiFetch('/api/desktop/confirm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action_id: id, confirm: false }) });
+    void refreshPcAgentModal();
+  };
+
   document.getElementById('chip-new-excel').onclick = () => excelModal.classList.add('open');
   document.getElementById('excel-close-btn').onclick = () => excelModal.classList.remove('open');
   excelModal.onclick = (e) => { if (e.target === excelModal) excelModal.classList.remove('open'); };
+
+  // Vision & Screen Awareness Cortex Modal
+  const visionModal = document.getElementById('vision-modal');
+  function openVisionModal() {
+    visionModal.classList.add('open');
+  }
+  const mobVisionBtn = document.getElementById('mob-vision-btn');
+  if (mobVisionBtn) mobVisionBtn.onclick = () => { morePopover.classList.remove('open'); openVisionModal(); };
+  document.getElementById('vis-close-btn').onclick = () => visionModal.classList.remove('open');
+  visionModal.onclick = (e) => { if (e.target === visionModal) visionModal.classList.remove('open'); };
+  document.getElementById('vis-src-screen').onclick = () => void toggleScreenShare();
+  document.getElementById('vis-src-cam').onclick = () => void startCall('video');
+  document.getElementById('vis-file-input').onchange = (e) => {
+    const f = e.target.files[0];
+    if (f) handleSelectedImageFile(f);
+    e.target.value = '';
+  };
+
+  async function runVisionCortexAnalysis(mode, forcePcScreenshot = false) {
+    await ensureAudioUnlocked();
+    const promptInput = document.getElementById('vis-prompt').value.trim();
+    const defaultPrompts = {
+      screen_summary: "What's on my screen right now? Summarize the active apps and key details.",
+      ocr: 'Read this document and extract all readable text accurately.',
+      debug: 'Debug this error or code visible here and give the exact fix.',
+      objects: 'Identify the objects, devices, or UI items visible here.',
+    };
+    const prompt = promptInput || defaultPrompts[mode] || 'Analyze what is visible.';
+    const frame = forcePcScreenshot ? null : (pendingImageBase64 || captureVisualFrame(1280));
+    const usePcSource = forcePcScreenshot || !frame;
+
+    const resBox = document.getElementById('vis-result-box');
+    const extWrap = document.getElementById('vis-extracted-wrap');
+    const extPre = document.getElementById('vis-extracted-text');
+    const thumbEl = document.getElementById('vis-thumb-preview');
+    resBox.style.display = 'block';
+    resBox.textContent = 'Analyzing with Gemini Vision...';
+    extWrap.style.display = 'none';
+    setState('thinking');
+
+    try {
+      const selectedLang = langMode.value === 'auto' ? null : langMode.value;
+      const r = await apiFetch('/api/vision/analyze', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          image_base64: frame || '',
+          source: usePcSource ? 'pc_screenshot' : 'browser',
+          mode,
+          prompt,
+          language: selectedLang,
+        }),
+      });
+      const d = await r.json();
+      if (!r.ok) {
+        resBox.textContent = d.detail || 'Could not analyze visual input. Share your screen, paste/upload an image, or connect your PC Agent.';
+        setState('idle');
+        return;
+      }
+      if (d.screenshot_base64) {
+        thumbEl.src = `data:${d.mime_type || 'image/png'};base64,${d.screenshot_base64}`;
+        thumbEl.style.display = 'block';
+      } else if (frame) {
+        thumbEl.src = frame;
+        thumbEl.style.display = 'block';
+      }
+      resBox.textContent = d.reply || 'Done.';
+      if (d.extracted_text) {
+        extPre.textContent = d.extracted_text;
+        extWrap.style.display = 'flex';
+      }
+      clearPendingImage();
+      addChatBubble('jarvis', d.reply, null, null, null, d.extracted_text || null, d.detected_mode || mode);
+      liveSubtitle.innerText = d.reply;
+      if (d.audio_base64) playAudioBase64(d.audio_base64, d.reply, true, d.audio_mime || 'audio/mpeg');
+      else {
+        setState('idle');
+        speakBrowserFallback(d.reply);
+      }
+    } catch {
+      resBox.textContent = 'Vision analysis request failed.';
+      setState('idle');
+    }
+  }
+
+  document.getElementById('vis-src-pc').onclick = () => void runVisionCortexAnalysis('screen_summary', true);
+  document.querySelectorAll('[data-vis-mode]').forEach(btn => {
+    btn.onclick = () => void runVisionCortexAnalysis(btn.dataset.visMode || 'screen_summary', false);
+  });
+  document.getElementById('vis-copy-ocr-btn').onclick = async () => {
+    const txt = document.getElementById('vis-extracted-text').textContent || '';
+    if (!txt) return;
+    try { await navigator.clipboard.writeText(txt); showToast('Copied OCR / code text!'); } catch { showToast('Copy failed'); }
+  };
+
+  // Ctrl+V Paste-to-Vision support anywhere in the HUD
+  document.addEventListener('paste', (e) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    for (const item of items) {
+      if (item.type && item.type.startsWith('image/')) {
+        const file = item.getAsFile();
+        if (file) {
+          handleSelectedImageFile(file);
+          showToast('📋 Screenshot pasted — ask Jarvis or click OCR / Debug!');
+          break;
+        }
+      }
+    }
+  });
+
+  // Phase 5: Proactive Intelligence, Google Workspace (Calendar, Gmail, Drive) & Multi-Step Agent
+  const proactiveModal = document.getElementById('proactive-modal');
+
+  function syncWorkspaceTokenToSockets() {
+    const payload = JSON.stringify({ type: 'set_workspace_token', token: googleAccessToken || '' });
+    try { if (ws?.readyState === WebSocket.OPEN) ws.send(payload); } catch {}
+    try { if (liveWs?.readyState === WebSocket.OPEN) liveWs.send(payload); } catch {}
+  }
+
+  function updateWorkspaceAuthUI() {
+    const badge = document.getElementById('ws-user-badge');
+    const signInBtn = document.getElementById('btn-google-signin');
+    const logoutBtn = document.getElementById('btn-google-logout');
+    if (googleAccessToken) {
+      badge.textContent = workspaceUserEmail ? `Connected: ${workspaceUserEmail}` : 'Google Workspace Connected';
+      badge.style.color = '#10b981';
+      signInBtn.style.display = 'none';
+      logoutBtn.style.display = 'inline-block';
+    } else {
+      badge.textContent = workspaceUserEmail ? `Re-auth needed (${workspaceUserEmail})` : 'Not connected';
+      badge.style.color = 'var(--text-muted)';
+      signInBtn.style.display = 'inline-flex';
+      logoutBtn.style.display = 'none';
+    }
+  }
+
+  async function ensureFirebaseWorkspaceAuth() {
+    if (firebaseAuth) return firebaseAuth;
+    const res = await fetch('/api/workspace/config');
+    if (!res.ok) throw new Error('Workspace config unavailable');
+    workspaceConfig = await res.json();
+    firebaseApp = initializeApp(workspaceConfig);
+    firebaseAuth = getAuth(firebaseApp);
+    onAuthStateChanged(firebaseAuth, (user) => {
+      if (!user) {
+        googleAccessToken = null;
+        workspaceUserEmail = null;
+        syncWorkspaceTokenToSockets();
+      } else {
+        workspaceUserEmail = user.email || user.displayName || 'Google Account';
+      }
+      updateWorkspaceAuthUI();
+    });
+    return firebaseAuth;
+  }
+
+  async function signInGoogleWorkspace() {
+    try {
+      const auth = await ensureFirebaseWorkspaceAuth();
+      const provider = new GoogleAuthProvider();
+      const scopes = Array.isArray(workspaceConfig?.scopes)
+        ? workspaceConfig.scopes
+        : [
+            'https://www.googleapis.com/auth/calendar.events',
+            'https://www.googleapis.com/auth/gmail.readonly',
+            'https://www.googleapis.com/auth/drive.readonly',
+          ];
+      scopes.forEach(s => provider.addScope(s));
+      provider.setCustomParameters({ prompt: 'consent' });
+      const result = await signInWithPopup(auth, provider);
+      const cred = GoogleAuthProvider.credentialFromResult(result);
+      googleAccessToken = cred?.accessToken || null;
+      workspaceUserEmail = result.user?.email || result.user?.displayName || 'Google Account';
+      syncWorkspaceTokenToSockets();
+      updateWorkspaceAuthUI();
+      if (googleAccessToken) {
+        showToast('✅ Google Workspace connected!');
+        void loadWorkspaceCalendar();
+      } else {
+        showToast('Signed in, but no OAuth access token was returned.');
+      }
+    } catch (err) {
+      showToast(`Google sign-in failed: ${err?.message || 'Cancelled'}`);
+    }
+  }
+
+  async function logoutGoogleWorkspace() {
+    googleAccessToken = null;
+    workspaceUserEmail = null;
+    pendingWorkspaceConfirm = null;
+    document.getElementById('ws-confirm-box').style.display = 'none';
+    syncWorkspaceTokenToSockets();
+    updateWorkspaceAuthUI();
+    if (firebaseAuth) {
+      try { await signOut(firebaseAuth); } catch {}
+    }
+    showToast('Signed out from Google Workspace');
+  }
+
+  function showWorkspaceConfirm(description, onConfirmFn) {
+    pendingWorkspaceConfirm = onConfirmFn;
+    document.getElementById('ws-confirm-text').textContent = description;
+    document.getElementById('ws-confirm-box').style.display = 'flex';
+  }
+
+  async function loadWorkspaceCalendar() {
+    const listEl = document.getElementById('ws-cal-list');
+    listEl.textContent = 'Loading upcoming events...';
+    try {
+      const r = await apiFetch('/api/workspace/calendar?days=14');
+      const d = await r.json();
+      listEl.textContent = '';
+      if (d.status === 'auth_required') {
+        const msg = document.createElement('div');
+        msg.style.fontSize = '12px';
+        msg.style.color = 'var(--text-muted)';
+        msg.textContent = d.message || 'Sign in with Google above to view your Calendar.';
+        listEl.appendChild(msg);
+        return;
+      }
+      const events = Array.isArray(d.events) ? d.events : [];
+      if (!events.length) {
+        const empty = document.createElement('div');
+        empty.style.fontSize = '12px';
+        empty.style.color = 'var(--text-muted)';
+        empty.textContent = d.message || 'No upcoming events found.';
+        listEl.appendChild(empty);
+        return;
+      }
+      events.forEach(ev => {
+        const row = document.createElement('div');
+        row.className = 'ws-item-row';
+        const meta = document.createElement('div');
+        meta.className = 'ws-item-meta';
+        const title = document.createElement('strong');
+        title.textContent = ev.summary || '(Untitled Event)';
+        const sub = document.createElement('span');
+        sub.textContent = `${String(ev.start || '').slice(0, 16).replace('T', ' ')}${ev.location ? ' • ' + ev.location : ''}`;
+        meta.append(title, sub);
+        const actions = document.createElement('div');
+        actions.style.display = 'flex';
+        actions.style.gap = '4px';
+        if (ev.htmlLink) {
+          const openBtn = document.createElement('button');
+          openBtn.type = 'button';
+          openBtn.className = 'small-btn';
+          openBtn.textContent = '↗';
+          openBtn.onclick = () => openRawUrl(ev.htmlLink);
+          actions.appendChild(openBtn);
+        }
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'small-btn danger';
+        delBtn.textContent = '🗑';
+        delBtn.onclick = () => {
+          showWorkspaceConfirm(`Delete Google Calendar event "${ev.summary}" (${ev.start})?`, async () => {
+            const dr = await apiFetch(`/api/workspace/calendar/${encodeURIComponent(ev.id)}?confirmed=true`, { method: 'DELETE' });
+            const dd = await dr.json();
+            showToast(dd.message || 'Event updated');
+            void loadWorkspaceCalendar();
+          });
+        };
+        actions.appendChild(delBtn);
+        row.append(meta, actions);
+        listEl.appendChild(row);
+      });
+    } catch {
+      listEl.textContent = 'Failed to load calendar events.';
+    }
+  }
+
+  async function loadWorkspaceGmail() {
+    const q = document.getElementById('ws-gmail-q').value.trim();
+    const sumEl = document.getElementById('ws-gmail-summary');
+    const listEl = document.getElementById('ws-gmail-list');
+    sumEl.style.display = 'none';
+    listEl.textContent = 'Fetching & summarizing Gmail...';
+    try {
+      const qs = q ? `?q=${encodeURIComponent(q)}&max=6` : '?max=6';
+      const r = await apiFetch(`/api/workspace/gmail${qs}`);
+      const d = await r.json();
+      listEl.textContent = '';
+      if (d.summary || d.message) {
+        sumEl.textContent = d.summary || d.message;
+        sumEl.style.display = 'block';
+      }
+      (d.messages || []).forEach(m => {
+        const row = document.createElement('div');
+        row.className = 'ws-item-row';
+        const meta = document.createElement('div');
+        meta.className = 'ws-item-meta';
+        const subj = document.createElement('strong');
+        subj.textContent = `${m.unread ? '● ' : ''}${m.subject || '(No Subject)'}`;
+        const from = document.createElement('span');
+        from.textContent = `${m.from || ''} — ${m.snippet || ''}`;
+        meta.append(subj, from);
+        row.appendChild(meta);
+        listEl.appendChild(row);
+      });
+    } catch {
+      listEl.textContent = 'Could not read Gmail.';
+    }
+  }
+
+  async function loadWorkspaceDrive(fileId = null) {
+    const q = document.getElementById('ws-drive-q').value.trim();
+    const listEl = document.getElementById('ws-drive-list');
+    listEl.textContent = fileId ? 'Reading Drive file...' : 'Searching Google Drive...';
+    try {
+      const params = new URLSearchParams();
+      if (q) params.set('q', q);
+      if (fileId) params.set('fileId', fileId);
+      const r = await apiFetch(`/api/workspace/drive?${params.toString()}`);
+      const d = await r.json();
+      listEl.textContent = '';
+      if (fileId && d.file) {
+        const card = document.createElement('div');
+        card.className = 'ws-item-row';
+        const meta = document.createElement('div');
+        meta.className = 'ws-item-meta';
+        const name = document.createElement('strong');
+        name.textContent = d.file.name || 'Drive File';
+        const summary = document.createElement('span');
+        summary.textContent = d.message || d.content_preview || '';
+        meta.append(name, summary);
+        card.appendChild(meta);
+        if (d.open_url) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'small-btn';
+          btn.textContent = 'Open ↗';
+          btn.onclick = () => openRawUrl(d.open_url);
+          card.appendChild(btn);
+        }
+        listEl.appendChild(card);
+        return;
+      }
+      const files = Array.isArray(d.files) ? d.files : [];
+      if (!files.length) {
+        listEl.textContent = d.message || 'No matching files found.';
+        return;
+      }
+      files.forEach(f => {
+        const row = document.createElement('div');
+        row.className = 'ws-item-row';
+        const meta = document.createElement('div');
+        meta.className = 'ws-item-meta';
+        const name = document.createElement('strong');
+        name.textContent = f.name || 'Untitled';
+        const sub = document.createElement('span');
+        sub.textContent = `${f.mimeType || ''} • ${String(f.modifiedTime || '').slice(0, 10)}`;
+        meta.append(name, sub);
+        const btns = document.createElement('div');
+        btns.style.display = 'flex';
+        btns.style.gap = '4px';
+        const readBtn = document.createElement('button');
+        readBtn.type = 'button';
+        readBtn.className = 'small-btn';
+        readBtn.textContent = 'Summarize';
+        readBtn.onclick = () => void loadWorkspaceDrive(f.id);
+        btns.appendChild(readBtn);
+        if (f.webViewLink) {
+          const openBtn = document.createElement('button');
+          openBtn.type = 'button';
+          openBtn.className = 'small-btn';
+          openBtn.textContent = '↗';
+          openBtn.onclick = () => openRawUrl(f.webViewLink);
+          btns.appendChild(openBtn);
+        }
+        row.append(meta, btns);
+        listEl.appendChild(row);
+      });
+    } catch {
+      listEl.textContent = 'Could not access Google Drive.';
+    }
+  }
+
+  function renderAgentPlanRun(run) {
+    if (!run) return;
+    const liveBox = document.getElementById('agent-plan-live');
+    if (!liveBox) return;
+    liveBox.textContent = '';
+
+    const hdr = document.createElement('div');
+    hdr.style.fontWeight = '700';
+    hdr.style.color = 'var(--text-primary)';
+    hdr.textContent = `[${String(run.stage || run.status || 'plan').toUpperCase()}] ${run.goal || ''}`;
+    liveBox.appendChild(hdr);
+
+    const steps = Array.isArray(run.steps) ? run.steps : [];
+    steps.forEach((st, idx) => {
+      const row = document.createElement('div');
+      row.className = `plan-step ${st.status || 'pending'}`;
+      const meta = document.createElement('div');
+      meta.className = 'ws-item-meta';
+      const title = document.createElement('strong');
+      title.textContent = `${idx + 1}. ${st.tool_name || st.description || 'Step'}`;
+      const detail = document.createElement('span');
+      detail.textContent = `${st.description || ''}${st.result_summary ? ' → ' + st.result_summary : ''}`;
+      meta.append(title, detail);
+      const pill = document.createElement('span');
+      pill.className = 'vw-pill';
+      pill.textContent = String(st.status || 'pending').toUpperCase();
+      row.append(meta, pill);
+      liveBox.appendChild(row);
+    });
+
+    if (run.final_report) {
+      const rep = document.createElement('div');
+      rep.style.padding = '8px 10px';
+      rep.style.borderRadius = '9px';
+      rep.style.background = 'rgba(16,185,129,0.12)';
+      rep.style.color = 'var(--text-primary)';
+      rep.textContent = `Report: ${run.final_report}`;
+      liveBox.appendChild(rep);
+    }
+  }
+
+  async function refreshProactiveInsights() {
+    try {
+      const r = await apiFetch('/api/proactive/insights');
+      if (!r.ok) return;
+      const d = await r.json();
+
+      const insBox = document.getElementById('pro-insights-list');
+      insBox.textContent = '';
+      const suggestions = d.patterns?.suggestions || [];
+      if (!suggestions.length) {
+        const empty = document.createElement('div');
+        empty.style.fontSize = '12px';
+        empty.style.color = 'var(--text-muted)';
+        empty.textContent = 'No urgent nudges right now — Jarvis is monitoring schedules quietly.';
+        insBox.appendChild(empty);
+      } else {
+        suggestions.forEach(s => {
+          const card = document.createElement('div');
+          card.className = 'insight-card';
+          const meta = document.createElement('div');
+          meta.className = 'ws-item-meta';
+          const title = document.createElement('strong');
+          title.textContent = s.title || 'Insight';
+          const body = document.createElement('span');
+          body.textContent = s.reason || '';
+          meta.append(title, body);
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'small-btn';
+          btn.textContent = 'Act ▶';
+          btn.onclick = () => {
+            proactiveModal.classList.remove('open');
+            switchTab('chat');
+            if (s.suggested_prompt) void sendUserMessage(s.suggested_prompt);
+          };
+          card.append(meta, btn);
+          insBox.appendChild(card);
+        });
+      }
+
+      const monBox = document.getElementById('mon-list');
+      monBox.textContent = '';
+      const monitors = Array.isArray(d.monitors) ? d.monitors : [];
+      if (!monitors.length) {
+        const empty = document.createElement('div');
+        empty.style.fontSize = '12px';
+        empty.style.color = 'var(--text-muted)';
+        empty.textContent = 'No active watchers yet. Add one above to track news, URLs, or weather.';
+        monBox.appendChild(empty);
+      } else {
+        monitors.forEach(m => {
+          const row = document.createElement('div');
+          row.className = 'mon-row';
+          const meta = document.createElement('div');
+          meta.className = 'ws-item-meta';
+          const title = document.createElement('strong');
+          title.textContent = `${m.label} (${String(m.kind || '').toUpperCase()})`;
+          const sub = document.createElement('span');
+          sub.textContent = `${m.target} • every ${m.interval_mins}m${m.last_summary ? ' • ' + m.last_summary : ''}`;
+          meta.append(title, sub);
+          const btns = document.createElement('div');
+          btns.style.display = 'flex';
+          btns.style.gap = '4px';
+          const chk = document.createElement('button');
+          chk.type = 'button';
+          chk.className = 'small-btn';
+          chk.textContent = 'Check';
+          chk.onclick = async () => {
+            const cr = await apiFetch(`/api/monitors/${m.id}/check`, { method: 'POST' });
+            const cd = await cr.json();
+            showToast(cd.message || 'Watcher checked');
+            void refreshProactiveInsights();
+          };
+          const del = document.createElement('button');
+          del.type = 'button';
+          del.className = 'small-btn danger';
+          del.textContent = '✕';
+          del.onclick = async () => {
+            await apiFetch(`/api/monitors/${m.id}`, { method: 'DELETE' });
+            void refreshProactiveInsights();
+          };
+          btns.append(chk, del);
+          row.append(meta, btns);
+          monBox.appendChild(row);
+        });
+      }
+
+      const histBox = document.getElementById('agent-plan-history');
+      histBox.textContent = '';
+      const plans = Array.isArray(d.agent_plans) ? d.agent_plans : [];
+      if (plans.length && document.getElementById('agent-plan-live').textContent === 'No active run yet.') {
+        renderAgentPlanRun(plans[0]);
+      }
+      plans.slice(0, 5).forEach(p => {
+        const row = document.createElement('div');
+        row.className = 'ws-item-row';
+        const meta = document.createElement('div');
+        meta.className = 'ws-item-meta';
+        const t = document.createElement('strong');
+        t.textContent = p.goal || 'Agent Run';
+        const s = document.createElement('span');
+        s.textContent = `${String(p.status || '').toUpperCase()} • ${p.final_report || ''}`;
+        meta.append(t, s);
+        row.appendChild(meta);
+        histBox.appendChild(row);
+      });
+    } catch {}
+  }
+
+  function openProactiveModal(defaultTab = 'ws') {
+    proactiveModal.classList.add('open');
+    document.querySelectorAll('.pro-tab-btn').forEach(b => b.classList.toggle('active', b.dataset.proTab === defaultTab));
+    document.querySelectorAll('.pro-pane').forEach(p => p.classList.toggle('active', p.id === `pro-pane-${defaultTab}`));
+    updateWorkspaceAuthUI();
+    void refreshProactiveInsights();
+  }
+
+  document.getElementById('btn-proactive-hub')?.addEventListener('click', () => openProactiveModal('ws'));
+  document.getElementById('mob-proactive-hub')?.addEventListener('click', () => { morePopover.classList.remove('open'); openProactiveModal('ws'); });
+  document.getElementById('pro-close-btn').onclick = () => proactiveModal.classList.remove('open');
+  proactiveModal.onclick = (e) => { if (e.target === proactiveModal) proactiveModal.classList.remove('open'); };
+  document.querySelectorAll('.pro-tab-btn').forEach(btn => {
+    btn.onclick = () => openProactiveModal(btn.dataset.proTab);
+  });
+
+  document.getElementById('btn-google-signin').onclick = () => void signInGoogleWorkspace();
+  document.getElementById('btn-google-logout').onclick = () => void logoutGoogleWorkspace();
+  document.getElementById('ws-cal-load-btn').onclick = () => void loadWorkspaceCalendar();
+  document.getElementById('ws-gmail-btn').onclick = () => void loadWorkspaceGmail();
+  document.getElementById('ws-drive-btn').onclick = () => void loadWorkspaceDrive();
+  document.getElementById('ws-confirm-no').onclick = () => {
+    pendingWorkspaceConfirm = null;
+    document.getElementById('ws-confirm-box').style.display = 'none';
+  };
+  document.getElementById('ws-confirm-yes').onclick = async () => {
+    const fn = pendingWorkspaceConfirm;
+    pendingWorkspaceConfirm = null;
+    document.getElementById('ws-confirm-box').style.display = 'none';
+    if (typeof fn === 'function') await fn();
+  };
+
+  document.getElementById('ws-cal-add-btn').onclick = () => {
+    const summary = document.getElementById('ws-cal-title').value.trim();
+    const startVal = document.getElementById('ws-cal-start').value;
+    if (!summary || !startVal) {
+      showToast('Enter an event title and date/time first');
+      return;
+    }
+    const startIso = new Date(startVal).toISOString();
+    showWorkspaceConfirm(`Create Google Calendar event "${summary}" at ${startVal.replace('T', ' ')}?`, async () => {
+      const r = await apiFetch('/api/workspace/calendar', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ summary, start_iso: startIso, confirmed: true }),
+      });
+      const d = await r.json();
+      showToast(d.message || 'Calendar event processed');
+      if (d.status === 'success') {
+        document.getElementById('ws-cal-title').value = '';
+        void loadWorkspaceCalendar();
+      }
+    });
+  };
+
+  document.getElementById('pro-insights-btn').onclick = () => void refreshProactiveInsights();
+  document.getElementById('pro-briefing-btn').onclick = async () => {
+    showToast('Compiling proactive briefing...');
+    try {
+      const r = await apiFetch('/api/proactive/briefing', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tts: true }),
+      });
+      const d = await r.json();
+      if (d.message) {
+        addChatBubble('jarvis', `☀️ ${d.message}`);
+        liveSubtitle.innerText = d.message;
+        if (d.audio_base64) playAudioBase64(d.audio_base64, d.message, true, d.audio_mime || 'audio/mpeg');
+      }
+    } catch {
+      showToast('Failed to generate briefing');
+    }
+  };
+
+  document.getElementById('mon-add-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const label = document.getElementById('mon-label').value.trim();
+    const kind = document.getElementById('mon-kind').value;
+    const target = document.getElementById('mon-target').value.trim();
+    const interval_mins = Number(document.getElementById('mon-interval').value) || 30;
+    if (!label || !target) return;
+    const r = await apiFetch('/api/monitors', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ label, kind, target, interval_mins }),
+    });
+    const d = await r.json();
+    showToast(d.message || 'Watcher created');
+    document.getElementById('mon-label').value = '';
+    document.getElementById('mon-target').value = '';
+    void refreshProactiveInsights();
+  };
+
+  document.getElementById('agent-preset-btn').onclick = () => {
+    document.getElementById('agent-goal-input').value =
+      'Check my pending tasks, inspect Islamabad weather, and summarize recent technology news.';
+  };
+
+  document.getElementById('agent-plan-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const goal = document.getElementById('agent-goal-input').value.trim();
+    if (!goal) return;
+    const runBtn = document.getElementById('agent-run-btn');
+    runBtn.disabled = true;
+    runBtn.textContent = 'Planning & Executing...';
+    try {
+      const r = await apiFetch('/api/agent/plan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ goal, tts: true }),
+      });
+      const d = await r.json();
+      if (d.run) renderAgentPlanRun(d.run);
+      if (d.message) {
+        addChatBubble('jarvis', `🤖 ${d.message}`);
+        if (d.audio_base64) playAudioBase64(d.audio_base64, d.message, true, d.audio_mime || 'audio/mpeg');
+      }
+      void refreshProactiveInsights();
+    } catch {
+      showToast('Agent plan execution failed');
+    } finally {
+      runBtn.disabled = false;
+      runBtn.textContent = '🚀 Launch Autonomous Plan';
+    }
+  };
 
   document.querySelectorAll('[data-cmd]').forEach(btn => {
     btn.onclick = () => {
       cmdModal.classList.remove('open');
       const cmd = btn.dataset.cmd;
       if (cmd === 'excel') excelModal.classList.add('open');
+      else if (cmd === 'vision') openVisionModal();
+      else if (cmd === 'proactive') openProactiveModal('ws');
+      else if (cmd === 'pc_agent') openPcAgentModal();
       else if (cmd === 'export_tasks') generateQuickExcelPreset('tasks');
       else if (cmd === 'whatsapp') openPlatformClient('whatsapp');
       else if (cmd === 'briefing') { switchTab('chat'); sendUserMessage('Give me my morning briefing'); }
@@ -4035,6 +5686,8 @@
     }
   }));
 
+  updateWakeBadge();
+  updateLiveVoiceBadge();
   initScene();
   initRecognition();
   bootAuth();

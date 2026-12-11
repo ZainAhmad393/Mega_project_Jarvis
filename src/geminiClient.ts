@@ -2,9 +2,10 @@ import { GoogleGenAI } from "@google/genai";
 import { keyManager } from "./keyManager.js";
 
 export const GEMINI_TEXT_MODEL = "gemini-4-hydrogen";
-export const GEMINI_LITE_MODEL = "gemini-3.1-flash-lite";
+export const GEMINI_LITE_MODEL = "gemini-3.5-flash-lite";
 export const GEMINI_TTS_MODEL = "gemini-3.8-flash-lite-tts";
 export const GEMINI_TRANSCRIBE_MODEL = "gemini-3.5-transcribe";
+export const GEMINI_LIVE_MODEL = "gemini-4-live";
 
 const clientCache = new Map<string, GoogleGenAI>();
 const ttsClientCache = new Map<string, GoogleGenAI>();
@@ -57,3 +58,8 @@ export function getGeminiClient(): GoogleGenAI | null {
 export function getGeminiTtsClient(): GoogleGenAI | null {
   return getGeminiTtsClientForKey(getGeminiApiKey());
 }
+
+export function getGeminiLiveClientForKey(apiKey: string): GoogleGenAI | null {
+  return getGeminiTtsClientForKey(apiKey);
+}
+

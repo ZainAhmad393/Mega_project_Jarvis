@@ -1,0 +1,197 @@
+import { FunctionDeclaration, Type } from "@google/genai";
+import { logger } from "../core/logger.js";
+import { memory } from "../memory.js";
+import { ToolContext, ToolPlugin, PermissionLevel } from "./types.js";
+
+import { getWeatherPlugin } from "./plugins/getWeather.js";
+import { morningBriefingPlugin } from "./plugins/morningBriefing.js";
+import { playMusicPlugin } from "./plugins/playMusic.js";
+import { openPlatformPlugin } from "./plugins/openPlatform.js";
+import { callContactPlugin } from "./plugins/callContact.js";
+import { sendSocialMessagePlugin } from "./plugins/sendSocialMessage.js";
+import { createExcelFilePlugin } from "./plugins/createExcelFile.js";
+import { createDocumentFilePlugin } from "./plugins/createDocumentFile.js";
+import { virtualLifeActionPlugin } from "./plugins/virtualLifeAction.js";
+import { getPcEnvironmentPlugin } from "./plugins/getPcEnvironment.js";
+import { addTodoPlugin } from "./plugins/addTodo.js";
+import { getTodoPlugin } from "./plugins/getTodo.js";
+import { completeTodoPlugin } from "./plugins/completeTodo.js";
+import { dailyPlanPlugin } from "./plugins/dailyPlan.js";
+import { getTaskReportPlugin } from "./plugins/getTaskReport.js";
+import { getJarvisReportPlugin } from "./plugins/getJarvisReport.js";
+import { saveContactPlugin } from "./plugins/saveContact.js";
+import { getContactPlugin } from "./plugins/getContact.js";
+import { rememberPlugin } from "./plugins/remember.js";
+import { recallPlugin } from "./plugins/recall.js";
+import { searchMemoryPlugin } from "./plugins/searchMemory.js";
+import { learnSkillPlugin } from "./plugins/learnSkill.js";
+import { sendEmailPlugin } from "./plugins/sendEmail.js";
+import { sendWhatsappPlugin } from "./plugins/sendWhatsapp.js";
+import { webSearchPlugin } from "./plugins/webSearch.js";
+import { pcAppControlPlugin } from "./plugins/pcAppControl.js";
+import { pcFileActionPlugin } from "./plugins/pcFileAction.js";
+import { pcRunShellPlugin } from "./plugins/pcRunShell.js";
+import { pcSystemControlPlugin } from "./plugins/pcSystemControl.js";
+import { pcInputAutomatePlugin } from "./plugins/pcInputAutomate.js";
+import { analyzeScreenVisionPlugin } from "./plugins/analyzeScreenVision.js";
+import { manageMonitorPlugin } from "./plugins/manageMonitor.js";
+import { workspaceCalendarPlugin } from "./plugins/workspaceCalendar.js";
+import { workspaceGmailPlugin } from "./plugins/workspaceGmail.js";
+import { workspaceDrivePlugin } from "./plugins/workspaceDrive.js";
+import { runAgentPlanPlugin } from "./plugins/runAgentPlan.js";
+
+function mapSchemaType(t: string): Type {
+  switch ((t || "").toLowerCase()) {
+    case "integer":
+      return Type.INTEGER;
+    case "number":
+      return Type.NUMBER;
+    case "boolean":
+      return Type.BOOLEAN;
+    case "array":
+      return Type.ARRAY;
+    case "object":
+      return Type.OBJECT;
+    default:
+      return Type.STRING;
+  }
+}
+
+export class ToolRegistry {
+  private plugins = new Map<string, ToolPlugin>();
+
+  register(plugin: ToolPlugin): void {
+    if (this.plugins.has(plugin.name)) {
+      throw new Error(`Duplicate tool plugin registration: ${plugin.name}`);
+    }
+    this.plugins.set(plugin.name, plugin);
+  }
+
+  get(name: string): ToolPlugin | undefined {
+    return this.plugins.get(name);
+  }
+
+  getAll(): ToolPlugin[] {
+    return Array.from(this.plugins.values());
+  }
+
+  listManifest(): Array<{ name: string; description: string; permissionLevel: PermissionLevel }> {
+    return this.getAll().map((p) => ({
+      name: p.name,
+      description: p.description,
+      permissionLevel: p.permissionLevel,
+    }));
+  }
+
+  async execute(name: string, args: Record<string, any>, ctx?: ToolContext): Promise<Record<string, any>> {
+    const plugin = this.plugins.get(name);
+    if (!plugin) {
+      return { status: "error", message: `Unknown tool: ${name}` };
+    }
+    const start = performance.now();
+    try {
+      const result = await plugin.handler(args || {}, ctx);
+      const ms = Math.round(performance.now() - start);
+      logger.info("tool", `Executed ${plugin.name}`, {
+        permission: plugin.permissionLevel,
+        status: result?.status || "ok",
+        durationMs: ms,
+      });
+      return result;
+    } catch (err) {
+      const ms = Math.round(performance.now() - start);
+      const errMsg = err instanceof Error ? err.message : String(err);
+      memory.logIssue("tool_error", plugin.name, errMsg, ms);
+      logger.error("tool", `Tool ${plugin.name} threw error`, {
+        permission: plugin.permissionLevel,
+        durationMs: ms,
+        error: errMsg,
+      });
+      return { status: "error", message: `Tool ${plugin.name} failed, Sir.` };
+    }
+  }
+}
+
+export const toolRegistry = new ToolRegistry();
+
+const DEFAULT_PLUGINS: ToolPlugin[] = [
+  getWeatherPlugin,
+  morningBriefingPlugin,
+  playMusicPlugin,
+  openPlatformPlugin,
+  callContactPlugin,
+  sendSocialMessagePlugin,
+  createExcelFilePlugin,
+  createDocumentFilePlugin,
+  virtualLifeActionPlugin,
+  getPcEnvironmentPlugin,
+  addTodoPlugin,
+  getTodoPlugin,
+  completeTodoPlugin,
+  dailyPlanPlugin,
+  getTaskReportPlugin,
+  getJarvisReportPlugin,
+  saveContactPlugin,
+  getContactPlugin,
+  rememberPlugin,
+  recallPlugin,
+  searchMemoryPlugin,
+  learnSkillPlugin,
+  sendEmailPlugin,
+  sendWhatsappPlugin,
+  webSearchPlugin,
+  pcAppControlPlugin,
+  pcFileActionPlugin,
+  pcRunShellPlugin,
+  pcSystemControlPlugin,
+  pcInputAutomatePlugin,
+  analyzeScreenVisionPlugin,
+  manageMonitorPlugin,
+  workspaceCalendarPlugin,
+  workspaceGmailPlugin,
+  workspaceDrivePlugin,
+  runAgentPlanPlugin,
+];
+
+for (const plugin of DEFAULT_PLUGINS) {
+  toolRegistry.register(plugin);
+}
+
+export const TOOLS = toolRegistry.getAll();
+
+export const FUNCS: Record<string, ToolPlugin["handler"]> = Object.fromEntries(
+  TOOLS.map((p) => [p.name, (args: Record<string, any>, ctx?: ToolContext) => toolRegistry.execute(p.name, args, ctx)])
+);
+
+export const TOOL_DEFINITIONS = TOOLS.map((t) => ({
+  type: "function",
+  function: {
+    name: t.name,
+    description: t.description,
+    parameters: t.parameters || { type: "object", properties: {} },
+  },
+}));
+
+export const GEMINI_TOOL_DECLARATIONS: FunctionDeclaration[] = TOOLS.map((t) => {
+  const props: Record<string, any> = {};
+  const rawProps = t.parameters?.properties || {};
+  for (const [k, v] of Object.entries<any>(rawProps)) {
+    props[k] = {
+      type: mapSchemaType(v.type),
+      ...(v.description ? { description: v.description } : {}),
+      ...(Array.isArray(v.enum) ? { enum: v.enum } : {}),
+    };
+  }
+  const decl: FunctionDeclaration = {
+    name: t.name,
+    description: t.description,
+  };
+  if (Object.keys(props).length > 0) {
+    decl.parameters = {
+      type: Type.OBJECT,
+      properties: props,
+      ...(Array.isArray(t.parameters?.required) ? { required: t.parameters.required } : {}),
+    };
+  }
+  return decl;
+});

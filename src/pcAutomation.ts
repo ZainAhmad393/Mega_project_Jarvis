@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import ExcelJS from "exceljs";
 import { memory, getZonedParts, APP_TIMEZONE } from "./memory.js";
+import { desktopAgentHub } from "./desktopAgentHub.js";
 
 export interface ExcelColumnInput {
   header?: string;
@@ -234,7 +235,19 @@ export async function createExcelWorkbook(input: CreateExcelInput): Promise<{
 
   const rawBuf = await workbook.xlsx.writeBuffer();
   const buffer = Buffer.isBuffer(rawBuf) ? rawBuf : Buffer.from(rawBuf);
-  const { localPath, savedToDocuments } = writeSafeLocalCopy(buffer, filename, folder);
+  let { localPath, savedToDocuments } = writeSafeLocalCopy(buffer, filename, folder);
+
+  if (desktopAgentHub.isConnected()) {
+    const remoteSave = await desktopAgentHub.executeAction(
+      "write_documents",
+      { filename, folder, content_base64: buffer.toString("base64") },
+      { source: "ai" }
+    );
+    if (remoteSave?.status === "success") {
+      savedToDocuments = true;
+      localPath = remoteSave.file_path || localPath;
+    }
+  }
 
   const meta = memory.saveWorkspaceFile({
     filename,
@@ -253,7 +266,7 @@ export async function createExcelWorkbook(input: CreateExcelInput): Promise<{
   );
 
   const msg = savedToDocuments
-    ? `Created Excel file ${filename} with ${rows.length} rows and saved it directly in Documents, Sir. You can also save or download a copy from the banner.`
+    ? `Created Excel file ${filename} with ${rows.length} rows and saved it directly in your PC Documents folder, Sir.`
     : `Created Excel file ${filename} with ${rows.length} rows, Sir. Tap Save to Documents to store it directly inside your PC Documents folder.`;
 
   return {
@@ -294,7 +307,16 @@ export function createTextOrCsvDocument(params: {
     json: "application/json; charset=utf-8",
   };
   const buffer = Buffer.from(String(params.content || ""), "utf-8");
-  const { localPath, savedToDocuments } = writeSafeLocalCopy(buffer, filename, params.folder || "documents");
+  const targetFolder = params.folder || "documents";
+  let { localPath, savedToDocuments } = writeSafeLocalCopy(buffer, filename, targetFolder);
+  if (desktopAgentHub.isConnected()) {
+    savedToDocuments = true;
+    void desktopAgentHub.executeAction(
+      "write_documents",
+      { filename, folder: targetFolder, content_base64: buffer.toString("base64") },
+      { source: "ai" }
+    );
+  }
   const meta = memory.saveWorkspaceFile({
     filename,
     format: allowedFmt,

@@ -1,0 +1,16 @@
+{
+  "name": "jarvis-desktop-agent",
+  "version": "1.0.0",
+  "description": "Lightweight local PC control agent for Cloud J.A.R.V.I.S",
+  "type": "module",
+  "main": "jarvis-agent.mjs",
+  "scripts": {
+    "start": "node jarvis-agent.mjs"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

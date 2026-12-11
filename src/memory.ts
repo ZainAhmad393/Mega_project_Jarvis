@@ -1,7 +1,16 @@
-/**
- * In-memory persistent storage mock for JARVIS (migrated from SQLite/PostgreSQL).
- * Data lives in process memory across requests during the active server session.
- */
+import { db, MonitorRuleRecord, AgentPlanRunRecord, AgentPlanStepRecord } from "./db/database.js";
+import { vectorMemory } from "./rag/vectorMemory.js";
+import {
+  APP_TIMEZONE,
+  type ZonedTimeParts,
+  getZonedParts,
+  localNow,
+  toLocalIsoMinutes,
+  toLocalIsoSeconds,
+} from "./core/time.js";
+
+export type { ZonedTimeParts, MonitorRuleRecord, AgentPlanRunRecord, AgentPlanStepRecord };
+export { APP_TIMEZONE, getZonedParts, localNow, toLocalIsoMinutes, toLocalIsoSeconds };
 
 export interface TodoItem {
   id: number;
@@ -108,111 +117,6 @@ export interface ChatMessage {
   created_at: string;
 }
 
-export const APP_TIMEZONE = (process.env.APP_TIMEZONE || "Asia/Karachi").trim() || "Asia/Karachi";
-
-export interface ZonedTimeParts {
-  year: number;
-  month: number;
-  day: number;
-  hour: number;
-  minute: number;
-  second: number;
-  hourFloat: number;
-  weekday: string;
-  shortDate: string;
-  localTime: string;
-  isoMinutes: string;
-  isoSeconds: string;
-}
-
-export function getZonedParts(timeZone: string = APP_TIMEZONE, dateInput: Date = new Date()): ZonedTimeParts {
-  const pad = (n: number) => String(n).padStart(2, "0");
-  try {
-    const parts = new Intl.DateTimeFormat("en-CA", {
-      timeZone,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-      weekday: "long",
-      hour12: false,
-    }).formatToParts(dateInput);
-    const get = (type: string) => parts.find((p) => p.type === type)?.value || "00";
-    const year = Number(get("year"));
-    const month = Number(get("month"));
-    const day = Number(get("day"));
-    const rawHour = Number(get("hour"));
-    const hour = rawHour === 24 ? 0 : rawHour;
-    const minute = Number(get("minute"));
-    const second = Number(get("second"));
-    const weekday = get("weekday") || "Today";
-
-    const shortDate = new Intl.DateTimeFormat("en-US", {
-      timeZone,
-      weekday: "short",
-      month: "short",
-      day: "numeric",
-    }).format(dateInput);
-
-    const ampm = hour >= 12 ? "PM" : "AM";
-    const localTime = `${hour % 12 || 12}:${pad(minute)} ${ampm}`;
-    const isoMinutes = `${year}-${pad(month)}-${pad(day)}T${pad(hour)}:${pad(minute)}`;
-    const isoSeconds = `${isoMinutes}:${pad(second)}`;
-    return {
-      year,
-      month,
-      day,
-      hour,
-      minute,
-      second,
-      hourFloat: hour + minute / 60,
-      weekday,
-      shortDate,
-      localTime,
-      isoMinutes,
-      isoSeconds,
-    };
-  } catch {
-    const d = dateInput;
-    const hour = d.getHours();
-    const minute = d.getMinutes();
-    const ampm = hour >= 12 ? "PM" : "AM";
-    const isoMinutes = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(hour)}:${pad(minute)}`;
-    return {
-      year: d.getFullYear(),
-      month: d.getMonth() + 1,
-      day: d.getDate(),
-      hour,
-      minute,
-      second: d.getSeconds(),
-      hourFloat: hour + minute / 60,
-      weekday: d.toLocaleDateString("en-US", { weekday: "long" }),
-      shortDate: d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" }),
-      localTime: `${hour % 12 || 12}:${pad(minute)} ${ampm}`,
-      isoMinutes,
-      isoSeconds: `${isoMinutes}:${pad(d.getSeconds())}`,
-    };
-  }
-}
-
-export function localNow(): Date {
-  const z = getZonedParts(APP_TIMEZONE);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return new Date(`${z.year}-${pad(z.month)}-${pad(z.day)}T${pad(z.hour)}:${pad(z.minute)}:${pad(z.second)}`);
-}
-
-export function toLocalIsoMinutes(dt: Date): string {
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}T${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
-}
-
-export function toLocalIsoSeconds(dt: Date): string {
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${toLocalIsoMinutes(dt)}:${pad(dt.getSeconds())}`;
-}
-
 export class MemoryManager {
   private todos: TodoItem[] = [];
   private taskCompletions: TaskCompletion[] = [];
@@ -224,6 +128,8 @@ export class MemoryManager {
   private pendingActions: PendingAction[] = [];
   private chatMessages: ChatMessage[] = [];
   private workspaceFiles: WorkspaceFileRecord[] = [];
+  private monitors: MonitorRuleRecord[] = [];
+  private agentPlanRuns: AgentPlanRunRecord[] = [];
 
   private nextTodoId = 1;
   private nextCompletionId = 1;
@@ -232,25 +138,99 @@ export class MemoryManager {
   private nextPendingId = 1;
   private nextChatId = 1;
   private nextFileId = 1;
+  private nextMonitorId = 1;
+  private nextPlanId = 1;
 
   private promptCache: string | null = null;
   private promptCacheTs = 0;
 
-  public isPostgres = false;
+  public get isPostgres(): boolean {
+    return db.getMode() === "postgres";
+  }
+
+  public get storageMode(): "postgres" | "local-file" {
+    return db.getMode();
+  }
 
   constructor() {
-    this.learnSkill(
-      "executive_briefing",
-      "executive summary",
-      "Deliver Islamabad PKT time, live weather, pending tasks count, and system key readiness in 2 crisp sentences.",
-      "productivity"
-    );
-    this.learnSkill(
-      "excel_report_builder",
-      "export tasks to excel",
-      "Gather pending and completed tasks and call create_excel_file so a formatted .xlsx report saves cleanly.",
-      "automation"
-    );
+    this.seedStarterSkills(false);
+  }
+
+  private seedStarterSkills(persist: boolean): void {
+    if (!this.skillsMap.has("executive_briefing")) {
+      const s1: SkillRecord = {
+        name: "executive_briefing",
+        trigger_phrase: "executive summary",
+        instructions:
+          "Deliver Islamabad PKT time, live weather, pending tasks count, and system key readiness in 2 crisp sentences.",
+        category: "productivity",
+        usage_count: 0,
+        updated_at: toLocalIsoSeconds(localNow()),
+      };
+      this.skillsMap.set(s1.name, s1);
+      if (persist) db.saveSkill(s1);
+    }
+    if (!this.skillsMap.has("excel_report_builder")) {
+      const s2: SkillRecord = {
+        name: "excel_report_builder",
+        trigger_phrase: "export tasks to excel",
+        instructions:
+          "Gather pending and completed tasks and call create_excel_file so a formatted .xlsx report saves cleanly.",
+        category: "automation",
+        usage_count: 0,
+        updated_at: toLocalIsoSeconds(localNow()),
+      };
+      this.skillsMap.set(s2.name, s2);
+      if (persist) db.saveSkill(s2);
+    }
+  }
+
+  hydrateFromDatabase(): void {
+    const s = db.getState();
+
+    // Share underlying arrays so local JSON flush always captures latest state
+    this.todos = s.todos;
+    this.taskCompletions = s.taskCompletions;
+    this.episodes = s.episodes;
+    this.systemIssues = s.systemIssues;
+    this.pendingActions = s.pendingActions;
+    this.chatMessages = s.chatMessages;
+    this.monitors = s.monitors;
+    this.agentPlanRuns = s.agentPlanRuns;
+
+    this.memoriesMap = new Map(s.memories.map((m) => [m.key, m]));
+    this.contactsMap = new Map(s.contacts.map((c) => [c.key, c]));
+    this.skillsMap = new Map(s.skills.map((sk) => [sk.name, sk]));
+
+    this.nextTodoId = s.counters.nextTodoId;
+    this.nextCompletionId = s.counters.nextCompletionId;
+    this.nextEpisodeId = s.counters.nextEpisodeId;
+    this.nextIssueId = s.counters.nextIssueId;
+    this.nextPendingId = s.counters.nextPendingId;
+    this.nextChatId = s.counters.nextChatId;
+    this.nextMonitorId = s.counters.nextMonitorId || 1;
+    this.nextPlanId = s.counters.nextPlanId || 1;
+
+    this.seedStarterSkills(true);
+    this.syncMapArraysToDbState();
+    this.invalidatePromptCache();
+  }
+
+  private syncMapArraysToDbState(): void {
+    const s = db.getState();
+    s.memories = Array.from(this.memoriesMap.values());
+    s.contacts = Array.from(this.contactsMap.values());
+    s.skills = Array.from(this.skillsMap.values());
+    s.monitors = this.monitors;
+    s.agentPlanRuns = this.agentPlanRuns;
+    s.counters.nextTodoId = this.nextTodoId;
+    s.counters.nextCompletionId = this.nextCompletionId;
+    s.counters.nextEpisodeId = this.nextEpisodeId;
+    s.counters.nextIssueId = this.nextIssueId;
+    s.counters.nextPendingId = this.nextPendingId;
+    s.counters.nextChatId = this.nextChatId;
+    s.counters.nextMonitorId = this.nextMonitorId;
+    s.counters.nextPlanId = this.nextPlanId;
   }
 
   invalidatePromptCache(): void {
@@ -282,6 +262,8 @@ export class MemoryManager {
       completed_at: null,
     };
     this.todos.push(item);
+    this.syncMapArraysToDbState();
+    db.saveTodo(item);
     return { ...item };
   }
 
@@ -333,6 +315,7 @@ export class MemoryManager {
     if (item) {
       item.pre_reminded_30 = 1;
       item.pre_reminded = 1;
+      db.saveTodo(item);
     }
   }
 
@@ -341,6 +324,7 @@ export class MemoryManager {
     if (item) {
       item.pre_reminded_5 = 1;
       item.pre_reminded_30 = 1;
+      db.saveTodo(item);
     }
   }
 
@@ -356,12 +340,14 @@ export class MemoryManager {
         item.pre_reminded = 0;
         item.pre_reminded_30 = 0;
         item.pre_reminded_5 = 0;
+        db.saveTodo(item);
         return;
       }
     }
     item.reminded = 1;
     item.pre_reminded_30 = 1;
     item.pre_reminded_5 = 1;
+    db.saveTodo(item);
   }
 
   completeTodo(todoId?: number | null, taskName?: string | null): TodoItem | null {
@@ -377,13 +363,16 @@ export class MemoryManager {
     const nowDt = localNow();
     const nowIso = toLocalIsoSeconds(nowDt);
 
-    this.taskCompletions.push({
+    const comp: TaskCompletion = {
       id: this.nextCompletionId++,
       todo_id: item.id,
       task: item.task,
       recurrence: item.recurrence || "once",
       completed_at: nowIso,
-    });
+    };
+    this.taskCompletions.push(comp);
+    this.syncMapArraysToDbState();
+    db.saveCompletion(comp);
 
     if (item.recurrence === "daily") {
       let nextDue: string | null = null;
@@ -407,13 +396,16 @@ export class MemoryManager {
       item.completed_at = nowIso;
     }
 
+    db.saveTodo(item);
     return { ...item };
   }
 
   deleteTodo(todoId: number): boolean {
-    const idx = this.todos.findIndex((t) => t.id === Number(todoId));
+    const id = Number(todoId);
+    const idx = this.todos.findIndex((t) => t.id === id);
     if (idx === -1) return false;
     this.todos.splice(idx, 1);
+    db.removeTodo(id);
     return true;
   }
 
@@ -482,6 +474,8 @@ export class MemoryManager {
     };
 
     this.contactsMap.set(key, record);
+    this.syncMapArraysToDbState();
+    db.saveContact(record);
     this.invalidatePromptCache();
     return { ...record };
   }
@@ -494,6 +488,7 @@ export class MemoryManager {
     const newName = (fields.name || fields.display_name || "").trim();
     if (newName && newName.toLowerCase() !== oldKey) {
       this.contactsMap.delete(oldKey);
+      db.removeContact(oldKey);
     }
 
     return this.saveContact({
@@ -511,8 +506,13 @@ export class MemoryManager {
   }
 
   deleteContact(contactKey: string): boolean {
-    const ok = this.contactsMap.delete(contactKey.trim().toLowerCase());
-    if (ok) this.invalidatePromptCache();
+    const key = contactKey.trim().toLowerCase();
+    const ok = this.contactsMap.delete(key);
+    if (ok) {
+      this.syncMapArraysToDbState();
+      db.removeContact(key);
+      this.invalidatePromptCache();
+    }
     return ok;
   }
 
@@ -554,7 +554,8 @@ export class MemoryManager {
 
   clearIssues(): number {
     const count = this.systemIssues.length;
-    this.systemIssues = [];
+    this.systemIssues.length = 0;
+    db.clearAllIssues();
     return count;
   }
 
@@ -576,6 +577,13 @@ export class MemoryManager {
       updated_at: toLocalIsoSeconds(localNow()),
     };
     this.skillsMap.set(key, skill);
+    this.syncMapArraysToDbState();
+    db.saveSkill(skill);
+    vectorMemory.enqueueIndex({
+      content: `Skill ${skill.name} (trigger: ${skill.trigger_phrase}): ${skill.instructions}`,
+      sourceType: "skill",
+      role: "system",
+    });
     this.invalidatePromptCache();
     return { ...skill };
   }
@@ -589,7 +597,11 @@ export class MemoryManager {
   deleteSkill(name: string): boolean {
     const key = decodeURIComponent(name || "").trim().toLowerCase();
     const deleted = this.skillsMap.delete(key);
-    if (deleted) this.invalidatePromptCache();
+    if (deleted) {
+      this.syncMapArraysToDbState();
+      db.removeSkill(key);
+      this.invalidatePromptCache();
+    }
     return deleted;
   }
 
@@ -599,6 +611,8 @@ export class MemoryManager {
     if (existing) {
       existing.usage_count += 1;
       existing.updated_at = toLocalIsoSeconds(localNow());
+      this.syncMapArraysToDbState();
+      db.saveSkill(existing);
       this.invalidatePromptCache();
     }
   }
@@ -657,6 +671,18 @@ export class MemoryManager {
       created_at: toLocalIsoSeconds(localNow()),
     };
     this.episodes.push(ep);
+    if (this.episodes.length > 200) {
+      this.episodes.splice(0, this.episodes.length - 200);
+    }
+    this.syncMapArraysToDbState();
+    db.saveEpisode(ep);
+    if (importance >= 2) {
+      vectorMemory.enqueueIndex({
+        content: ep.summary,
+        sourceType: "episode",
+        role: "assistant",
+      });
+    }
     this.invalidatePromptCache();
     return ep.id;
   }
@@ -676,6 +702,11 @@ export class MemoryManager {
       created_at: toLocalIsoSeconds(localNow()),
     };
     this.systemIssues.push(iss);
+    if (this.systemIssues.length > 300) {
+      this.systemIssues.splice(0, this.systemIssues.length - 300);
+    }
+    this.syncMapArraysToDbState();
+    db.saveIssue(iss);
     return iss.id;
   }
 
@@ -683,6 +714,7 @@ export class MemoryManager {
     const iss = this.systemIssues.find((i) => i.id === Number(issueId));
     if (!iss) return false;
     iss.resolved = 1;
+    db.saveIssue(iss);
     return true;
   }
 
@@ -725,6 +757,13 @@ export class MemoryManager {
       updated_at: toLocalIsoSeconds(localNow()),
     };
     this.memoriesMap.set(cleanKey, fact);
+    this.syncMapArraysToDbState();
+    db.saveMemoryFact(fact);
+    vectorMemory.enqueueIndex({
+      content: `${fact.key}: ${fact.value}`,
+      sourceType: "fact",
+      role: "user",
+    });
     this.invalidatePromptCache();
     return { ...fact };
   }
@@ -737,6 +776,10 @@ export class MemoryManager {
     return Array.from(this.memoriesMap.values())
       .sort((a, b) => a.category.localeCompare(b.category) || a.key.localeCompare(b.key))
       .map((m) => ({ ...m }));
+  }
+
+  async searchSemanticMemory(query: string, topK: number = 5) {
+    return vectorMemory.search(query, topK, 0.24);
   }
 
   getSystemPromptContext(): string {
@@ -780,6 +823,20 @@ export class MemoryManager {
     return result;
   }
 
+  async getSystemPromptContextWithRag(query?: string): Promise<string> {
+    const base = this.getSystemPromptContext();
+    const cleanQuery = (query || "").trim();
+    if (cleanQuery.length < 4) return base;
+
+    const hits = await this.searchSemanticMemory(cleanQuery, 4);
+    if (!hits.length) return base;
+
+    const ragLines = hits.map(
+      (h) => `- [${h.source_type}, score ${h.score.toFixed(2)}] ${h.content}`
+    );
+    return `${base}\n\nRELEVANT SEMANTIC RECALL (RAG):\n${ragLines.join("\n")}`;
+  }
+
   // ------------------ Pending Action Confirmations ------------------
   createPendingAction(actionType: string, payload: Record<string, any>, summary: string): number {
     const act: PendingAction = {
@@ -791,6 +848,8 @@ export class MemoryManager {
       created_at: toLocalIsoSeconds(localNow()),
     };
     this.pendingActions.push(act);
+    this.syncMapArraysToDbState();
+    db.savePendingAction(act);
     return act.id;
   }
 
@@ -807,6 +866,7 @@ export class MemoryManager {
     const act = this.pendingActions.find((a) => a.id === actionId);
     if (!act) return false;
     act.status = status;
+    db.savePendingAction(act);
     return true;
   }
 
@@ -821,6 +881,16 @@ export class MemoryManager {
       created_at: toLocalIsoSeconds(localNow()),
     };
     this.chatMessages.push(msg);
+    if (this.chatMessages.length > 300) {
+      this.chatMessages.splice(0, this.chatMessages.length - 300);
+    }
+    this.syncMapArraysToDbState();
+    db.saveChatMessage(msg);
+    vectorMemory.enqueueIndex({
+      content: `${msg.role === "user" ? "User" : "Jarvis"}: ${msg.content}`,
+      sourceType: "chat",
+      role: msg.role,
+    });
     return msg.id;
   }
 
@@ -829,7 +899,208 @@ export class MemoryManager {
   }
 
   clearChatMessages(): void {
-    this.chatMessages = [];
+    this.chatMessages.length = 0;
+    db.clearAllChatMessages();
+  }
+
+  // ------------------ Proactive Watchers / Monitors ------------------
+  addMonitor(params: {
+    label: string;
+    kind: "url" | "news" | "weather" | "schedule";
+    target: string;
+    condition?: string;
+    interval_mins?: number;
+  }): MonitorRuleRecord {
+    const mon: MonitorRuleRecord = {
+      id: this.nextMonitorId++,
+      label: params.label.trim(),
+      kind: params.kind,
+      target: params.target.trim(),
+      condition: (params.condition || "").trim(),
+      interval_mins: Math.max(5, Math.min(1440, Math.round(Number(params.interval_mins) || 30))),
+      last_checked_at: null,
+      last_value: null,
+      last_digest: null,
+      enabled: 1,
+      created_at: toLocalIsoSeconds(localNow()),
+    };
+    this.monitors.push(mon);
+    this.syncMapArraysToDbState();
+    db.saveMonitor(mon);
+    return { ...mon };
+  }
+
+  listMonitors(): MonitorRuleRecord[] {
+    return this.monitors.map((m) => ({ ...m }));
+  }
+
+  getMonitor(id: number): MonitorRuleRecord | null {
+    const found = this.monitors.find((m) => m.id === Number(id));
+    return found ? { ...found } : null;
+  }
+
+  updateMonitor(id: number, patch: Partial<MonitorRuleRecord>): MonitorRuleRecord | null {
+    const mon = this.monitors.find((m) => m.id === Number(id));
+    if (!mon) return null;
+    Object.assign(mon, patch);
+    this.syncMapArraysToDbState();
+    db.saveMonitor(mon);
+    return { ...mon };
+  }
+
+  deleteMonitor(id: number): boolean {
+    const numId = Number(id);
+    const idx = this.monitors.findIndex((m) => m.id === numId);
+    if (idx === -1) return false;
+    this.monitors.splice(idx, 1);
+    this.syncMapArraysToDbState();
+    db.removeMonitor(numId);
+    return true;
+  }
+
+  // ------------------ Multi-Step Agent Plan Runs ------------------
+  createAgentPlanRun(goal: string, steps: AgentPlanRunRecord["steps"]): AgentPlanRunRecord {
+    const nowIso = toLocalIsoSeconds(localNow());
+    const run: AgentPlanRunRecord = {
+      id: this.nextPlanId++,
+      goal: goal.trim(),
+      status: "planning",
+      steps,
+      report: "",
+      created_at: nowIso,
+      updated_at: nowIso,
+    };
+    this.agentPlanRuns.unshift(run);
+    if (this.agentPlanRuns.length > 40) {
+      this.agentPlanRuns = this.agentPlanRuns.slice(0, 40);
+    }
+    this.syncMapArraysToDbState();
+    db.saveAgentPlanRun(run);
+    return JSON.parse(JSON.stringify(run));
+  }
+
+  updateAgentPlanRun(id: number, patch: Partial<AgentPlanRunRecord>): AgentPlanRunRecord | null {
+    const run = this.agentPlanRuns.find((r) => r.id === Number(id));
+    if (!run) return null;
+    Object.assign(run, patch, { updated_at: toLocalIsoSeconds(localNow()) });
+    this.syncMapArraysToDbState();
+    db.saveAgentPlanRun(run);
+    return JSON.parse(JSON.stringify(run));
+  }
+
+  listAgentPlanRuns(limit: number = 12): AgentPlanRunRecord[] {
+    return this.agentPlanRuns.slice(0, limit).map((r) => JSON.parse(JSON.stringify(r)));
+  }
+
+  // ------------------ Proactive Pattern & Habit Analysis ------------------
+  analyzeUserPatterns(): {
+    overdue_count: number;
+    pending_count: number;
+    completed_7d: number;
+    peak_productivity_hour: number | null;
+    repeated_tasks: string[];
+    top_skills: string[];
+    suggestions: Array<{ id: string; title: string; detail: string; suggested_prompt: string }>;
+  } {
+    const now = localNow();
+    const pending = this.getTodos("pending");
+    const overdue = pending.filter((t) => {
+      if (!t.due_time) return false;
+      const dt = new Date(t.due_time);
+      return !Number.isNaN(dt.getTime()) && dt.getTime() < now.getTime();
+    });
+
+    const cutoff7d = now.getTime() - 7 * 24 * 3600_000;
+    const recentCompletions = this.taskCompletions.filter((c) => {
+      const dt = new Date(c.completed_at);
+      return !Number.isNaN(dt.getTime()) && dt.getTime() >= cutoff7d;
+    });
+
+    const hourBuckets = new Map<number, number>();
+    const normalizedCounts = new Map<string, { label: string; count: number; recurrence: string }>();
+
+    for (const c of this.taskCompletions) {
+      const dt = new Date(c.completed_at);
+      if (!Number.isNaN(dt.getTime())) {
+        hourBuckets.set(dt.getHours(), (hourBuckets.get(dt.getHours()) || 0) + 1);
+      }
+      const norm = c.task.toLowerCase().replace(/[^a-z0-9 ]/g, "").trim();
+      if (norm) {
+        const cur = normalizedCounts.get(norm) || { label: c.task, count: 0, recurrence: c.recurrence };
+        cur.count += 1;
+        normalizedCounts.set(norm, cur);
+      }
+    }
+
+    let peakHour: number | null = null;
+    let peakCount = 0;
+    for (const [hr, cnt] of hourBuckets.entries()) {
+      if (cnt > peakCount) {
+        peakCount = cnt;
+        peakHour = hr;
+      }
+    }
+
+    const repeated = Array.from(normalizedCounts.values())
+      .filter((v) => v.count >= 2 && v.recurrence !== "daily")
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 3)
+      .map((v) => v.label);
+
+    const topSkills = this.getSkills()
+      .filter((s) => s.usage_count > 0)
+      .slice(0, 3)
+      .map((s) => s.name);
+
+    const suggestions: Array<{ id: string; title: string; detail: string; suggested_prompt: string }> = [];
+
+    if (overdue.length > 0) {
+      suggestions.push({
+        id: "overdue_cleanup",
+        title: `${overdue.length} Overdue Task${overdue.length > 1 ? "s" : ""} Need Attention`,
+        detail: `First overdue: "${overdue[0].task}". Want me to reschedule or mark completed?`,
+        suggested_prompt: `Review my ${overdue.length} overdue tasks and help me reschedule or complete them`,
+      });
+    }
+
+    if (repeated.length > 0) {
+      suggestions.push({
+        id: "automate_habit",
+        title: `Turn "${repeated[0]}" into a Daily Habit`,
+        detail: `You completed "${repeated[0]}" multiple times manually.`,
+        suggested_prompt: `Schedule "${repeated[0]}" as a daily recurring task at 9 AM`,
+      });
+    }
+
+    if (peakHour !== null && peakCount >= 2) {
+      const hr12 = peakHour % 12 || 12;
+      const ampm = peakHour >= 12 ? "PM" : "AM";
+      suggestions.push({
+        id: "peak_focus_window",
+        title: `Peak Focus Window Detected (${hr12}:00 ${ampm})`,
+        detail: `You finish most tasks around ${hr12}:00 ${ampm} PKT. Protect this block on Google Calendar.`,
+        suggested_prompt: `Run a plan to check my Google Calendar and schedule deep work around ${hr12} ${ampm}`,
+      });
+    }
+
+    if (!this.monitors.length) {
+      suggestions.push({
+        id: "starter_monitor",
+        title: "Add Your First Proactive Watcher",
+        detail: "Ask Jarvis to monitor AI news, currency/gold updates, or a live webpage automatically.",
+        suggested_prompt: "Watch latest AI and tech news updates every 60 minutes",
+      });
+    }
+
+    return {
+      overdue_count: overdue.length,
+      pending_count: pending.length,
+      completed_7d: recentCompletions.length,
+      peak_productivity_hour: peakHour,
+      repeated_tasks: repeated,
+      top_skills: topSkills,
+      suggestions,
+    };
   }
 }
 

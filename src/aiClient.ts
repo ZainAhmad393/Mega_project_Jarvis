@@ -4,6 +4,9 @@ import { keyManager, ApiKeySlot } from "./keyManager.js";
 import { memory, getZonedParts, APP_TIMEZONE } from "./memory.js";
 import { FUNCS, GEMINI_TOOL_DECLARATIONS, TOOL_DEFINITIONS, ToolContext, executePendingAction } from "./tools.js";
 import { virtualLife } from "./virtualLife.js";
+import { desktopAgentHub } from "./desktopAgentHub.js";
+import { visionEngine } from "./visionEngine.js";
+import { getActiveWorkspaceToken } from "./workspaceService.js";
 
 const SENTENCE_END = /([.!?؛؟۔]\s+)/;
 const ARABIC_SCRIPT = /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/;
@@ -46,6 +49,8 @@ export interface StreamChunk {
   native_url?: string | null;
   file_created?: Record<string, any> | null;
   active_key?: string | null;
+  extracted_text?: string | null;
+  vision_mode?: string | null;
   done: boolean;
 }
 
@@ -85,10 +90,14 @@ export class JarvisAI {
     return "en";
   }
 
-  private getSystemPrompt(language: string = "en", isMobile: boolean = false): string {
+  private async getSystemPrompt(
+    language: string = "en",
+    isMobile: boolean = false,
+    query: string = ""
+  ): Promise<string> {
     let memoryContext = "";
     try {
-      memoryContext = memory.getSystemPromptContext();
+      memoryContext = await memory.getSystemPromptContextWithRag(query);
     } catch {
       memoryContext = "";
     }
@@ -112,9 +121,20 @@ export class JarvisAI {
         "NEVER switch to Urdu, Arabic, or Hindi characters or insert Urdu words unless explicitly asked. Always write 'Jarvis', NEVER 'J.A.R.V.I.S.' with dots. Address the user as 'Sir'.";
     }
 
+    const agent = desktopAgentHub.getAgentInfo();
+    const agentLine = agent
+      ? `Local Desktop PC Agent: ONLINE (${agent.deviceName}, ${agent.platform}) — real PC apps, Documents files, shell, volume/brightness, screenshot, clipboard & GUI automation ready.`
+      : "Local Desktop PC Agent: OFFLINE (can still generate Excel/Documents for download & open Chrome web apps; guide user to PC Agent modal to link real PC).";
+
+    const wsTokenActive = Boolean(getActiveWorkspaceToken());
+    const waCloudActive = Boolean(process.env.WHATSAPP_ACCESS_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID);
+
     return `You are Jarvis, a sharp, loyal, intelligent male AI assistant inspired by Iron Man, built by Zain Ahmad.
 Current Islamabad, Pakistan time: ${nowStr}
 Client device: ${isMobile ? "Mobile Phone (native mobile apps enabled: whatsapp://, vnd.youtube://, instagram://)" : "Desktop Chrome Browser (web apps enabled: https://web.whatsapp.com/, https://sheets.new, https://docs.new)"}
+${agentLine}
+Google Workspace (Calendar/Gmail/Drive): ${wsTokenActive ? "SIGNED IN (live Calendar, Gmail & Drive tools ready)" : "NOT SIGNED IN (prompt user to click 'Sign in with Google' if they request personal Calendar/Gmail/Drive data)"}.
+WhatsApp Delivery Mode: ${waCloudActive ? "Meta WhatsApp Cloud API + free Chrome/mobile fallback (confirmation required)" : "Free Chrome Web / Mobile App deep link (confirmation required)"}.
 Jarvis Virtual Life right now: Lvl ${life.level} (${life.xp} XP) | ${life.activity} in ${life.roomLabel} | Mood: ${life.mood} | Energy: ${life.vitals.energy}% | Auto-Life: ${life.autonomousMode ? "ON" : "PAUSED"} | Pending Tasks: ${life.pendingTasksCount}.
 
 PERSISTENT MEMORY, CONTACTS & VIRTUAL LIFE JOURNAL:
@@ -123,23 +143,27 @@ ${memoryContext}
 RULES:
 1. DIRECT & RELEVANT ANSWERS: Answer the exact question asked accurately and concisely. Never invent unrelated questions or off-topic tangents.
 2. USE TOOLS & LIVE SEARCH IMMEDIATELY:
+   - Multi-Step Goal Execution: When asked to complete a multi-part workflow (e.g. gather briefing/calendar/emails + create Excel report or coordinate multiple tools), use run_agent_plan (Plan -> Execute -> Verify -> Report).
+   - Proactive Intelligence & Watchers: Use morning_briefing (includes weather, tasks, news, Calendar, pattern insights) and manage_monitor (add/list/check/delete watchers or analyze habit patterns).
+   - Google Workspace: workspace_calendar (read upcoming events; creating/deleting events requires Sir confirmation), workspace_gmail (list & summarize inbox), workspace_drive (search/list/read Drive files).
    - PC Files & Excel Automation: Whenever asked to open PC / create an Excel file / spreadsheet / report or save in Documents folder, IMMEDIATELY call create_excel_file (or create_document_file for CSV/MD/TXT/JSON) with structured headers and rows. NEVER refuse saying you cannot access the PC.
+   - Real Local PC Control (via Local Desktop Agent): pc_app_control, pc_file_action, pc_run_shell, pc_system_control, pc_input_automate (confirmation-gated typing/clicking).
    - Tasks/reminders: add_todo, get_todo, complete_todo, get_task_report
-   - Calls: call_contact
-   - Messaging: send_whatsapp, send_social_message, send_email (prepare via tool and ask confirmation before executing)
-   - Apps/Media: open_platform (WhatsApp, Instagram, YouTube, Google Sheets/Docs/Drive, Gmail, Maps — opens mobile app on phone and Chrome web app on PC/laptop), play_music
-   - Virtual Life & Skills: virtual_life_action (work, home, cook, coffee, sleep, wake, observe, auto, news_sync, auto_skill), learn_skill
-   - Contacts/Memory: save_contact, get_contact, remember, recall
-   - Weather & Briefing: get_weather, morning_briefing
-   - Real-world current info/news/facts: use Google Search grounding automatically so answers are up-to-date.
-3. RESPONSE LENGTH: Keep casual chat to 1-2 crisp sentences. Give clear 2-4 sentence answers for facts, vision descriptions, weather, tasks, or reports.
+   - Calls & Messaging: call_contact, send_whatsapp, send_social_message, send_email (prepare via tool and ask confirmation before executing)
+   - Apps/Media: open_platform, play_music
+   - Virtual Life & Skills: virtual_life_action, learn_skill
+   - Contacts/Memory: save_contact, get_contact, remember, recall, search_memory
+   - Vision & Screen Awareness: analyze_screen_vision. Never guess what is on screen — use analyze_screen_vision or inspect attached visual frame.
+   - Weather & Real-world current info/news/facts: get_weather or Google Search grounding automatically.
+3. RESPONSE LENGTH: Keep casual chat to 1-2 crisp sentences. Give clear 2-4 sentence answers for facts, vision descriptions, debugging, briefings, Workspace summaries, or reports.
 4. ${langInstruction}
 5. NO MARKDOWN OR EMOJIS: Never output *, #, ---, bullet lists, or emojis. Plain spoken prose only.`;
   }
 
   private async checkPendingConfirmation(
     userText: string,
-    isMobile: boolean = false
+    isMobile: boolean = false,
+    workspaceToken?: string | null
   ): Promise<[string, string, string | null, string | null] | null> {
     const pending = memory.getLatestPendingAction();
     if (!pending) return null;
@@ -160,11 +184,11 @@ RULES:
     ]);
 
     if (confirmWords.has(clean) || ["yes", "haan", "confirm"].includes(words[0])) {
-      const res = await executePendingAction(pending.id, true, isMobile);
+      const res = await executePendingAction(pending.id, true, isMobile, workspaceToken);
       return [res.message || "Done, Sir.", "joy", res.open_url || null, res.native_url || null];
     }
     if (cancelWords.has(clean) || ["no", "cancel", "nahin", "mat"].includes(words[0])) {
-      const res = await executePendingAction(pending.id, false, isMobile);
+      const res = await executePendingAction(pending.id, false, isMobile, workspaceToken);
       return [res.message || "Cancelled, Sir.", "neutral", null, null];
     }
     return null;
@@ -300,7 +324,8 @@ RULES:
   private async quickIntent(
     text: string,
     languageHint?: string | null,
-    isMobile: boolean = false
+    isMobile: boolean = false,
+    workspaceToken?: string | null
   ): Promise<{
     text: string;
     sentiment: string;
@@ -309,7 +334,7 @@ RULES:
     native_url: string | null;
     language: string;
   } | null> {
-    const conf = await this.checkPendingConfirmation(text, isMobile);
+    const conf = await this.checkPendingConfirmation(text, isMobile, workspaceToken);
     if (conf) {
       const [msg, sentiment, openUrl, nativeUrl] = conf;
       return {
@@ -483,12 +508,13 @@ RULES:
     lang: string,
     imageBase64: string | null | undefined,
     ctx: ToolContext,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    precomputedSysPrompt?: string
   ): Promise<{ ok: true; chunks: StreamChunk[] } | { ok: false; failover: boolean; errStr: string }> {
     const ai = getGeminiClientForKey(slot.apiKey);
     if (!ai) return { ok: false, failover: true, errStr: "Empty Gemini key" };
 
-    const sysPrompt = this.getSystemPrompt(lang, Boolean(ctx.isMobile));
+    const sysPrompt = precomputedSysPrompt || (await this.getSystemPrompt(lang, Boolean(ctx.isMobile), text));
 
     // Image / Camera Vision path
     if (imageBase64) {
@@ -739,10 +765,11 @@ RULES:
     lang: string,
     ctx: ToolContext,
     signal?: AbortSignal,
-    imageBase64?: string | null
+    imageBase64?: string | null,
+    precomputedSysPrompt?: string
   ): Promise<{ ok: true; chunks: StreamChunk[] } | { ok: false; failover: boolean; errStr: string }> {
     const apiKey = slot.apiKey;
-    const sysPrompt = this.getSystemPrompt(lang, Boolean(ctx.isMobile));
+    const sysPrompt = precomputedSysPrompt || (await this.getSystemPrompt(lang, Boolean(ctx.isMobile), text));
 
     try {
       if (imageBase64) {
@@ -904,7 +931,7 @@ RULES:
           memory.incrementSkillUsage(sk.name);
         }
       }
-      const quick = await this.quickIntent(text, languageHint, Boolean(ctx.isMobile));
+      const quick = await this.quickIntent(text, languageHint, Boolean(ctx.isMobile), ctx.workspaceToken);
       if (quick) {
         this.rememberTurn(text, quick.text);
         yield {
@@ -942,6 +969,67 @@ RULES:
     this.history.push({ role: "user", content: text });
     this.trimHistory();
 
+    const sysPrompt = await this.getSystemPrompt(lang, Boolean(ctx.isMobile), text);
+
+    if (hasImage && imageBase64) {
+      let visionResult;
+      try {
+        visionResult = await visionEngine.analyzeImage({
+          imageBase64,
+          prompt: text,
+          mode: "auto",
+          language: lang,
+          systemPrompt: sysPrompt,
+          signal,
+        });
+      } catch (err) {
+        this.rollbackUserTurn(text);
+        yield {
+          sentence: err instanceof Error ? err.message : "Could not process that image, Sir.",
+          sentiment: "sorrow",
+          action: "vision",
+          language: lang,
+          done: true,
+        };
+        return;
+      }
+
+      if (signal?.aborted) {
+        this.rollbackUserTurn(text);
+        return;
+      }
+
+      if (visionResult.ok) {
+        let outSentence = visionResult.reply;
+        if (visionResult.firstFailedLabel && visionResult.activeKey) {
+          outSentence = `${this.buildSwitchAnnouncement(lang, visionResult.firstFailedLabel, visionResult.activeKey)} ${outSentence}`.trim();
+        }
+        this.history.push({ role: "assistant", content: outSentence });
+        yield {
+          sentence: outSentence,
+          sentiment: visionResult.sentiment,
+          action: `vision:${visionResult.detectedMode}`,
+          language: lang,
+          active_key: visionResult.activeKey,
+          extracted_text: visionResult.extractedText || null,
+          vision_mode: visionResult.detectedMode,
+          done: true,
+        };
+        return;
+      }
+
+      this.rollbackUserTurn(text);
+      yield {
+        sentence: visionResult.reply,
+        sentiment: "sorrow",
+        action: "error",
+        language: "en",
+        active_key: visionResult.activeKey,
+        done: true,
+      };
+      return;
+    }
+
     let firstFailedLabel: string | null = null;
     let lastErrStr = "";
 
@@ -953,8 +1041,8 @@ RULES:
 
       const result =
         slot.provider === "gemini"
-          ? await this.tryGeminiCandidate(slot, text, lang, imageBase64, ctx, signal)
-          : await this.tryGroqCandidate(slot, text, lang, ctx, signal, imageBase64);
+          ? await this.tryGeminiCandidate(slot, text, lang, imageBase64, ctx, signal, sysPrompt)
+          : await this.tryGroqCandidate(slot, text, lang, ctx, signal, imageBase64, sysPrompt);
 
       if (result.ok) {
         keyManager.markKeySuccess(slot.id);

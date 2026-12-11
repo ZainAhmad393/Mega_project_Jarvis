@@ -12,12 +12,14 @@
   },
   "dependencies": {
     "@google/genai": "^3.7.0",
+    "@types/pg": "^8.23.1",
     "cookie-parser": "^1.4.7",
     "dotenv": "^16.4.7",
     "exceljs": "^4.4.0",
     "express": "^4.21.2",
     "multer": "^1.4.5-lts.1",
     "nodemailer": "^6.9.16",
+    "pg": "^8.23.1",
     "ws": "^8.18.0"
   },
   "devDependencies": {

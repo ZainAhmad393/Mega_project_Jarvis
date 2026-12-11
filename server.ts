@@ -9,6 +9,10 @@ import multer from "multer";
 import { WebSocketServer, WebSocket } from "ws";
 import dotenv from "dotenv";
 
+import { db } from "./src/db/database.js";
+import { logger } from "./src/core/logger.js";
+import { asyncHandler, globalErrorHandler, ValidationError } from "./src/core/errors.js";
+import { rateLimitMiddleware, SlidingWindowLimiter } from "./src/core/rateLimiter.js";
 import { memory } from "./src/memory.js";
 import * as tools from "./src/tools.js";
 import * as voice from "./src/voiceService.js";
@@ -16,6 +20,18 @@ import { jarvisAI } from "./src/aiClient.js";
 import { virtualLife } from "./src/virtualLife.js";
 import { keyManager } from "./src/keyManager.js";
 import { createExcelWorkbook, getPcEnvironmentInfo } from "./src/pcAutomation.js";
+import { LiveVoiceSessionManager } from "./src/liveVoiceBridge.js";
+import { desktopAgentHub, DesktopCommandType } from "./src/desktopAgentHub.js";
+import { visionEngine, VisionMode } from "./src/visionEngine.js";
+import {
+  workspaceService,
+  getPublicFirebaseWorkspaceConfig,
+  setSessionWorkspaceToken,
+  clearSessionWorkspaceToken,
+  getActiveWorkspaceToken,
+} from "./src/workspaceService.js";
+import { proactiveEngine } from "./src/proactiveEngine.js";
+import { runAgentPlan, onAgentPlanUpdate } from "./src/agentPlanner.js";
 
 dotenv.config();
 
@@ -34,11 +50,9 @@ const HOST = "0.0.0.0";
 const JARVIS_PIN = (process.env.JARVIS_PIN || "").trim();
 const AUTH_KEY = crypto
   .createHash("sha256")
-  .update(process.env.AUTH_SECRET || `jarvis-pin-secret-${JARVIS_PIN}`)
+  .update(process.env.AUTH_SECRET || crypto.randomBytes(32).toString("hex"))
   .digest();
-const LOGIN_ATTEMPTS = new Map<string, number[]>();
-const LOGIN_MAX_ATTEMPTS = 5;
-const LOGIN_WINDOW_MS = 60_000;
+const loginLimiter = new SlidingWindowLimiter({ windowMs: 60_000, max: 5, keyPrefix: "login" });
 
 const INTRO_GREETINGS = [
   "Good day, Sir. Jarvis is online and ready. How may I assist you?",
@@ -85,19 +99,6 @@ function requireAuth(req: Request, res: Response, next: NextFunction): void {
     return;
   }
   next();
-}
-
-function checkLoginRateLimit(ip: string): boolean {
-  const now = Date.now();
-  const recent = (LOGIN_ATTEMPTS.get(ip) || []).filter((t) => now - t < LOGIN_WINDOW_MS);
-  LOGIN_ATTEMPTS.set(ip, recent);
-  return recent.length < LOGIN_MAX_ATTEMPTS;
-}
-
-function recordLoginFailure(ip: string): void {
-  const list = LOGIN_ATTEMPTS.get(ip) || [];
-  list.push(Date.now());
-  LOGIN_ATTEMPTS.set(ip, list);
 }
 
 class ConnectionManager {
@@ -156,6 +157,34 @@ const manager = new ConnectionManager();
 virtualLife.onChange((snapshot) => {
   manager.broadcast({ type: "life_update", snapshot });
 });
+desktopAgentHub.onStatusChange(() => {
+  manager.broadcast({
+    type: "desktop_status",
+    connected: desktopAgentHub.isConnected(),
+    agent: desktopAgentHub.getAgentInfo(),
+  });
+});
+proactiveEngine.onAlert(async (alert) => {
+  let audioB64: string | null = null;
+  let audioMime: string | null = null;
+  if (alert.speak && manager.activeConnections.size > 0) {
+    const pref = jarvisAI.getPreferredLanguage();
+    const tts = await voice.generateTtsAudio(alert.message, pref || "en");
+    if (tts) {
+      audioB64 = tts.audio.toString("base64");
+      audioMime = tts.mimeType;
+    }
+  }
+  manager.broadcast({
+    type: "proactive_alert",
+    alert,
+    audio_base64: audioB64,
+    audio_mime: audioMime,
+  });
+});
+onAgentPlanUpdate((plan) => {
+  manager.broadcast({ type: "agent_plan_update", plan });
+});
 const app = express();
 app.set("trust proxy", 1);
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 15 * 1024 * 1024 } });
@@ -171,12 +200,32 @@ app.use((req: Request, res: Response, next: NextFunction) => {
   next();
 });
 
+const apiRateLimiter = rateLimitMiddleware({
+  windowMs: 60_000,
+  max: 120,
+  keyPrefix: "api",
+});
+const aiRateLimiter = rateLimitMiddleware({
+  windowMs: 60_000,
+  max: 30,
+  keyPrefix: "ai",
+  message: "AI rate limit reached briefly, Sir. Please wait a moment.",
+});
+const wsMessageLimiter = new SlidingWindowLimiter({
+  windowMs: 60_000,
+  max: 25,
+  keyPrefix: "ws",
+});
+
 app.use((req: Request, res: Response, next: NextFunction) => {
-  const origin = req.headers.origin || "*";
-  res.setHeader("Access-Control-Allow-Origin", origin);
-  res.setHeader("Access-Control-Allow-Credentials", "true");
+  const origin = req.headers.origin;
+  if (origin) {
+    res.setHeader("Access-Control-Allow-Origin", origin);
+    res.setHeader("Vary", "Origin");
+    res.setHeader("Access-Control-Allow-Credentials", "true");
+  }
   res.setHeader("Access-Control-Allow-Methods", "GET,POST,PUT,DELETE,OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type,Authorization");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type,Authorization,X-Workspace-Token");
   if (req.method === "OPTIONS") {
     res.sendStatus(204);
     return;
@@ -187,6 +236,7 @@ app.use((req: Request, res: Response, next: NextFunction) => {
 app.use(express.json({ limit: "15mb" }));
 app.use(cookieParser());
 app.use("/face", express.static(FACE_DIR));
+app.use("/api", apiRateLimiter);
 
 // Auth endpoints
 app.get("/api/auth/status", (req: Request, res: Response) => {
@@ -200,20 +250,21 @@ app.post("/api/auth/login", (req: Request, res: Response) => {
     return;
   }
   const ip = req.ip || "unknown";
-  if (!checkLoginRateLimit(ip)) {
-    res.status(429).json({ detail: "Too many wrong attempts. Please wait a minute." });
-    return;
-  }
   const pin = String(req.body?.pin || "").trim();
   const a = Buffer.from(pin);
   const b = Buffer.from(JARVIS_PIN);
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
-    recordLoginFailure(ip);
+    const rl = loginLimiter.consume(ip);
     memory.logIssue("login_failed", "auth", "Wrong PIN attempt");
+    if (!rl.allowed) {
+      res.setHeader("Retry-After", String(rl.retryAfterSec));
+      res.status(429).json({ detail: "Too many wrong attempts. Please wait a minute." });
+      return;
+    }
     res.status(401).json({ detail: "Invalid PIN" });
     return;
   }
-  LOGIN_ATTEMPTS.delete(ip);
+  loginLimiter.reset(ip);
   const token = makeAuthToken();
   res.cookie("jarvis_auth", token, {
     httpOnly: true,
@@ -253,6 +304,14 @@ function buildDashboardPayload(): Record<string, any> {
     key_status: keyManager.getPublicStatus(),
     files: memory.listWorkspaceFiles(),
     pc_env: getPcEnvironmentInfo(),
+    desktop_agent: {
+      connected: desktopAgentHub.isConnected(),
+      agent: desktopAgentHub.getAgentInfo(),
+    },
+    monitors: memory.listMonitors(),
+    patterns: memory.analyzeUserPatterns(),
+    agent_plans: memory.listAgentPlanRuns(8),
+    whatsapp_cloud_configured: Boolean(process.env.WHATSAPP_ACCESS_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID),
     system_report_weekly: memory.getSystemReport("weekly"),
     system_report_monthly: memory.getSystemReport("monthly"),
     chat_history: memory.getRecentChatMessages(30),
@@ -262,6 +321,24 @@ function buildDashboardPayload(): Record<string, any> {
 app.get("/api/dashboard", requireAuth, (_req: Request, res: Response) => {
   res.json(buildDashboardPayload());
 });
+
+app.get("/api/tools", requireAuth, (_req: Request, res: Response) => {
+  res.json({ tools: tools.toolRegistry.listManifest() });
+});
+
+app.get(
+  "/api/memory/search",
+  requireAuth,
+  asyncHandler(async (req: Request, res: Response) => {
+    const q = String(req.query.q || "").trim();
+    const limit = Math.min(20, Math.max(1, Number(req.query.limit || 5)));
+    if (!q) {
+      throw new ValidationError("Query parameter 'q' is required.");
+    }
+    const matches = await memory.searchSemanticMemory(q, limit);
+    res.json({ query: q, count: matches.length, matches });
+  })
+);
 
 // Multi-Key Selector & Auto-Discovery API (never exposes raw secrets)
 app.get("/api/keys", requireAuth, (_req: Request, res: Response) => {
@@ -314,10 +391,10 @@ app.delete("/api/skills/:name", requireAuth, (req: Request, res: Response) => {
   res.json({ deleted, skills: memory.getSkills() });
 });
 
-app.post("/api/skills/auto-learn", requireAuth, async (_req: Request, res: Response) => {
+app.post("/api/skills/auto-learn", requireAuth, aiRateLimiter, asyncHandler(async (_req: Request, res: Response) => {
   const result = await virtualLife.autoLearnNewSkill();
   res.json({ ...result, skills: memory.getSkills() });
-});
+}));
 
 // Enterprise Workspace Documents & Excel Automation Vault
 app.get("/api/files", requireAuth, (_req: Request, res: Response) => {
@@ -393,30 +470,81 @@ app.delete("/api/files/:id", requireAuth, (req: Request, res: Response) => {
   res.json({ deleted, files: memory.listWorkspaceFiles() });
 });
 
-// Vision HTTP fallback endpoint
-app.post("/api/vision/analyze", requireAuth, async (req: Request, res: Response) => {
+// Multimodal Vision & Screen Awareness endpoint (camera, screen share, pasted/uploaded image, or live PC screenshot)
+app.post("/api/vision/analyze", requireAuth, aiRateLimiter, asyncHandler(async (req: Request, res: Response) => {
   const imageBase64 = String(req.body?.image_base64 || "");
+  const source = String(req.body?.source || "browser").toLowerCase();
+  const mode = String(req.body?.mode || "auto").toLowerCase() as VisionMode;
   const prompt = String(req.body?.prompt || "What do you see in this image?").trim();
-  const language = req.body?.language || null;
-  if (!imageBase64) {
-    res.status(400).json({ detail: "Image data is required" });
+  const language = req.body?.language === "ur" || req.body?.language === "mix" || req.body?.language === "en"
+    ? String(req.body.language)
+    : null;
+  const wantTts = req.body?.tts !== false;
+
+  if (!imageBase64 && source === "pc_screenshot") {
+    const pcRes = await visionEngine.captureAndAnalyzePcScreen(prompt, mode, language);
+    if (pcRes.status === "agent_offline") {
+      throw new ValidationError(pcRes.message);
+    }
+    if (pcRes.status !== "success") {
+      throw new ValidationError(pcRes.message);
+    }
+    memory.saveChatMessage("user", `[PC Screenshot] ${prompt}`);
+    memory.saveChatMessage("assistant", pcRes.message);
+    const tts = wantTts ? await voice.generateTtsAudio(pcRes.message, language || "en") : null;
+    res.json({
+      reply: pcRes.message,
+      extracted_text: pcRes.extracted_text || null,
+      detected_mode: pcRes.detected_mode,
+      sentiment: "neutral",
+      screenshot_base64: pcRes.screenshot_base64 || null,
+      mime_type: pcRes.mime_type || "image/png",
+      audio_base64: tts ? tts.audio.toString("base64") : null,
+      audio_mime: tts?.mimeType || null,
+    });
     return;
   }
-  const parts: string[] = [];
-  let sentiment = "neutral";
-  for await (const chunk of jarvisAI.processStream(prompt, language, imageBase64)) {
-    if (chunk.sentence) parts.push(chunk.sentence);
-    if (chunk.sentiment) sentiment = chunk.sentiment;
+
+  if (!imageBase64) {
+    throw new ValidationError("Image data is required (or set source='pc_screenshot' when your PC Agent is online).");
   }
-  const reply = parts.join(" ") || "I could not analyze that image, Sir.";
-  const tts = await voice.generateTtsAudio(reply, language || "en");
+
+  let result;
+  try {
+    result = await visionEngine.analyzeImage({
+      imageBase64,
+      prompt,
+      mode,
+      language,
+    });
+  } catch (err) {
+    throw new ValidationError(err instanceof Error ? err.message : "Invalid image payload");
+  }
+
+  if (!result.ok) {
+    res.status(502).json({
+      detail: result.reply,
+      detected_mode: result.detectedMode,
+      active_key: result.activeKey,
+    });
+    return;
+  }
+
+  memory.saveChatMessage("user", `[Vision:${result.detectedMode}] ${prompt}`);
+  memory.saveChatMessage("assistant", result.reply);
+  memory.logEpisode(`Vision (${result.detectedMode}): ${result.reply.slice(0, 120)}`, 1);
+
+  const tts = wantTts ? await voice.generateTtsAudio(result.reply, language || "en") : null;
   res.json({
-    reply,
-    sentiment,
+    reply: result.reply,
+    extracted_text: result.extractedText || null,
+    detected_mode: result.detectedMode,
+    sentiment: result.sentiment,
+    active_key: result.activeKey,
     audio_base64: tts ? tts.audio.toString("base64") : null,
     audio_mime: tts?.mimeType || null,
   });
-});
+}));
 
 app.post("/api/chat/clear", requireAuth, (_req: Request, res: Response) => {
   memory.clearChatMessages();
@@ -424,10 +552,9 @@ app.post("/api/chat/clear", requireAuth, (_req: Request, res: Response) => {
   res.json({ status: "cleared" });
 });
 
-app.post("/api/voice/note", requireAuth, upload.single("file"), async (req: Request, res: Response) => {
+app.post("/api/voice/note", requireAuth, aiRateLimiter, upload.single("file"), asyncHandler(async (req: Request, res: Response) => {
   if (!req.file || !req.file.buffer?.length) {
-    res.status(400).json({ detail: "Empty voice note" });
-    return;
+    throw new ValidationError("Empty voice note");
   }
   const langParam = String(req.query.language || "");
   const langHint = langParam === "en" || langParam === "ur" ? langParam : null;
@@ -437,7 +564,7 @@ app.post("/api/voice/note", requireAuth, upload.single("file"), async (req: Requ
     return;
   }
   res.json({ text });
-});
+}));
 
 app.post("/api/todos", requireAuth, (req: Request, res: Response) => {
   const task = String(req.body?.task || "").trim();
@@ -540,30 +667,269 @@ app.get("/api/health", (_req: Request, res: Response) => {
     state: manager.currentState,
     sentiment: manager.currentSentiment,
     clients: manager.activeConnections.size,
-    db: "memory",
+    db: db.getMode(),
+    pgvector: db.hasPgVector(),
+    tools_count: tools.toolRegistry.getAll().length,
+    live_voice_available: Boolean(keyManager.getActiveGeminiKey()),
+    live_model: "gemini-4-live",
+    desktop_agent_connected: desktopAgentHub.isConnected(),
+    desktop_agent_device: desktopAgentHub.getAgentInfo()?.deviceName || null,
   });
 });
 
-app.post("/api/chat", requireAuth, async (req: Request, res: Response) => {
-  const userMsg = String(req.body?.message || "").trim();
-  if (!userMsg) {
-    res.status(400).json({ detail: "Empty message" });
+const ALLOWED_DESKTOP_ACTIONS = new Set<DesktopCommandType>([
+  "get_system_info", "open_app", "close_app", "list_dir", "search_files",
+  "create_file", "move_file", "write_documents", "run_shell",
+  "set_volume", "set_brightness", "screenshot", "clipboard_get",
+  "clipboard_set", "gui_automate",
+]);
+
+app.get("/api/desktop/status", requireAuth, (_req: Request, res: Response) => {
+  const pending = memory.getLatestPendingAction();
+  res.json({
+    connected: desktopAgentHub.isConnected(),
+    agent: desktopAgentHub.getAgentInfo(),
+    audit: desktopAgentHub.getAuditLog(40),
+    pending_desktop_action: pending?.action_type === "desktop_command" ? pending : null,
+    connect_token: desktopAgentHub.getExpectedAgentToken(),
+    using_env_token: desktopAgentHub.isUsingEnvToken(),
+  });
+});
+
+app.get("/api/desktop/audit", requireAuth, (_req: Request, res: Response) => {
+  res.json({ audit: desktopAgentHub.getAuditLog(60) });
+});
+
+app.post("/api/desktop/command", requireAuth, asyncHandler(async (req: Request, res: Response) => {
+  const action = String(req.body?.action || "").trim() as DesktopCommandType;
+  if (!ALLOWED_DESKTOP_ACTIONS.has(action)) {
+    throw new ValidationError(`Unsupported desktop action: ${action}`);
+  }
+  const payload = req.body?.payload && typeof req.body.payload === "object" ? req.body.payload : {};
+  const confirmed = Boolean(req.body?.confirmed);
+  const result = await desktopAgentHub.executeAction(action, payload, { confirmed, source: "user" });
+  res.json(result);
+}));
+
+app.post("/api/desktop/confirm", requireAuth, asyncHandler(async (req: Request, res: Response) => {
+  const actionId = Number(req.body?.action_id);
+  const confirm = Boolean(req.body?.confirm);
+  if (!Number.isFinite(actionId)) {
+    throw new ValidationError("Valid action_id is required");
+  }
+  const wsTok = extractWorkspaceToken(req);
+  const result = await tools.executePendingAction(actionId, confirm, false, wsTok);
+  res.json(result);
+}));
+
+function extractWorkspaceToken(req: Request): string | null {
+  const hdr = String(req.headers["x-workspace-token"] || "").trim();
+  if (hdr) return hdr;
+  return getActiveWorkspaceToken();
+}
+
+// Phase 5: Google Workspace Config & Client-Side OAuth Token Proxy Endpoints
+app.get("/api/workspace/config", (_req: Request, res: Response) => {
+  const cfg = getPublicFirebaseWorkspaceConfig();
+  if (!cfg) {
+    res.status(404).json({ detail: "Workspace OAuth configuration not found." });
     return;
+  }
+  res.json(cfg);
+});
+
+app.get("/api/workspace/calendar", requireAuth, asyncHandler(async (req: Request, res: Response) => {
+  const tok = extractWorkspaceToken(req);
+  const days = Number(req.query.days || 7);
+  const q = req.query.q ? String(req.query.q) : undefined;
+  const out = await workspaceService.listCalendarEvents(tok, { daysAhead: days, query: q, maxResults: 15 });
+  res.json(out);
+}));
+
+app.post("/api/workspace/calendar", requireAuth, asyncHandler(async (req: Request, res: Response) => {
+  const tok = extractWorkspaceToken(req);
+  const confirmed = Boolean(req.body?.confirmed);
+  const summary = String(req.body?.summary || "").trim();
+  const startIso = String(req.body?.start_iso || "").trim();
+  const endIso = String(req.body?.end_iso || "").trim();
+  if (!summary || !startIso) {
+    throw new ValidationError("Event summary and start_iso are required.");
+  }
+  if (!confirmed) {
+    res.status(409).json({
+      status: "confirmation_required",
+      detail: `Confirm creation of '${summary}' before writing to Google Calendar.`,
+    });
+    return;
+  }
+  const endComputed = endIso || new Date(new Date(startIso).getTime() + 60 * 60_000).toISOString();
+  const out = await workspaceService.executeCreateCalendarEvent(
+    tok,
+    {
+      summary,
+      start_iso: startIso,
+      end_iso: endComputed,
+      description: req.body?.description ? String(req.body.description) : undefined,
+      location: req.body?.location ? String(req.body.location) : undefined,
+    },
+    true
+  );
+  res.json(out);
+}));
+
+app.delete("/api/workspace/calendar/:eventId", requireAuth, asyncHandler(async (req: Request, res: Response) => {
+  const tok = extractWorkspaceToken(req);
+  const confirmed = String(req.query.confirmed || req.body?.confirmed || "") === "true" || req.body?.confirmed === true;
+  if (!confirmed) {
+    res.status(409).json({
+      status: "confirmation_required",
+      detail: "Explicit confirmation is required before deleting a Google Calendar event.",
+    });
+    return;
+  }
+  const out = await workspaceService.executeDeleteCalendarEvent(tok, String(req.params.eventId || ""), true);
+  res.json(out);
+}));
+
+app.get("/api/workspace/gmail", requireAuth, asyncHandler(async (req: Request, res: Response) => {
+  const tok = extractWorkspaceToken(req);
+  const q = req.query.q ? String(req.query.q) : undefined;
+  const maxResults = Number(req.query.max || 6);
+  const out = await workspaceService.listAndSummarizeGmail(tok, { query: q, maxResults, summarize: true });
+  res.json(out);
+}));
+
+app.get("/api/workspace/drive", requireAuth, asyncHandler(async (req: Request, res: Response) => {
+  const tok = extractWorkspaceToken(req);
+  const q = req.query.q ? String(req.query.q) : undefined;
+  const fileId = req.query.fileId ? String(req.query.fileId) : undefined;
+  const out = await workspaceService.searchDriveFiles(tok, { query: q, fileIdToRead: fileId, maxResults: 12 });
+  res.json(out);
+}));
+
+// Phase 5: Proactive Watchers / Monitors, Insights, Briefing & Multi-Step Agent Planner
+app.get("/api/monitors", requireAuth, (_req: Request, res: Response) => {
+  res.json({ monitors: memory.listMonitors() });
+});
+
+app.post("/api/monitors", requireAuth, asyncHandler(async (req: Request, res: Response) => {
+  const target = String(req.body?.target || "").trim();
+  const label = String(req.body?.label || target).trim();
+  const kindRaw = String(req.body?.kind || "news").toLowerCase();
+  const kind: "url" | "news" | "weather" | "schedule" =
+    kindRaw === "url" || kindRaw === "weather" || kindRaw === "schedule" ? kindRaw : "news";
+  if (!target) {
+    throw new ValidationError("Monitor target is required.");
+  }
+  const created = memory.addMonitor({
+    label,
+    kind,
+    target,
+    condition: req.body?.condition ? String(req.body.condition) : "",
+    interval_mins: req.body?.interval_mins ? Number(req.body.interval_mins) : 30,
+  });
+  const checked = await proactiveEngine.checkMonitorRule(created.id);
+  res.json({ ...checked, monitors: memory.listMonitors() });
+}));
+
+app.post("/api/monitors/:id/check", requireAuth, asyncHandler(async (req: Request, res: Response) => {
+  const id = Number(req.params.id);
+  const result = await proactiveEngine.checkMonitorRule(id);
+  res.json({ ...result, monitors: memory.listMonitors() });
+}));
+
+app.delete("/api/monitors/:id", requireAuth, (req: Request, res: Response) => {
+  const deleted = memory.deleteMonitor(Number(req.params.id));
+  res.json({ deleted, monitors: memory.listMonitors() });
+});
+
+app.get("/api/proactive/insights", requireAuth, (_req: Request, res: Response) => {
+  res.json({
+    patterns: memory.analyzeUserPatterns(),
+    monitors: memory.listMonitors(),
+    agent_plans: memory.listAgentPlanRuns(8),
+  });
+});
+
+app.post("/api/proactive/briefing", requireAuth, aiRateLimiter, asyncHandler(async (req: Request, res: Response) => {
+  const wsTok = extractWorkspaceToken(req);
+  const brief = await proactiveEngine.generateProactiveBriefing({
+    city: req.body?.city ? String(req.body.city) : undefined,
+    newsTopic: req.body?.news_topic ? String(req.body.news_topic) : undefined,
+    workspaceToken: wsTok,
+  });
+  const tts = req.body?.tts !== false ? await voice.generateTtsAudio(brief.message, req.body?.language || "en") : null;
+  res.json({
+    ...brief,
+    audio_base64: tts ? tts.audio.toString("base64") : null,
+    audio_mime: tts?.mimeType || null,
+  });
+}));
+
+app.get("/api/agent/plans", requireAuth, (_req: Request, res: Response) => {
+  res.json({ plans: memory.listAgentPlanRuns(12) });
+});
+
+app.post("/api/agent/plan", requireAuth, aiRateLimiter, asyncHandler(async (req: Request, res: Response) => {
+  const goal = String(req.body?.goal || "").trim();
+  if (!goal) {
+    throw new ValidationError("A goal description is required for multi-step planning.");
   }
   const ua = String(req.headers["user-agent"] || "");
   const isMobile = /android|iphone|ipad|ipod|mobile/i.test(ua);
+  const wsTok = extractWorkspaceToken(req);
+  const result = await runAgentPlan(goal, { isMobile, workspaceToken: wsTok });
+  const tts = req.body?.tts !== false && result.message ? await voice.generateTtsAudio(result.message, "en") : null;
+  res.json({
+    ...result,
+    audio_base64: tts ? tts.audio.toString("base64") : null,
+    audio_mime: tts?.mimeType || null,
+  });
+}));
+
+app.post("/api/chat", requireAuth, aiRateLimiter, asyncHandler(async (req: Request, res: Response) => {
+  const userMsg = String(req.body?.message || "").trim();
+  if (!userMsg) {
+    throw new ValidationError("Empty message");
+  }
+  const ua = String(req.headers["user-agent"] || "");
+  const isMobile = /android|iphone|ipad|ipod|mobile/i.test(ua);
+  const wsTok = extractWorkspaceToken(req);
   manager.setState("thinking");
-  const { reply, sentiment } = await jarvisAI.process(userMsg, { isMobile });
+  const { reply, sentiment } = await jarvisAI.process(userMsg, { isMobile, workspaceToken: wsTok });
   manager.setState("speaking", sentiment, reply);
   const tts = await voice.generateTtsAudio(reply, req.body?.language || "en");
   const audioBase64 = tts ? tts.audio.toString("base64") : null;
   manager.setState("idle");
   res.json({ reply, sentiment, audio_base64: audioBase64, audio_mime: tts?.mimeType || null });
-});
+}));
 
-// ------------------------------------------------------------------ WebSocket + Reminder Loop
+app.use("/api", globalErrorHandler);
+
+// ------------------------------------------------------------------ WebSocket + Live Voice + Desktop Agent + Reminder Loop
 const httpServer = http.createServer(app);
-const wss = new WebSocketServer({ server: httpServer, path: "/ws" });
+const wss = new WebSocketServer({ noServer: true });
+const wssLive = new WebSocketServer({ noServer: true });
+const wssAgent = new WebSocketServer({ noServer: true });
+
+httpServer.on("upgrade", (req, socket, head) => {
+  const pathname = new URL(req.url || "/", "http://localhost").pathname;
+  if (pathname === "/ws") {
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      wss.emit("connection", ws, req);
+    });
+  } else if (pathname === "/ws/live") {
+    wssLive.handleUpgrade(req, socket, head, (ws) => {
+      wssLive.emit("connection", ws, req);
+    });
+  } else if (pathname === "/ws/agent") {
+    wssAgent.handleUpgrade(req, socket, head, (ws) => {
+      wssAgent.emit("connection", ws, req);
+    });
+  } else {
+    socket.destroy();
+  }
+});
 
 function parseCookiesHeader(cookieHeader?: string): Record<string, string> {
   const out: Record<string, string> = {};
@@ -585,7 +951,8 @@ async function processUserMessage(
   language: string | null,
   imageBase64: string | null,
   signal: AbortSignal,
-  isMobile: boolean
+  isMobile: boolean,
+  workspaceToken?: string | null
 ): Promise<void> {
   manager.setState("thinking", null, userText);
   memory.saveChatMessage("user", userText || "[camera image]");
@@ -595,7 +962,7 @@ async function processUserMessage(
   let firstChunkSent = false;
 
   try {
-    for await (const chunk of jarvisAI.processStream(userText, language, imageBase64, signal, { isMobile })) {
+    for await (const chunk of jarvisAI.processStream(userText, language, imageBase64, signal, { isMobile, workspaceToken })) {
       if (signal.aborted) break;
       const sent = (chunk.sentence || "").trim();
       if (!sent && !chunk.open_url && !chunk.native_url && !chunk.file_created) continue;
@@ -618,6 +985,8 @@ async function processUserMessage(
           sentiment,
           action,
           active_key: chunk.active_key || null,
+          extracted_text: chunk.extracted_text || null,
+          vision_mode: chunk.vision_mode || null,
           open_url: chunk.open_url || null,
           native_url: chunk.native_url || null,
           file_created: chunk.file_created || null,
@@ -641,6 +1010,8 @@ async function processUserMessage(
             sentiment,
             action,
             active_key: chunk.active_key || null,
+            extracted_text: idx === 0 ? chunk.extracted_text || null : null,
+            vision_mode: idx === 0 ? chunk.vision_mode || null : null,
             open_url: idx === 0 ? chunk.open_url || null : null,
             native_url: idx === 0 ? chunk.native_url || null : null,
             file_created: idx === 0 ? chunk.file_created || null : null,
@@ -656,6 +1027,8 @@ async function processUserMessage(
           sentiment,
           action,
           active_key: chunk.active_key || null,
+          extracted_text: chunk.extracted_text || null,
+          vision_mode: chunk.vision_mode || null,
           open_url: chunk.open_url || null,
           native_url: chunk.native_url || null,
           file_created: chunk.file_created || null,
@@ -699,6 +1072,8 @@ wss.on("connection", (ws: WebSocket, req: http.IncomingMessage) => {
   }
 
   manager.connect(ws);
+  const sessionId = crypto.randomUUID();
+  let wsWorkspaceToken: string | null = null;
   let activeAbort: AbortController | null = null;
 
   ws.on("message", async (rawData) => {
@@ -712,7 +1087,24 @@ wss.on("connection", (ws: WebSocket, req: http.IncomingMessage) => {
 
     const msgType = payload.type || "user_message";
 
+    if (msgType === "set_workspace_token") {
+      wsWorkspaceToken = typeof payload.token === "string" && payload.token.trim() ? payload.token.trim() : null;
+      setSessionWorkspaceToken(sessionId, wsWorkspaceToken);
+      return;
+    }
+
     if (msgType === "user_message") {
+      const wsKey = String(req.socket.remoteAddress || "ws-client");
+      const rl = wsMessageLimiter.consume(wsKey);
+      if (!rl.allowed) {
+        manager.sendJson(ws, {
+          type: "response",
+          text: `Rate limit reached briefly, Sir. Please wait ${rl.retryAfterSec} seconds.`,
+          sentiment: "neutral",
+          action: "rate_limited",
+        });
+        return;
+      }
       const userText = String(payload.text || "").trim();
       const imageBase64 = payload.image_base64 || null;
       if (!userText && !imageBase64) return;
@@ -722,7 +1114,7 @@ wss.on("connection", (ws: WebSocket, req: http.IncomingMessage) => {
       const langVal = payload.language;
       const language = langVal === "en" || langVal === "ur" || langVal === "mix" ? langVal : null;
       const isMobile = typeof payload.is_mobile === "boolean" ? payload.is_mobile : uaMobile;
-      void processUserMessage(ws, userText, requestId, language, imageBase64, activeAbort.signal, isMobile);
+      void processUserMessage(ws, userText, requestId, language, imageBase64, activeAbort.signal, isMobile, wsWorkspaceToken);
     } else if (msgType === "start_call") {
       const callType = payload.call_type || "video";
       const announcement =
@@ -792,12 +1184,77 @@ wss.on("connection", (ws: WebSocket, req: http.IncomingMessage) => {
 
   ws.on("close", () => {
     if (activeAbort) activeAbort.abort();
+    clearSessionWorkspaceToken(sessionId);
     manager.disconnect(ws);
   });
 
   ws.on("error", () => {
     if (activeAbort) activeAbort.abort();
+    clearSessionWorkspaceToken(sessionId);
     manager.disconnect(ws);
+  });
+});
+
+wssLive.on("connection", (ws: WebSocket, req: http.IncomingMessage) => {
+  const urlObj = new URL(req.url || "/ws/live", "http://localhost");
+  const cookies = parseCookiesHeader(req.headers.cookie);
+  const tok = cookies.jarvis_auth || urlObj.searchParams.get("token");
+  const ua = String(req.headers["user-agent"] || "");
+  const uaMobile = /android|iphone|ipad|ipod|mobile/i.test(ua);
+
+  if (!verifyAuthToken(tok)) {
+    ws.close(4401, "Unauthorized");
+    return;
+  }
+
+  const langParam = urlObj.searchParams.get("language");
+  const language = langParam === "en" || langParam === "ur" || langParam === "mix" ? langParam : null;
+  const isMobile = urlObj.searchParams.get("mobile") === "1" || uaMobile;
+
+  const liveSession = new LiveVoiceSessionManager(ws, {
+    language,
+    isMobile,
+  });
+
+  void liveSession.connect();
+
+  ws.on("message", (rawData) => {
+    liveSession.handleBrowserMessage(rawData.toString("utf-8"));
+  });
+
+  ws.on("close", () => {
+    liveSession.close();
+  });
+
+  ws.on("error", () => {
+    liveSession.close();
+  });
+});
+
+wssAgent.on("connection", (ws: WebSocket, req: http.IncomingMessage) => {
+  const urlObj = new URL(req.url || "/ws/agent", "http://localhost");
+  const authHdr = String(req.headers.authorization || "");
+  const headerTok = authHdr.startsWith("Bearer ") ? authHdr.slice(7).trim() : "";
+  const queryTok = urlObj.searchParams.get("token") || "";
+  const token = headerTok || queryTok;
+
+  if (!desktopAgentHub.verifyAgentToken(token)) {
+    ws.close(4401, "Unauthorized Desktop Agent token");
+    return;
+  }
+
+  desktopAgentHub.attachAgent(ws);
+
+  ws.on("message", (rawData) => {
+    desktopAgentHub.handleAgentMessage(ws, rawData.toString("utf-8"));
+  });
+
+  ws.on("close", () => {
+    desktopAgentHub.detachAgent(ws);
+  });
+
+  ws.on("error", () => {
+    desktopAgentHub.detachAgent(ws);
   });
 });
 
@@ -828,13 +1285,45 @@ setInterval(async () => {
       memory.markTodoReminded(item.id, item.recurrence || "once", item.due_time);
       await announceReminder(`Sir, it is time for your scheduled task: ${item.task}.`, "joy");
     }
-    // Gentle autonomous world discovery tick
+    // Gentle autonomous world discovery tick + Phase 5 proactive monitors/briefing/nudges
     void virtualLife.maybeAutonomousTick();
+    void proactiveEngine.tick(manager.activeConnections.size);
   } catch (err) {
     memory.logIssue("scheduler_error", "reminders", String(err));
   }
 }, 15_000);
 
-httpServer.listen(PORT, HOST, () => {
-  console.log(`JARVIS Node.js server listening on http://${HOST}:${PORT}`);
+async function startServer(): Promise<void> {
+  await db.init();
+  memory.hydrateFromDatabase();
+  virtualLife.hydrateFromDatabase();
+
+  httpServer.listen(PORT, HOST, () => {
+    logger.info("server", `JARVIS Node.js server listening on http://${HOST}:${PORT}`, {
+      dbMode: db.getMode(),
+      pgvector: db.hasPgVector(),
+      toolsRegistered: tools.toolRegistry.getAll().length,
+    });
+  });
+}
+
+process.on("unhandledRejection", (reason) => {
+  logger.error("process", "Unhandled promise rejection", {
+    error: reason instanceof Error ? reason.message : String(reason),
+  });
 });
+
+process.on("uncaughtException", (err) => {
+  logger.error("process", "Uncaught exception", { error: err.message });
+});
+
+const shutdown = async () => {
+  logger.info("server", "Shutting down gracefully...");
+  await db.close();
+  httpServer.close(() => process.exit(0));
+};
+
+process.on("SIGINT", () => void shutdown());
+process.on("SIGTERM", () => void shutdown());
+
+void startServer();
