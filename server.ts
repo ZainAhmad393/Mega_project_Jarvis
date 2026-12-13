@@ -1,4 +1,5 @@
 import http from "node:http";
+import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
 import crypto from "node:crypto";
@@ -13,6 +14,9 @@ import { db } from "./src/db/database.js";
 import { logger } from "./src/core/logger.js";
 import { asyncHandler, globalErrorHandler, ValidationError } from "./src/core/errors.js";
 import { rateLimitMiddleware, SlidingWindowLimiter } from "./src/core/rateLimiter.js";
+import { contextManager } from "./src/core/contextManager.js";
+import { getActiveTimezone, getGreetingByHour, getZonedParts } from "./src/core/time.js";
+import { normalizeLanguagePreference } from "./src/core/language.js";
 import { memory } from "./src/memory.js";
 import * as tools from "./src/tools.js";
 import * as voice from "./src/voiceService.js";
@@ -54,15 +58,29 @@ const AUTH_KEY = crypto
   .digest();
 const loginLimiter = new SlidingWindowLimiter({ windowMs: 60_000, max: 5, keyPrefix: "login" });
 
-const INTRO_GREETINGS = [
-  "Good day, Sir. Jarvis is online and ready. How may I assist you?",
-  "Hello, Sir. Jarvis at your service. What can I handle for you?",
-  "Jarvis online, Sir. All systems are operational.",
-  "Standing by for your command, Sir.",
-];
+function getTimeAwareGreeting(): string {
+  const loc = contextManager.getResolvedLocation();
+  const z = getZonedParts(loc.timezone);
+  const g = getGreetingByHour(z.hour);
+  const placeClause = loc.city !== "Unknown" ? ` in ${loc.city}` : "";
+  const variants = [
+    `${g}, Sir. Jarvis is online and ready${placeClause}. How may I assist you?`,
+    `${g}, Sir. It is ${z.localTime} ${z.tzAbbrev}${placeClause} — all systems are operational.`,
+    `${g}, Sir. Jarvis at your service. What can I handle for you?`,
+  ];
+  return variants[Math.floor(Math.random() * variants.length)];
+}
 
-function getRandomGreeting(): string {
-  return INTRO_GREETINGS[Math.floor(Math.random() * INTRO_GREETINGS.length)];
+function extractClientIp(req: http.IncomingMessage | Request): string | null {
+  const xff = req.headers["x-forwarded-for"];
+  if (typeof xff === "string" && xff.trim()) {
+    return xff.split(",")[0].trim();
+  }
+  const xri = req.headers["x-real-ip"];
+  if (typeof xri === "string" && xri.trim()) {
+    return xri.trim();
+  }
+  return req.socket?.remoteAddress || null;
 }
 
 function makeAuthToken(): string {
@@ -157,6 +175,14 @@ const manager = new ConnectionManager();
 virtualLife.onChange((snapshot) => {
   manager.broadcast({ type: "life_update", snapshot });
 });
+contextManager.onChange((location, debug) => {
+  manager.broadcast({
+    type: "context_update",
+    location,
+    debug,
+    virtual_life: virtualLife.getSnapshot(),
+  });
+});
 desktopAgentHub.onStatusChange(() => {
   manager.broadcast({
     type: "desktop_status",
@@ -169,7 +195,7 @@ proactiveEngine.onAlert(async (alert) => {
   let audioMime: string | null = null;
   if (alert.speak && manager.activeConnections.size > 0) {
     const pref = jarvisAI.getPreferredLanguage();
-    const tts = await voice.generateTtsAudio(alert.message, pref || "en");
+    const tts = await voice.generateTtsAudio(alert.message, pref === "auto" ? null : pref);
     if (tts) {
       audioB64 = tts.audio.toString("base64");
       audioMime = tts.mimeType;
@@ -178,8 +204,15 @@ proactiveEngine.onAlert(async (alert) => {
   manager.broadcast({
     type: "proactive_alert",
     alert,
+    title: alert.title,
+    text: alert.message,
     audio_base64: audioB64,
     audio_mime: audioMime,
+  });
+  manager.broadcast({
+    type: "alert_state",
+    active: true,
+    reason: alert.title || "Proactive Monitor Alert",
   });
 });
 onAgentPlanUpdate((plan) => {
@@ -314,12 +347,156 @@ function buildDashboardPayload(): Record<string, any> {
     whatsapp_cloud_configured: Boolean(process.env.WHATSAPP_ACCESS_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID),
     system_report_weekly: memory.getSystemReport("weekly"),
     system_report_monthly: memory.getSystemReport("monthly"),
+    user_mood: jarvisAI.getLastUserMood(),
     chat_history: memory.getRecentChatMessages(30),
+    location_context: contextManager.getResolvedLocation(),
+    time_debug: contextManager.getDebugInfo(),
   };
 }
 
 app.get("/api/dashboard", requireAuth, (_req: Request, res: Response) => {
   res.json(buildDashboardPayload());
+});
+
+app.get("/api/context", requireAuth, (_req: Request, res: Response) => {
+  res.json({
+    location: contextManager.getResolvedLocation(),
+    debug: contextManager.getDebugInfo(),
+  });
+});
+
+app.post(
+  "/api/context",
+  requireAuth,
+  asyncHandler(async (req: Request, res: Response) => {
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const clientIp = extractClientIp(req);
+    const location = await contextManager.updateClientContext({
+      timezone: typeof body.timezone === "string" ? body.timezone : null,
+      lat: body.lat ?? null,
+      lon: body.lon ?? null,
+      accuracy: body.accuracy ?? null,
+      city: typeof body.city === "string" ? body.city : null,
+      country: typeof body.country === "string" ? body.country : null,
+      utcOffsetMinutes: typeof body.utcOffsetMinutes === "number" ? body.utcOffsetMinutes : null,
+      locale: typeof body.locale === "string" ? body.locale : null,
+      permissionDenied: typeof body.permissionDenied === "boolean" ? body.permissionDenied : undefined,
+      permissionState:
+        body.permissionState === "granted" || body.permissionState === "denied" || body.permissionState === "prompt"
+          ? body.permissionState
+          : undefined,
+      clientIp,
+    });
+    res.json({
+      status: "ok",
+      location,
+      debug: contextManager.getDebugInfo(),
+      virtual_life: virtualLife.getSnapshot(),
+    });
+  })
+);
+
+app.post(
+  "/api/location/manual",
+  requireAuth,
+  asyncHandler(async (req: Request, res: Response) => {
+    const city = String(req.body?.city || "").trim();
+    if (!city) {
+      throw new ValidationError("City name is required.");
+    }
+    const location = await contextManager.setManualLocation(city);
+    res.json({
+      status: "ok",
+      location,
+      debug: contextManager.getDebugInfo(),
+      virtual_life: virtualLife.getSnapshot(),
+    });
+  })
+);
+
+app.delete(
+  "/api/location/manual",
+  requireAuth,
+  asyncHandler(async (req: Request, res: Response) => {
+    contextManager.clearManualLocation();
+    const clientIp = extractClientIp(req);
+    const location = await contextManager.updateClientContext({ clientIp });
+    res.json({
+      status: "ok",
+      location,
+      debug: contextManager.getDebugInfo(),
+      virtual_life: virtualLife.getSnapshot(),
+    });
+  })
+);
+
+// Phase 6: Real-Time HUD Telemetry, 10-min Cached Geo/Weather & Memory Vault CRUD
+app.get("/api/hud/telemetry", requireAuth, (_req: Request, res: Response) => {
+  const mem = process.memoryUsage();
+  const sysReport = memory.getSystemReport("weekly");
+  const keyStatus = keyManager.getPublicStatus();
+  const life = virtualLife.getSnapshot();
+  res.json({
+    rss_mb: Math.round(mem.rss / (1024 * 1024)),
+    heap_mb: Math.round(mem.heapUsed / (1024 * 1024)),
+    uptime_sec: Math.round(process.uptime()),
+    load_avg: Number((os.loadavg()[0] || 0).toFixed(2)),
+    cpu_count: os.cpus().length || 1,
+    free_mem_mb: Math.round(os.freemem() / (1024 * 1024)),
+    total_mem_mb: Math.round(os.totalmem() / (1024 * 1024)),
+    ws_clients: manager.activeConnections.size,
+    db_mode: db.getMode(),
+    pgvector: db.hasPgVector(),
+    tools_count: tools.toolRegistry.getAll().length,
+    desktop_agent_connected: desktopAgentHub.isConnected(),
+    desktop_agent_device: desktopAgentHub.getAgentInfo()?.deviceName || null,
+    user_mood: jarvisAI.getLastUserMood(),
+    jarvis_state: manager.currentState,
+    life_mood: life.mood,
+    unresolved_issues: Number(sysReport.unresolved_count || 0),
+    active_key: keyStatus.activeLabel || "None",
+    location_context: contextManager.getResolvedLocation(),
+    time_debug: contextManager.getDebugInfo(),
+  });
+});
+
+app.get(
+  "/api/hud/weather",
+  requireAuth,
+  asyncHandler(async (req: Request, res: Response) => {
+    const rawCity = String(req.query.city || "").trim();
+    const wx = await tools.getWeather(rawCity);
+    res.json({
+      ...wx,
+      location_context: contextManager.getResolvedLocation(),
+    });
+  })
+);
+
+app.get("/api/memories", requireAuth, (_req: Request, res: Response) => {
+  res.json({ memories: memory.recall() });
+});
+
+app.post("/api/memories", requireAuth, (req: Request, res: Response) => {
+  const key = String(req.body?.key || "").trim();
+  const value = String(req.body?.value || "").trim();
+  const category = String(req.body?.category || "personal").trim() || "personal";
+  if (!key || !value) {
+    res.status(400).json({ detail: "Both memory key and value are required." });
+    return;
+  }
+  const fact = memory.remember(key, value, category);
+  res.json({ status: "saved", fact, memories: memory.recall() });
+});
+
+app.delete("/api/memories/:key", requireAuth, (req: Request, res: Response) => {
+  const deleted = memory.forgetMemory(String(req.params.key || ""));
+  res.json({ deleted, memories: memory.recall() });
+});
+
+app.post("/api/memories/clear", requireAuth, (_req: Request, res: Response) => {
+  const cleared = memory.clearMemories();
+  res.json({ cleared, memories: [] });
 });
 
 app.get("/api/tools", requireAuth, (_req: Request, res: Response) => {
@@ -411,10 +588,13 @@ app.post("/api/files/excel", requireAuth, async (req: Request, res: Response) =>
     let rows: any = req.body?.rows;
 
     if (preset === "tasks") {
+      const z = getZonedParts(getActiveTimezone());
+      const loc = contextManager.getResolvedLocation();
+      const cityLabel = loc.city !== "Unknown" ? ` (${loc.city})` : "";
       filename = filename || "Jarvis_Schedule_Report";
       sheet_name = sheet_name || "Schedule";
-      title = title || "J.A.R.V.I.S Islamabad Schedule & Tasks Report";
-      headers = ["Status", "Task", "Due / Completed (PKT)", "Recurrence"];
+      title = title || `J.A.R.V.I.S Schedule & Tasks Report${cityLabel}`;
+      headers = ["Status", "Task", `Due / Completed (${z.tzAbbrev})`, "Recurrence"];
       const pend = memory.getTodos("pending").map((t) => [
         "Pending",
         t.task,
@@ -428,7 +608,7 @@ app.post("/api/files/excel", requireAuth, async (req: Request, res: Response) =>
         c.recurrence,
       ]);
       rows = [...pend, ...done];
-      if (!rows.length) rows = [["Info", "No scheduled tasks logged yet", "PKT", "once"]];
+      if (!rows.length) rows = [["Info", "No scheduled tasks logged yet", z.tzAbbrev, "once"]];
     } else if (preset === "contacts") {
       filename = filename || "Jarvis_Contacts_Directory";
       sheet_name = sheet_name || "Contacts";
@@ -476,13 +656,13 @@ app.post("/api/vision/analyze", requireAuth, aiRateLimiter, asyncHandler(async (
   const source = String(req.body?.source || "browser").toLowerCase();
   const mode = String(req.body?.mode || "auto").toLowerCase() as VisionMode;
   const prompt = String(req.body?.prompt || "What do you see in this image?").trim();
-  const language = req.body?.language === "ur" || req.body?.language === "mix" || req.body?.language === "en"
-    ? String(req.body.language)
-    : null;
+  const rawLang = req.body?.language;
+  const language = rawLang ? normalizeLanguagePreference(rawLang) : null;
+  const effectiveLang = language === "auto" ? null : language;
   const wantTts = req.body?.tts !== false;
 
   if (!imageBase64 && source === "pc_screenshot") {
-    const pcRes = await visionEngine.captureAndAnalyzePcScreen(prompt, mode, language);
+    const pcRes = await visionEngine.captureAndAnalyzePcScreen(prompt, mode, effectiveLang);
     if (pcRes.status === "agent_offline") {
       throw new ValidationError(pcRes.message);
     }
@@ -491,7 +671,7 @@ app.post("/api/vision/analyze", requireAuth, aiRateLimiter, asyncHandler(async (
     }
     memory.saveChatMessage("user", `[PC Screenshot] ${prompt}`);
     memory.saveChatMessage("assistant", pcRes.message);
-    const tts = wantTts ? await voice.generateTtsAudio(pcRes.message, language || "en") : null;
+    const tts = wantTts ? await voice.generateTtsAudio(pcRes.message, effectiveLang) : null;
     res.json({
       reply: pcRes.message,
       extracted_text: pcRes.extracted_text || null,
@@ -515,7 +695,7 @@ app.post("/api/vision/analyze", requireAuth, aiRateLimiter, asyncHandler(async (
       imageBase64,
       prompt,
       mode,
-      language,
+      language: effectiveLang,
     });
   } catch (err) {
     throw new ValidationError(err instanceof Error ? err.message : "Invalid image payload");
@@ -534,7 +714,7 @@ app.post("/api/vision/analyze", requireAuth, aiRateLimiter, asyncHandler(async (
   memory.saveChatMessage("assistant", result.reply);
   memory.logEpisode(`Vision (${result.detectedMode}): ${result.reply.slice(0, 120)}`, 1);
 
-  const tts = wantTts ? await voice.generateTtsAudio(result.reply, language || "en") : null;
+  const tts = wantTts ? await voice.generateTtsAudio(result.reply, effectiveLang) : null;
   res.json({
     reply: result.reply,
     extracted_text: result.extractedText || null,
@@ -557,7 +737,7 @@ app.post("/api/voice/note", requireAuth, aiRateLimiter, upload.single("file"), a
     throw new ValidationError("Empty voice note");
   }
   const langParam = String(req.query.language || "");
-  const langHint = langParam === "en" || langParam === "ur" ? langParam : null;
+  const langHint = langParam === "en" || langParam === "ur" || langParam === "roman" ? (langParam === "roman" ? "ur" : langParam) : null;
   const text = await voice.transcribeAudio(req.file.buffer, req.file.mimetype || "audio/webm", langHint);
   if (!text) {
     res.status(422).json({ detail: "Voice note could not be transcribed" });
@@ -896,12 +1076,13 @@ app.post("/api/chat", requireAuth, aiRateLimiter, asyncHandler(async (req: Reque
   const isMobile = /android|iphone|ipad|ipod|mobile/i.test(ua);
   const wsTok = extractWorkspaceToken(req);
   manager.setState("thinking");
-  const { reply, sentiment } = await jarvisAI.process(userMsg, { isMobile, workspaceToken: wsTok });
+  const reqLang = req.body?.language ? normalizeLanguagePreference(req.body.language) : undefined;
+  const { reply, sentiment, language: replyLang } = await jarvisAI.process(userMsg, { isMobile, workspaceToken: wsTok }, reqLang);
   manager.setState("speaking", sentiment, reply);
-  const tts = await voice.generateTtsAudio(reply, req.body?.language || "en");
+  const tts = await voice.generateTtsAudio(reply, replyLang);
   const audioBase64 = tts ? tts.audio.toString("base64") : null;
   manager.setState("idle");
-  res.json({ reply, sentiment, audio_base64: audioBase64, audio_mime: tts?.mimeType || null });
+  res.json({ reply, sentiment, language: replyLang, audio_base64: audioBase64, audio_mime: tts?.mimeType || null });
 }));
 
 app.use("/api", globalErrorHandler);
@@ -962,7 +1143,9 @@ async function processUserMessage(
   let firstChunkSent = false;
 
   try {
-    for await (const chunk of jarvisAI.processStream(userText, language, imageBase64, signal, { isMobile, workspaceToken })) {
+    const stream = jarvisAI.processStream(userText, language, imageBase64, signal, { isMobile, workspaceToken });
+    manager.sendJson(ws, { type: "mood_update", mood: jarvisAI.getLastUserMood() });
+    for await (const chunk of stream) {
       if (signal.aborted) break;
       const sent = (chunk.sentence || "").trim();
       if (!sent && !chunk.open_url && !chunk.native_url && !chunk.file_created) continue;
@@ -985,6 +1168,7 @@ async function processUserMessage(
           sentiment,
           action,
           active_key: chunk.active_key || null,
+          language: chunk.language || null,
           extracted_text: chunk.extracted_text || null,
           vision_mode: chunk.vision_mode || null,
           open_url: chunk.open_url || null,
@@ -1009,6 +1193,7 @@ async function processUserMessage(
             audio_mime: seg.mimeType,
             sentiment,
             action,
+            language: chunk.language || null,
             active_key: chunk.active_key || null,
             extracted_text: idx === 0 ? chunk.extracted_text || null : null,
             vision_mode: idx === 0 ? chunk.vision_mode || null : null,
@@ -1026,6 +1211,7 @@ async function processUserMessage(
           is_first_sentence: isFirst,
           sentiment,
           action,
+          language: chunk.language || null,
           active_key: chunk.active_key || null,
           extracted_text: chunk.extracted_text || null,
           vision_mode: chunk.vision_mode || null,
@@ -1055,6 +1241,12 @@ async function processUserMessage(
     manager.currentState = "idle";
     if (!signal.aborted) {
       memory.logIssue("llm_stream_error", "server", String(err));
+      manager.sendJson(ws, {
+        type: "error",
+        request_id: requestId,
+        text: "Sorry Sir, something went wrong while processing that request.",
+        done: true,
+      });
     }
   }
 }
@@ -1073,8 +1265,15 @@ wss.on("connection", (ws: WebSocket, req: http.IncomingMessage) => {
 
   manager.connect(ws);
   const sessionId = crypto.randomUUID();
+  const clientIp = extractClientIp(req);
   let wsWorkspaceToken: string | null = null;
   let activeAbort: AbortController | null = null;
+
+  manager.sendJson(ws, {
+    type: "context_update",
+    location: contextManager.getResolvedLocation(),
+    debug: contextManager.getDebugInfo(),
+  });
 
   ws.on("message", async (rawData) => {
     const raw = rawData.toString("utf-8");
@@ -1090,6 +1289,31 @@ wss.on("connection", (ws: WebSocket, req: http.IncomingMessage) => {
     if (msgType === "set_workspace_token") {
       wsWorkspaceToken = typeof payload.token === "string" && payload.token.trim() ? payload.token.trim() : null;
       setSessionWorkspaceToken(sessionId, wsWorkspaceToken);
+      return;
+    }
+
+    if (msgType === "client_context") {
+      const location = await contextManager.updateClientContext({
+        timezone: typeof payload.timezone === "string" ? payload.timezone : null,
+        lat: payload.lat ?? null,
+        lon: payload.lon ?? null,
+        accuracy: payload.accuracy ?? null,
+        city: typeof payload.city === "string" ? payload.city : null,
+        country: typeof payload.country === "string" ? payload.country : null,
+        utcOffsetMinutes: typeof payload.utcOffsetMinutes === "number" ? payload.utcOffsetMinutes : null,
+        locale: typeof payload.locale === "string" ? payload.locale : null,
+        permissionDenied: typeof payload.permissionDenied === "boolean" ? payload.permissionDenied : undefined,
+        permissionState:
+          payload.permissionState === "granted" || payload.permissionState === "denied" || payload.permissionState === "prompt"
+            ? payload.permissionState
+            : undefined,
+        clientIp,
+      });
+      manager.sendJson(ws, {
+        type: "context_update",
+        location,
+        debug: contextManager.getDebugInfo(),
+      });
       return;
     }
 
@@ -1112,7 +1336,7 @@ wss.on("connection", (ws: WebSocket, req: http.IncomingMessage) => {
       activeAbort = new AbortController();
       const requestId = String(payload.request_id || "");
       const langVal = payload.language;
-      const language = langVal === "en" || langVal === "ur" || langVal === "mix" ? langVal : null;
+      const language = langVal !== undefined ? normalizeLanguagePreference(langVal) : null;
       const isMobile = typeof payload.is_mobile === "boolean" ? payload.is_mobile : uaMobile;
       void processUserMessage(ws, userText, requestId, language, imageBase64, activeAbort.signal, isMobile, wsWorkspaceToken);
     } else if (msgType === "start_call") {
@@ -1150,7 +1374,7 @@ wss.on("connection", (ws: WebSocket, req: http.IncomingMessage) => {
         activeAbort = null;
       }
       manager.currentState = "idle";
-      manager.sendJson(ws, { type: "state", state: "listening", sentiment: manager.currentSentiment, text: "Interrupted. Listening, Sir..." });
+      manager.sendJson(ws, { type: "state", state: "idle", sentiment: manager.currentSentiment, text: "" });
     } else if (msgType === "test_audio") {
       const testPhrase = "Audio system online, Sir. Male voice telemetry is optimal.";
       const tts = await voice.generateTtsAudio(testPhrase, "en");
@@ -1162,7 +1386,7 @@ wss.on("connection", (ws: WebSocket, req: http.IncomingMessage) => {
         sentiment: "joy",
       });
     } else if (msgType === "intro_greeting") {
-      let greeting = getRandomGreeting();
+      let greeting = getTimeAwareGreeting();
       const pendingCount = memory.getTodos("pending").length;
       if (pendingCount > 0) {
         greeting += ` You have ${pendingCount} pending ${pendingCount === 1 ? "task" : "tasks"} today.`;
@@ -1175,8 +1399,7 @@ wss.on("connection", (ws: WebSocket, req: http.IncomingMessage) => {
         action: "intro",
       });
     } else if (msgType === "set_language") {
-      const langVal = payload.language;
-      jarvisAI.setPreferredLanguage(langVal === "en" || langVal === "ur" || langVal === "mix" ? langVal : null);
+      jarvisAI.setPreferredLanguage(payload.language ?? "auto");
     } else if (msgType === "set_state") {
       manager.setState(payload.state || "idle", payload.sentiment);
     }
@@ -1208,8 +1431,13 @@ wssLive.on("connection", (ws: WebSocket, req: http.IncomingMessage) => {
   }
 
   const langParam = urlObj.searchParams.get("language");
-  const language = langParam === "en" || langParam === "ur" || langParam === "mix" ? langParam : null;
+  const language = langParam ? normalizeLanguagePreference(langParam) : "auto";
   const isMobile = urlObj.searchParams.get("mobile") === "1" || uaMobile;
+
+  const liveClientIp = extractClientIp(req);
+  if (liveClientIp) {
+    void contextManager.updateClientContext({ clientIp: liveClientIp });
+  }
 
   const liveSession = new LiveVoiceSessionManager(ws, {
     language,
@@ -1296,6 +1524,7 @@ setInterval(async () => {
 async function startServer(): Promise<void> {
   await db.init();
   memory.hydrateFromDatabase();
+  contextManager.hydrateFromMemory();
   virtualLife.hydrateFromDatabase();
 
   httpServer.listen(PORT, HOST, () => {

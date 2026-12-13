@@ -5,6 +5,12 @@ import {
   GEMINI_TRANSCRIBE_MODEL,
 } from "./geminiClient.js";
 import { keyManager } from "./keyManager.js";
+import {
+  containsUrduScript,
+  detectInputLanguage,
+  looksLikeRomanUrdu,
+  transliterateRomanUrduForTts,
+} from "./core/language.js";
 
 const URDU_ABBREVIATIONS: Record<string, string> = {
   email: "ای میل",
@@ -37,79 +43,6 @@ const URDU_ABBREVIATIONS: Record<string, string> = {
   ahmad: "احمد",
 };
 
-const ROMAN_TO_URDU_WORDS: Record<string, string> = {
-  assalamualaikum: "السلام علیکم",
-  salam: "سلام",
-  walaikum: "وعلیکم",
-  aap: "آپ",
-  kaise: "کیسے",
-  kese: "کیسے",
-  kaisa: "کیسا",
-  kaisi: "کیسی",
-  theek: "ٹھیک",
-  thk: "ٹھیک",
-  hoon: "ہوں",
-  hun: "ہوں",
-  hai: "ہے",
-  hei: "ہے",
-  hain: "ہیں",
-  mein: "میں",
-  mujhe: "مجھے",
-  mujy: "مجھے",
-  mera: "میرا",
-  meri: "میری",
-  mere: "میرے",
-  tum: "تم",
-  tumhara: "تمہارا",
-  hum: "ہم",
-  kya: "کیا",
-  kia: "کیا",
-  kyun: "کیوں",
-  kab: "کب",
-  kahan: "کہاں",
-  kaun: "کون",
-  koun: "کون",
-  haan: "ہاں",
-  nahi: "نہیں",
-  nahin: "نہیں",
-  acha: "اچھا",
-  accha: "اچھا",
-  bohat: "بہت",
-  bahut: "بہت",
-  bht: "بہت",
-  bhai: "بھائی",
-  yaar: "یار",
-  karo: "کرو",
-  kro: "کرو",
-  karna: "کرنا",
-  krna: "کرنا",
-  kardo: "کر دو",
-  krdo: "کر دو",
-  batao: "بتاؤ",
-  btao: "بتاؤ",
-  bolo: "بولو",
-  kaho: "کہو",
-  bhejo: "بھیجو",
-  likho: "لکھو",
-  kholo: "کھولو",
-  chahiye: "چاہیے",
-  madad: "مدد",
-  shukriya: "شکریہ",
-  baat: "بات",
-  abhi: "ابھی",
-  aur: "اور",
-  bhi: "بھی",
-  sab: "سب",
-  kuch: "کچھ",
-  yaad: "یاد",
-  waqt: "وقت",
-  mausam: "موسم",
-  raha: "رہا",
-  rahi: "رہی",
-  gaya: "گیا",
-  gayi: "گئی",
-};
-
 const WHISPER_HALLUCINATIONS = new Set([
   "transcribe accurately in english, urdu, or roman urdu for jarvis assistant.",
   "transcribe in english, urdu, or roman urdu.",
@@ -122,41 +55,17 @@ const WHISPER_HALLUCINATIONS = new Set([
   ".",
 ]);
 
-function isUrduChar(ch: string): boolean {
-  return /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/.test(ch);
-}
-
-function containsRomanUrdu(text: string): boolean {
-  const words = text.toLowerCase().match(/\b[a-z]+\b/g) || [];
-  if (!words.length) return false;
-  const hits = words.filter((w) => w in ROMAN_TO_URDU_WORDS).length;
-  return hits >= 2;
-}
-
-function transliterateRomanUrdu(text: string): string {
-  const allKeys = [...Object.keys(ROMAN_TO_URDU_WORDS), ...Object.keys(URDU_ABBREVIATIONS)].map((k) =>
-    k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-  );
-  const re = new RegExp(`\\b(${allKeys.join("|")})\\b`, "gi");
-  return text.replace(re, (m) => {
-    const lower = m.toLowerCase();
-    return ROMAN_TO_URDU_WORDS[lower] || URDU_ABBREVIATIONS[lower] || m;
-  });
+function transliterateForUrduTts(text: string): string {
+  // First convert Roman Urdu vocabulary into Urdu script for authentic Urdu TTS pronunciation
+  let out = transliterateRomanUrduForTts(text);
+  const abbrKeys = Object.keys(URDU_ABBREVIATIONS).map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const re = new RegExp(`\\b(${abbrKeys.join("|")})\\b`, "gi");
+  out = out.replace(re, (m) => URDU_ABBREVIATIONS[m.toLowerCase()] || m);
+  return out;
 }
 
 export function detectLanguage(text: string): string {
-  let urduChars = 0;
-  let latinChars = 0;
-  for (const c of text) {
-    if (isUrduChar(c)) urduChars++;
-    else if (/[A-Za-z]/.test(c)) latinChars++;
-  }
-  if (urduChars > 0 && latinChars > 0) {
-    return urduChars >= 3 && latinChars >= 6 ? "mix" : urduChars >= latinChars ? "ur" : "en";
-  }
-  if (urduChars > 0) return "ur";
-  if (containsRomanUrdu(text)) return "ur";
-  return "en";
+  return detectInputLanguage(text);
 }
 
 export function cleanForTts(text: string, language?: string | null): string {
@@ -167,10 +76,19 @@ export function cleanForTts(text: string, language?: string | null): string {
     .replace(/[\u2010-\u2015\-_*>#`~]+/g, " ")
     .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, "");
 
-  const hasUrdu = Array.from(cleaned).some(isUrduChar);
-  const lang = language || (hasUrdu || containsRomanUrdu(cleaned) ? "ur" : "en");
-  if (lang === "ur" || lang === "mix") {
-    cleaned = transliterateRomanUrdu(cleaned);
+  const hasUrdu = containsUrduScript(cleaned);
+  const hasRoman = looksLikeRomanUrdu(cleaned);
+  const normHint = (language || "").trim().toLowerCase();
+  const useUrduPhonetics =
+    hasUrdu ||
+    hasRoman ||
+    normHint === "ur" ||
+    normHint === "roman" ||
+    normHint === "mix" ||
+    normHint === "mixed";
+
+  if (useUrduPhonetics) {
+    cleaned = transliterateForUrduTts(cleaned);
   } else {
     cleaned = cleaned.replace(/\bzain ahmad\b/gi, "Zayn Ahmad");
   }
@@ -202,11 +120,22 @@ export async function generateTtsAudio(text: string, language?: string | null): 
   const cleanText = (text || "").trim();
   if (!cleanText) return null;
 
-  const detected =
-    language === "en" || language === "ur" || language === "mix"
-      ? language
-      : detectLanguage(cleanText);
-  const spoken = cleanForTts(cleanText, detected);
+  const normHint = (language || "").trim().toLowerCase();
+  const detectedFromText = detectLanguage(cleanText);
+  // Respect actual text language first so Roman Urdu / Urdu never gets English phonetics even if hint was stale
+  const useUrduVoice =
+    detectedFromText === "ur" ||
+    detectedFromText === "roman" ||
+    detectedFromText === "mixed" ||
+    containsUrduScript(cleanText) ||
+    looksLikeRomanUrdu(cleanText) ||
+    normHint === "ur" ||
+    normHint === "roman" ||
+    normHint === "mix" ||
+    normHint === "mixed";
+
+  const effectiveLang = useUrduVoice ? "ur" : "en";
+  const spoken = cleanForTts(cleanText, effectiveLang);
   if (!spoken) return null;
 
   // 1. Primary: Gemini 3.8 Flash Lite TTS using ready Gemini keys with fast 7.5s timeout
@@ -216,10 +145,9 @@ export async function generateTtsAudio(text: string, language?: string | null): 
     .filter((s) => s.provider === "gemini" && s.status === "ready")
     .slice(0, 4);
 
-  const style =
-    detected === "ur" || detected === "mix"
-      ? "Calm, warm, authoritative Pakistani male AI assistant speaking clear Urdu"
-      : "Calm, refined, authoritative British male AI assistant speaking clear English";
+  const style = useUrduVoice
+    ? "Calm, warm, authoritative Pakistani male AI assistant speaking natural Urdu with clear Pakistani pronunciation"
+    : "Calm, refined, authoritative British male AI assistant speaking clear English";
 
   for (const slot of geminiSlots) {
     const ttsAi = getGeminiTtsClientForKey(slot.apiKey);

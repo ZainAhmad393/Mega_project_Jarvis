@@ -39,6 +39,7 @@ import { workspaceCalendarPlugin } from "./plugins/workspaceCalendar.js";
 import { workspaceGmailPlugin } from "./plugins/workspaceGmail.js";
 import { workspaceDrivePlugin } from "./plugins/workspaceDrive.js";
 import { runAgentPlanPlugin } from "./plugins/runAgentPlan.js";
+import { setLocationPlugin } from "./plugins/setLocation.js";
 
 function mapSchemaType(t: string): Type {
   switch ((t || "").toLowerCase()) {
@@ -151,6 +152,7 @@ const DEFAULT_PLUGINS: ToolPlugin[] = [
   workspaceGmailPlugin,
   workspaceDrivePlugin,
   runAgentPlanPlugin,
+  setLocationPlugin,
 ];
 
 for (const plugin of DEFAULT_PLUGINS) {

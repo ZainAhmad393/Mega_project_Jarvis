@@ -1,57 +1,56 @@
 import nodemailer from "nodemailer";
-import { memory, localNow, getZonedParts, APP_TIMEZONE, MemoryFact } from "../memory.js";
+import { memory, parseStoredTimestamp } from "../memory.js";
+import {
+  formatIsoWithOffset,
+  getActiveTimezone,
+  getGreetingByHour,
+  getZonedParts,
+  parseWallTimeInZone,
+} from "../core/time.js";
+import { contextManager } from "../core/contextManager.js";
 import { musicLibrary } from "../musicLibrary.js";
 import { logger } from "../core/logger.js";
 import { desktopAgentHub } from "../desktopAgentHub.js";
 import { workspaceService } from "../workspaceService.js";
 
 // ------------------------------------------------------------------ helpers
-export function formatDueReadable(isoStr?: string | null): string {
+export function formatDueReadable(isoStr?: string | null, timeZone: string = getActiveTimezone()): string {
   if (!isoStr) return "No deadline";
-  const dt = new Date(String(isoStr));
-  if (Number.isNaN(dt.getTime())) return String(isoStr);
+  const dt = parseStoredTimestamp(String(isoStr), timeZone);
+  if (!dt) return String(isoStr);
 
-  const today = localNow();
-  const todayStr = `${today.getFullYear()}-${today.getMonth()}-${today.getDate()}`;
-  const dtStr = `${dt.getFullYear()}-${dt.getMonth()}-${dt.getDate()}`;
+  const now = new Date();
+  const zNow = getZonedParts(timeZone, now);
+  const zDue = getZonedParts(timeZone, dt);
+  const zTom = getZonedParts(timeZone, new Date(now.getTime() + 24 * 3600_000));
+  const zYest = getZonedParts(timeZone, new Date(now.getTime() - 24 * 3600_000));
 
-  const tom = new Date(today);
-  tom.setDate(tom.getDate() + 1);
-  const tomStr = `${tom.getFullYear()}-${tom.getMonth()}-${tom.getDate()}`;
+  const keyOf = (z: { year: number; month: number; day: number }) => `${z.year}-${z.month}-${z.day}`;
+  const dtKey = keyOf(zDue);
 
-  const yest = new Date(today);
-  yest.setDate(yest.getDate() - 1);
-  const yestStr = `${yest.getFullYear()}-${yest.getMonth()}-${yest.getDate()}`;
+  if (dtKey === keyOf(zNow)) return `Today at ${zDue.localTime}`;
+  if (dtKey === keyOf(zTom)) return `Tomorrow at ${zDue.localTime}`;
+  if (dtKey === keyOf(zYest)) return `Yesterday at ${zDue.localTime}`;
 
-  const hours24 = dt.getHours();
-  const mins = String(dt.getMinutes()).padStart(2, "0");
-  const ampm = hours24 >= 12 ? "PM" : "AM";
-  const hours12 = hours24 % 12 || 12;
-  const timePart = `${hours12}:${mins} ${ampm}`;
-
-  if (dtStr === todayStr) return `Today at ${timePart}`;
-  if (dtStr === tomStr) return `Tomorrow at ${timePart}`;
-  if (dtStr === yestStr) return `Yesterday at ${timePart}`;
-
-  const weekday = dt.toLocaleDateString("en-US", { weekday: "short" });
-  const month = dt.toLocaleDateString("en-US", { month: "short" });
-  const day = String(dt.getDate()).padStart(2, "0");
-  return `${weekday}, ${month} ${day} at ${timePart}`;
+  const month = new Intl.DateTimeFormat("en-US", { timeZone, month: "short" }).format(dt);
+  const weekday = new Intl.DateTimeFormat("en-US", { timeZone, weekday: "short" }).format(dt);
+  const day = String(zDue.day).padStart(2, "0");
+  return `${weekday}, ${month} ${day} at ${zDue.localTime}`;
 }
 
-export function parseDueTime(dueTime?: string | null): string | null {
+export function parseDueTime(dueTime?: string | null, timeZone: string = getActiveTimezone()): string | null {
   if (!dueTime || !String(dueTime).trim()) return null;
   let raw = String(dueTime).trim();
 
   if (/^\d{4}-\d{2}-\d{2}(T|\s)\d{2}:\d{2}/.test(raw)) {
-    const d = new Date(raw.replace(" ", "T"));
-    if (!Number.isNaN(d.getTime())) {
-      const pad = (n: number) => String(n).padStart(2, "0");
-      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    const dt = parseWallTimeInZone(raw.replace(" ", "T"), timeZone);
+    if (dt) {
+      return formatIsoWithOffset(dt, timeZone);
     }
   }
 
-  const now = localNow();
+  const now = new Date();
+  const zNow = getZonedParts(timeZone, now);
   const lower = raw.toLowerCase();
   let dayOffset = 0;
   if (lower.startsWith("tomorrow")) {
@@ -69,12 +68,22 @@ export function parseDueTime(dueTime?: string | null): string | null {
     if (mer === "pm" && h < 12) h += 12;
     if (mer === "am" && h === 12) h = 0;
     if (h >= 0 && h <= 23 && m >= 0 && m <= 59) {
-      const candidate = new Date(now.getFullYear(), now.getMonth(), now.getDate() + dayOffset, h, m, 0);
-      if (dayOffset === 0 && candidate <= now) {
-        candidate.setDate(candidate.getDate() + 1);
-      }
       const pad = (n: number) => String(n).padStart(2, "0");
-      return `${candidate.getFullYear()}-${pad(candidate.getMonth() + 1)}-${pad(candidate.getDate())}T${pad(candidate.getHours())}:${pad(candidate.getMinutes())}`;
+      const baseDate = new Date(now.getTime() + dayOffset * 24 * 3600_000);
+      const zTarget = getZonedParts(timeZone, baseDate);
+      const wallStr = `${zTarget.year}-${pad(zTarget.month)}-${pad(zTarget.day)}T${pad(h)}:${pad(m)}:00`;
+      let candidate = parseWallTimeInZone(wallStr, timeZone);
+      if (candidate && dayOffset === 0 && candidate <= now) {
+        const nextDay = new Date(baseDate.getTime() + 24 * 3600_000);
+        const zNext = getZonedParts(timeZone, nextDay);
+        candidate = parseWallTimeInZone(
+          `${zNext.year}-${pad(zNext.month)}-${pad(zNext.day)}T${pad(h)}:${pad(m)}:00`,
+          timeZone
+        );
+      }
+      if (candidate) {
+        return formatIsoWithOffset(candidate, timeZone);
+      }
     }
   }
   return null;
@@ -143,56 +152,25 @@ const WMO_WEATHER: Record<number, string> = {
 };
 
 export async function getWeather(city: string = ""): Promise<Record<string, any>> {
-  let targetCity = (city || "").trim();
-  if (!targetCity) {
-    const saved = memory.recall("home_city") as MemoryFact | null;
-    targetCity = saved ? saved.value : "Islamabad";
-  }
-
-  try {
-    const geoUrl = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(targetCity)}&count=1&language=en`;
-    const geoRes = await fetch(geoUrl, { signal: AbortSignal.timeout(4500) });
-    const geo = (await geoRes.json()) as any;
-    const results = geo?.results || [];
-    if (!results.length) {
-      return { status: "not_found", message: `I could not find weather data for ${targetCity}, Sir.` };
-    }
-
-    const loc = results[0];
-    const lat = loc.latitude;
-    const lon = loc.longitude;
-    const resolvedName = loc.name || targetCity;
-
-    const wxUrl =
-      `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
-      `&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code` +
-      `&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1`;
-    const wxRes = await fetch(wxUrl, { signal: AbortSignal.timeout(4500) });
-    const wx = (await wxRes.json()) as any;
-
-    const cur = wx?.current || {};
-    const daily = wx?.daily || {};
-    const temp = cur.temperature_2m;
-    const feels = cur.apparent_temperature;
-    const humidity = cur.relative_humidity_2m;
-    const cond = WMO_WEATHER[cur.weather_code ?? 0] || "clear";
-    const tMax = daily.temperature_2m_max?.[0];
-    const tMin = daily.temperature_2m_min?.[0];
-
-    let msg = `In ${resolvedName}, it is currently ${temp} degrees Celsius with ${cond}, feels like ${feels} degrees, humidity ${humidity} percent.`;
-    if (tMax !== undefined && tMin !== undefined) {
-      msg += ` Today's high is ${tMax} and low is ${tMin} degrees.`;
-    }
-    return { status: "success", city: resolvedName, temperature_c: temp, condition: cond, message: msg };
-  } catch (err) {
-    memory.logIssue("tool_error", "weather", `Open-Meteo failed: ${String(err)}`);
-    return { status: "error", message: "Weather service is temporarily unavailable, Sir." };
-  }
+  const snap = await contextManager.getWeatherForLocation(city);
+  return {
+    status: snap.status,
+    city: snap.city,
+    temperature_c: snap.temperature_c,
+    condition: snap.condition,
+    cached: Boolean(snap.cached),
+    message: snap.message,
+  };
 }
 
 export async function morningBriefing(city: string = ""): Promise<Record<string, any>> {
-  const z = getZonedParts(APP_TIMEZONE);
-  const nowStr = `${z.weekday}, ${z.localTime} Islamabad time`;
+  const loc = contextManager.getResolvedLocation();
+  const z = getZonedParts(loc.timezone);
+  const greeting = getGreetingByHour(z.hour);
+  const cityText = city.trim() || (loc.city !== "Unknown" ? loc.city : "");
+  const nowStr = cityText
+    ? `${z.weekday}, ${z.localTime} ${z.tzAbbrev} in ${cityText}`
+    : `${z.weekday}, ${z.localTime} ${z.tzAbbrev}`;
 
   const wx = await getWeather(city);
   const todos = memory.getTodos("pending");
@@ -206,7 +184,7 @@ export async function morningBriefing(city: string = ""): Promise<Record<string,
 
   return {
     status: "success",
-    message: `Good day, Sir. It is ${nowStr}. ${wx.message || ""} ${tasksText}`.replace(/\s{2,}/g, " "),
+    message: `${greeting}, Sir. It is ${nowStr}. ${wx.message || ""} ${tasksText}`.replace(/\s{2,}/g, " ").trim(),
   };
 }
 

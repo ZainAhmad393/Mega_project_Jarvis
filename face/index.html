@@ -6,12 +6,12 @@
   <meta name="theme-color" content="#050914">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <title>J.A.R.V.I.S — Enterprise 3D Command HUD</title>
+  <title>J.A.R.V.I.S — Stark Holographic Command HUD</title>
   <link rel="manifest" href="/face/manifest.json">
   <link rel="icon" type="image/jpeg" href="/favicon.jpg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=JetBrains+Mono:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
   <style>
     :root {
       --bg-deep: #040711;
@@ -19,8 +19,8 @@
       --surface-glass: rgba(9, 16, 36, 0.78);
       --surface-card: rgba(15, 25, 52, 0.76);
       --surface-solid: #0d152a;
-      --border-hairline: rgba(245, 194, 107, 0.2);
-      --border-glass: rgba(34, 211, 238, 0.24);
+      --border-hairline: rgba(245, 194, 107, 0.22);
+      --border-glass: rgba(34, 211, 238, 0.28);
       --accent-cyan: #22D3EE;
       --accent-violet: #8B5CF6;
       --accent-gold: #F5C26B;
@@ -29,15 +29,15 @@
       --accent-wa: #25D366;
       --text-primary: #F1F5F9;
       --text-muted: #94A3B8;
-      --blur-glass: 20px;
+      --blur-glass: 18px;
       --radius-md: 14px;
       --radius-lg: 20px;
       --radius-pill: 999px;
       --shadow-hud: 0 18px 45px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.08);
       --halo-color: #22D3EE;
       --halo-secondary: #8B5CF6;
-      --font-head: 'Space Grotesk', system-ui, sans-serif;
-      --font-body: 'Inter', system-ui, sans-serif;
+      --font-head: 'Chakra Petch', system-ui, sans-serif;
+      --font-body: 'Plus Jakarta Sans', system-ui, sans-serif;
       --font-mono: 'JetBrains Mono', monospace;
     }
 
@@ -61,6 +61,12 @@
     body[data-sentiment="fun"]     { --halo-color: #EC4899; --halo-secondary: #8B5CF6; }
     body[data-sentiment="sorrow"]  { --halo-color: #3B82F6; --halo-secondary: #8B5CF6; }
     body[data-sentiment="neutral"] { --halo-color: #22D3EE; --halo-secondary: #8B5CF6; }
+    body[data-mood="happy"]        { --halo-secondary: #F5C26B; }
+    body[data-mood="stressed"],
+    body[data-mood="tired"]        { --halo-color: #38BDF8; --halo-secondary: #6366F1; }
+    body[data-mood="angry"]        { --halo-color: #F59E0B; --halo-secondary: #EF4444; }
+    body[data-state="alert"]       { --halo-color: #EF4444 !important; --halo-secondary: #F59E0B !important; }
+    body[data-state="error"]       { --halo-color: #EF4444 !important; --halo-secondary: #F87171 !important; }
 
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
@@ -90,6 +96,37 @@
     .aurora-1 { top: -150px; left: -90px; background: var(--accent-cyan); }
     .aurora-2 { bottom: -170px; right: 20%; background: var(--accent-violet); animation-delay: -6s; }
     @keyframes auroraFloat { from { transform: translate3d(0,0,0) scale(1); } to { transform: translate3d(40px, 28px, 0) scale(1.08); } }
+
+    .hud-scanlines {
+      position: fixed; inset: 0; pointer-events: none; z-index: 4; opacity: 0.28;
+      background: repeating-linear-gradient(
+        to bottom,
+        rgba(34, 211, 238, 0.03) 0px,
+        rgba(34, 211, 238, 0.03) 1px,
+        transparent 1px,
+        transparent 4px
+      );
+    }
+    .hud-scanlines::after {
+      content: ""; position: absolute; left: 0; right: 0; top: -18%; height: 18%;
+      background: linear-gradient(to bottom, transparent, rgba(34, 211, 238, 0.08), transparent);
+      animation: hudSweep 7.5s linear infinite;
+    }
+    @keyframes hudSweep { 0% { transform: translateY(0); } 100% { transform: translateY(680%); } }
+
+    /* Automatic/Manual Lite Performance Mode for weak phones / software WebGL */
+    body[data-hud-fx="lite"] { --blur-glass: 0px; }
+    body[data-hud-fx="lite"] .aurora-orb,
+    body[data-hud-fx="lite"] .hud-scanlines { display: none !important; }
+    body[data-hud-fx="lite"] #top-bar,
+    body[data-hud-fx="lite"] .hud-widget,
+    body[data-hud-fx="lite"] #live-subtitle,
+    body[data-hud-fx="lite"] .sidebar,
+    body[data-hud-fx="lite"] #hud-deck,
+    body[data-hud-fx="lite"] #mobile-fab-wrap {
+      backdrop-filter: none !important; -webkit-backdrop-filter: none !important;
+      background: var(--surface-solid) !important;
+    }
 
     /* ======================== PIN AUTH OVERLAY ======================== */
     #auth-overlay {
@@ -256,8 +293,19 @@
     body[data-state="listening"] #halo-ring { animation: haloPulse 1.3s ease-in-out infinite; border-width: 2px; }
     body[data-state="speaking"] #halo-ring { animation: haloRipple 0.7s ease-in-out infinite alternate; }
     body[data-state="thinking"] #halo-ring::after { opacity: 0.9; border-top-color: var(--accent-cyan); animation: spinSlow 2s linear infinite; }
+    body[data-state="alert"] #halo-ring { animation: haloAlert 0.65s ease-in-out infinite alternate; border-width: 2px; }
+    body[data-state="error"] #halo-ring { animation: haloAlert 0.55s ease-in-out infinite alternate; border-width: 2px; border-color: rgba(239, 68, 68, 0.85); }
+    .arc-reactor-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+    .arc-ring-cw { transform-origin: 150px 150px; animation: spinSlow 20s linear infinite; }
+    .arc-ring-ccw { transform-origin: 150px 150px; animation: spinSlow 11s linear infinite reverse; }
+    .arc-core-pulse { transform-origin: 150px 150px; transform: scale(calc(1 + var(--voice-rms, 0) * 0.24)); transition: transform 0.08s linear; }
+    body[data-state="thinking"] .arc-ring-cw { animation-duration: 3.5s; }
+    body[data-state="speaking"] .arc-ring-ccw { animation-duration: 3s; }
+    body[data-state="alert"] .arc-ring-cw,
+    body[data-state="alert"] .arc-ring-ccw { animation-duration: 2.2s; }
     @keyframes haloBreathe { 0%,100% { transform: translate(-50%,-50%) scale(0.97); opacity: .78; } 50% { transform: translate(-50%,-50%) scale(1.03); opacity: 1; } }
     @keyframes haloPulse { 0%,100% { transform: translate(-50%,-50%) scale(0.96); } 50% { transform: translate(-50%,-50%) scale(1.06); } }
+    @keyframes haloAlert { from { transform: translate(-50%,-50%) scale(0.97); } to { transform: translate(-50%,-50%) scale(1.06); } }
     @keyframes haloRipple { from { transform: translate(-50%,-50%) scale(1); } to { transform: translate(-50%,-50%) scale(calc(1.03 + var(--voice-rms, 0) * 0.25)); } }
     @keyframes spinSlow { to { transform: rotate(360deg); } }
 
@@ -313,6 +361,7 @@
     .hud-btn.live-btn.active { background: linear-gradient(135deg, #0ea5e9, #10b981); border-color: #67e8f9; color: #fff; box-shadow: 0 0 14px rgba(16,185,129,0.35); }
     .hud-btn.danger { background: rgba(239,68,68,0.15); border-color: rgba(239,68,68,0.4); color: #fca5a5; }
     .hud-btn.danger:hover { background: var(--accent-red); color: #fff; }
+    .hud-btn.is-hidden { display: none !important; }
     .icon-only { padding: 5px 8px; min-width: 32px; justify-content: center; }
 
     select.lang-select {
@@ -334,6 +383,22 @@
     .hud-clock { font-family: var(--font-head); font-size: 20px; font-weight: 700; letter-spacing: 1px; color: var(--text-primary); line-height: 1; font-variant-numeric: tabular-nums; }
     .hud-date { font-family: var(--font-mono); font-size: 10px; color: var(--text-muted); text-transform: uppercase; }
     .hud-label { font-family: var(--font-mono); font-size: 9.5px; color: var(--accent-gold); letter-spacing: 1px; text-transform: uppercase; }
+    .loc-manual-chip {
+      display: none; align-items: center; gap: 6px; width: fit-content; max-width: 100%;
+      padding: 2px 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 9.5px;
+      background: rgba(245, 194, 107, 0.16); border: 1px solid rgba(245, 194, 107, 0.45); color: var(--accent-gold);
+    }
+    .loc-manual-chip button {
+      background: none; border: none; color: var(--accent-gold); cursor: pointer;
+      font-size: 11px; line-height: 1; padding: 0 2px; font-weight: 700;
+    }
+    .loc-enable-btn {
+      display: none; align-items: center; justify-content: center; gap: 4px;
+      padding: 4px 8px; border-radius: 8px; font-family: var(--font-mono); font-size: 9.5px;
+      background: rgba(34, 211, 238, 0.14); border: 1px solid rgba(34, 211, 238, 0.4);
+      color: var(--accent-cyan); cursor: pointer; transition: 0.15s ease;
+    }
+    .loc-enable-btn:hover { background: rgba(34, 211, 238, 0.25); }
     .kbd-row { font-family: var(--font-mono); font-size: 10px; color: var(--text-muted); }
     .kbd-row kbd { background: rgba(255,255,255,0.09); border: 1px solid rgba(255,255,255,0.18); border-radius: 5px; padding: 1px 5px; color: var(--accent-cyan); font-size: 9.5px; }
 
@@ -411,6 +476,25 @@
       font-size: 13.5px; line-height: 1.65; text-align: center; z-index: 90; unicode-bidi: plaintext;
       overflow-wrap: anywhere; box-shadow: var(--shadow-hud); transition: border-color 0.25s;
     }
+    #live-subtitle.hidden { display: none; }
+    #thinking-hud-pill {
+      display: none; position: absolute; bottom: 44px; left: 50%; transform: translateX(-50%);
+      z-index: 92; align-items: center; gap: 10px; padding: 7px 14px; border-radius: var(--radius-pill);
+      background: var(--surface-glass); backdrop-filter: blur(var(--blur-glass)); -webkit-backdrop-filter: blur(var(--blur-glass));
+      border: 1px solid rgba(245, 194, 107, 0.45); box-shadow: var(--shadow-hud);
+      font-family: var(--font-mono); font-size: 11.5px; color: var(--accent-gold); white-space: nowrap; max-width: calc(100% - 28px);
+    }
+    #thinking-hud-pill.slow { border-color: rgba(245, 158, 11, 0.78); box-shadow: 0 0 18px rgba(245, 158, 11, 0.28); }
+    .thinking-dots { display: inline-flex; align-items: center; gap: 4px; }
+    .thinking-dots span { width: 6px; height: 6px; border-radius: 50%; background: var(--accent-gold); animation: bounceDot 1s infinite; }
+    .thinking-dots span:nth-child(2) { animation-delay: 0.15s; }
+    .thinking-dots span:nth-child(3) { animation-delay: 0.3s; }
+    #thinking-stop-btn {
+      background: rgba(239, 68, 68, 0.18); border: 1px solid rgba(239, 68, 68, 0.48); color: #fca5a5;
+      border-radius: var(--radius-pill); padding: 2px 9px; font-family: var(--font-mono); font-size: 10px; font-weight: 700;
+      cursor: pointer; transition: background 0.15s, color 0.15s;
+    }
+    #thinking-stop-btn:hover { background: var(--accent-red); color: #fff; }
 
     /* ======================== RIGHT GLASS COMMAND HUB ======================== */
     .sidebar {
@@ -473,7 +557,15 @@
       border-bottom-left-radius: 4px;
     }
     .msg.system { align-self: center; font-family: var(--font-mono); font-size: 10.5px; color: var(--text-muted); background: rgba(255,255,255,0.05); border-radius: var(--radius-pill); padding: 5px 12px; }
-    .msg-meta { display: block; margin-top: 4px; font-family: var(--font-mono); font-size: 9.5px; opacity: 0.65; }
+    .msg-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 5px; }
+    .msg-meta { display: block; font-family: var(--font-mono); font-size: 9.5px; opacity: 0.65; }
+    .msg-actions { display: inline-flex; align-items: center; gap: 4px; opacity: 0.72; transition: opacity 0.15s; }
+    .msg.jarvis:hover .msg-actions, .msg-actions:focus-within { opacity: 1; }
+    .msg-act-btn {
+      background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.14); color: var(--text-muted);
+      border-radius: 6px; padding: 1px 6px; font-size: 10.5px; line-height: 1.35; cursor: pointer; transition: border-color 0.15s, color 0.15s, background 0.15s;
+    }
+    .msg-act-btn:hover { border-color: var(--accent-cyan); color: var(--accent-cyan); background: rgba(34, 211, 238, 0.12); }
     .link-card {
       display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; padding: 6px 10px;
       border-radius: 10px; background: rgba(34,211,238,0.12); border: 1px solid var(--border-glass);
@@ -732,6 +824,9 @@
         bottom: calc(136px + env(safe-area-inset-bottom)); width: calc(100% - 24px); max-width: 640px; max-height: 66px;
         font-size: 12.5px; padding: 8px 12px; line-height: 1.5;
       }
+      #thinking-hud-pill {
+        bottom: calc(136px + env(safe-area-inset-bottom));
+      }
       #action-banner { bottom: calc(210px + env(safe-area-inset-bottom)); }
       #webcam-box { width: 132px; height: 102px; bottom: calc(210px + env(safe-area-inset-bottom)); right: 10px; }
 
@@ -941,6 +1036,90 @@
     .plan-step.running { border-left: 3px solid var(--accent-cyan); }
     .plan-step.awaiting_confirmation { border-left: 3px solid #f59e0b; }
     .plan-step.error { border-left: 3px solid #ef4444; }
+
+    /* Phase 6: Boot Sequence Overlay, Tactical Iron Man HUD Deck, World Map & Memory Vault */
+    #jarvis-boot-overlay {
+      position: fixed; inset: 0; z-index: 1200;
+      background: radial-gradient(circle at 50% 44%, #081533 0%, #030610 82%);
+      display: none; flex-direction: column; align-items: center; justify-content: center; gap: 18px;
+      padding: 24px; transition: opacity 0.42s ease, transform 0.42s ease;
+    }
+    #jarvis-boot-overlay.active { display: flex; }
+    #jarvis-boot-overlay.closing { opacity: 0; transform: scale(1.03); pointer-events: none; }
+    .boot-core-ring {
+      width: 132px; height: 132px; border-radius: 50%;
+      border: 2px solid rgba(34, 211, 238, 0.55);
+      box-shadow: 0 0 42px rgba(34, 211, 238, 0.35), inset 0 0 24px rgba(245, 194, 107, 0.25);
+      display: flex; align-items: center; justify-content: center; position: relative;
+      animation: spinSlow 6s linear infinite;
+    }
+    .boot-core-inner {
+      width: 82px; height: 82px; border-radius: 50%;
+      border: 2px dashed var(--accent-gold);
+      display: flex; align-items: center; justify-content: center;
+      font-family: var(--font-head); font-size: 13px; font-weight: 700; color: var(--accent-cyan); letter-spacing: 2px;
+      animation: spinSlow 3.2s linear infinite reverse;
+    }
+    .boot-log-box {
+      width: min(360px, 100%); background: rgba(9, 16, 36, 0.85);
+      border: 1px solid var(--border-glass); border-radius: 14px; padding: 12px 14px;
+      display: flex; flex-direction: column; gap: 6px; font-family: var(--font-mono); font-size: 11px;
+    }
+    .boot-step-row { display: flex; justify-content: space-between; align-items: center; color: var(--text-muted); }
+    .boot-step-row.ok { color: #34d399; }
+
+    #hud-deck {
+      display: none; position: absolute; top: 68px; left: 16px; right: 16px; max-height: calc(100dvh - 150px);
+      z-index: 170; overflow-y: auto; border-radius: 18px; padding: 14px;
+      background: var(--surface-glass); backdrop-filter: blur(var(--blur-glass)); -webkit-backdrop-filter: blur(var(--blur-glass));
+      border: 1px solid var(--border-glass); box-shadow: 0 22px 60px rgba(0, 0, 0, 0.65);
+      flex-direction: column; gap: 12px; animation: fadeIn 0.2s ease;
+    }
+    #hud-deck.open { display: flex; }
+    .hud-deck-hdr {
+      display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;
+      padding-bottom: 10px; border-bottom: 1px solid var(--border-hairline);
+    }
+    .hud-deck-title { font-family: var(--font-head); font-size: 14px; font-weight: 700; letter-spacing: 1.4px; color: var(--accent-cyan); }
+    .hud-deck-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(235px, 1fr)); gap: 10px; }
+    .hud-panel {
+      background: var(--surface-card); border: 1px solid rgba(34, 211, 238, 0.2);
+      border-radius: 14px; padding: 11px 12px; display: flex; flex-direction: column; gap: 8px; min-width: 0;
+      position: relative;
+    }
+    .hud-panel::before {
+      content: ""; position: absolute; top: 0; left: 12px; right: 12px; height: 1px;
+      background: linear-gradient(90deg, transparent, rgba(245, 194, 107, 0.45), transparent);
+    }
+    .hud-panel-hdr { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+    .hud-panel-hdr h4 { font-family: var(--font-head); font-size: 11.5px; letter-spacing: 1px; color: var(--accent-gold); text-transform: uppercase; }
+    .hud-kv-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; font-family: var(--font-mono); font-size: 10.5px; font-variant-numeric: tabular-nums; }
+    .hud-kv { background: rgba(4, 7, 17, 0.45); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 9px; padding: 6px 8px; }
+    html[data-theme="light"] .hud-kv { background: rgba(255, 255, 255, 0.72); border-color: rgba(15, 23, 42, 0.1); }
+    .hud-kv span { display: block; font-size: 9px; color: var(--text-muted); text-transform: uppercase; }
+    .hud-kv b { font-size: 11.5px; color: var(--text-primary); }
+    .hud-map-svg { width: 100%; height: auto; display: block; border-radius: 10px; background: #040915; border: 1px solid rgba(34, 211, 238, 0.25); }
+    .map-city-node { cursor: pointer; }
+    .map-city-node:hover circle { stroke: #F5C26B; stroke-width: 2.2; }
+    .hud-city-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+    .hud-city-btn {
+      background: rgba(34, 211, 238, 0.09); border: 1px solid var(--border-glass); color: var(--text-primary);
+      border-radius: 8px; padding: 3px 7px; font-family: var(--font-mono); font-size: 9.5px; cursor: pointer;
+    }
+    .hud-city-btn.active { background: rgba(34, 211, 238, 0.25); border-color: var(--accent-cyan); color: #fff; font-weight: 700; }
+    .hud-stream-list { display: flex; flex-direction: column; gap: 5px; max-height: 155px; overflow-y: auto; }
+    .hud-stream-item {
+      background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 8px; padding: 6px 8px; font-size: 11px; line-height: 1.4;
+    }
+    .hud-mood-tag {
+      display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 999px;
+      font-family: var(--font-mono); font-size: 9.5px; font-weight: 700; text-transform: uppercase;
+      background: rgba(34, 211, 238, 0.14); border: 1px solid rgba(34, 211, 238, 0.35); color: var(--accent-cyan);
+    }
+    @media (max-width: 1023px) {
+      #hud-deck { top: 62px; left: 8px; right: 8px; max-height: calc(100dvh - 190px); padding: 11px; }
+    }
   </style>
 
   <script type="importmap">
@@ -954,8 +1133,25 @@
   }
   </script>
 </head>
-<body data-state="idle" data-sentiment="neutral">
+<body data-state="idle" data-sentiment="neutral" data-mood="neutral" data-hud-fx="full">
 <div class="hud-backdrop"><div class="aurora-orb aurora-1"></div><div class="aurora-orb aurora-2"></div></div>
+<div class="hud-scanlines" aria-hidden="true"></div>
+<div id="jarvis-boot-overlay" role="dialog" aria-label="JARVIS Boot Sequence">
+  <div class="boot-core-ring">
+    <div class="boot-core-inner">STARK</div>
+  </div>
+  <div style="text-align:center;">
+    <div style="font-family:var(--font-head);font-size:18px;font-weight:700;letter-spacing:2.5px;color:var(--accent-cyan);">J.A.R.V.I.S // MARK VII HUD</div>
+    <div style="font-family:var(--font-mono);font-size:10.5px;color:var(--accent-gold);margin-top:3px;">INITIALIZING HOLOGRAPHIC TELEMETRY</div>
+  </div>
+  <div class="boot-log-box" id="boot-log-box">
+    <div class="boot-step-row" data-boot-step="0"><span>[01] ARC REACTOR &amp; 3D MATRIX</span><span>SYNCING</span></div>
+    <div class="boot-step-row" data-boot-step="1"><span>[02] GEMINI KEY POOL &amp; RAG</span><span>SYNCING</span></div>
+    <div class="boot-step-row" data-boot-step="2"><span>[03] LIVE VOICE &amp; VISION BUS</span><span>SYNCING</span></div>
+    <div class="boot-step-row" data-boot-step="3"><span>[04] REGIONAL TIME &amp; TELEMETRY</span><span>SYNCING</span></div>
+  </div>
+  <button type="button" class="hud-btn" id="boot-skip-btn">Skip Sequence ⏭</button>
+</div>
 <div id="conn-banner" role="alert">Connection lost. Reconnecting to JARVIS core...</div>
 <div id="toast-container" aria-live="polite"></div>
 
@@ -1021,9 +1217,9 @@
       <button type="button" class="cmd-tile" data-cmd="proactive"><strong>🧠 Proactive &amp; Workspace</strong><span>Calendar, Gmail, Drive, Watchers &amp; Agent</span></button>
       <button type="button" class="cmd-tile" data-cmd="pc_agent"><strong>🖥️ Real PC Agent</strong><span>Control apps, files, shell &amp; screen</span></button>
       <button type="button" class="cmd-tile" data-cmd="whatsapp"><strong>💬 Open WhatsApp</strong><span>Mobile app or Chrome Web</span></button>
-      <button type="button" class="cmd-tile" data-cmd="briefing"><strong>☀️ Morning Briefing</strong><span>Islamabad PKT weather &amp; plan</span></button>
+      <button type="button" class="cmd-tile" data-cmd="briefing"><strong>☀️ Morning Briefing</strong><span>Local time, weather &amp; plan</span></button>
       <button type="button" class="cmd-tile" data-cmd="auto_skill"><strong>✨ Auto-Learn Skill</strong><span>Train Jarvis a new capability</span></button>
-      <button type="button" class="cmd-tile" data-cmd="office"><strong>💼 Home &amp; Office</strong><span>Inspect live Islamabad life</span></button>
+      <button type="button" class="cmd-tile" data-cmd="office"><strong>💼 Home &amp; Office</strong><span>Inspect Jarvis virtual life</span></button>
     </div>
     <span style="font-size:11px;color:var(--text-muted);font-family:var(--font-mono);">Shortcut: Ctrl+K Command • Ctrl+V Paste Screenshot • Voice: "What's on my screen?"</span>
   </div>
@@ -1177,7 +1373,7 @@
           <h4>🤖 AGENT PLAN → EXECUTE → VERIFY → REPORT</h4>
           <button type="button" class="small-btn" id="agent-preset-btn">Use Briefing Preset</button>
         </div>
-        <textarea id="agent-goal-input" rows="2" placeholder="Describe a multi-step goal (e.g. Check my pending tasks, inspect Islamabad weather, and summarize recent news)"></textarea>
+        <textarea id="agent-goal-input" rows="2" placeholder="Describe a multi-step goal (e.g. Check my pending tasks, inspect current weather, and summarize recent news)"></textarea>
         <button type="submit" class="small-btn green" id="agent-run-btn" style="justify-content:center;">🚀 Launch Autonomous Plan</button>
       </form>
       <div class="pro-section">
@@ -1273,17 +1469,19 @@
         <button id="btn-screen-share" class="hud-btn" title="Share screen/tab for live Gemini vision">🖥️ Share</button>
         <button id="btn-test-voice" class="hud-btn" title="Test Jarvis voice output">🔊 Test</button>
         <button id="btn-proactive-hub" class="hud-btn" title="Proactive Intelligence, Google Workspace & Agent Planner">🧠 Intel</button>
+        <button id="btn-hud-deck" class="hud-btn" title="Holographic HUD Telemetry, World Map & Stats (Alt+H)">📡 HUD</button>
         <button id="btn-cmd-launcher" class="hud-btn" title="Enterprise Command Launcher (Ctrl+K)">⚡ Cmd</button>
-        <button id="btn-interrupt" class="hud-btn danger" title="Barge-in / Stop Jarvis speaking">⏹ Stop</button>
+        <button id="btn-interrupt" class="hud-btn danger is-hidden" title="Cancel or Stop Jarvis">⏹ Stop</button>
       </div>
       <div class="bar-right desktop-only">
         <button id="btn-pc-agent" class="hud-btn" title="Local PC Desktop Agent status & controls">🖥️ PC: OFF</button>
         <button id="btn-key-select" class="hud-btn" title="Select active API key or auto-find a free working key">🔑 Auto</button>
+        <button id="btn-sfx-toggle" class="hud-btn icon-only" title="Toggle synthesized HUD UI sound effects" aria-label="Toggle UI Sound Effects">🔊</button>
         <select id="lang-mode" class="lang-select" title="Language Mode" aria-label="Language Mode">
           <option value="auto">AUTO</option>
           <option value="en">EN</option>
+          <option value="roman">Roman Urdu</option>
           <option value="ur">اردو</option>
-          <option value="mix">MIX</option>
         </select>
         <span class="vol-wrap">🔊<input type="range" id="volume-slider" min="0" max="1" step="0.05" value="1" title="Voice Volume" aria-label="Volume"></span>
         <button id="theme-toggle" class="hud-btn icon-only" title="Toggle Dark/Light Theme" aria-label="Toggle theme">☀️</button>
@@ -1292,15 +1490,166 @@
     </header>
 
     <!-- 3D Holographic Stage Elements -->
-    <div id="halo-ring" aria-hidden="true"></div>
+    <div id="halo-ring" aria-hidden="true">
+      <svg class="arc-reactor-svg" viewBox="0 0 300 300" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <radialGradient id="arcCoreGrad" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stop-color="#ffffff" stop-opacity="0.9"/>
+            <stop offset="40%" stop-color="#22D3EE" stop-opacity="0.65"/>
+            <stop offset="100%" stop-color="#22D3EE" stop-opacity="0"/>
+          </radialGradient>
+        </defs>
+        <g class="arc-ring-cw" stroke="#22D3EE" fill="none" opacity="0.55">
+          <circle cx="150" cy="150" r="134" stroke-width="1.2" stroke-dasharray="14 8 4 8"/>
+          <circle cx="150" cy="150" r="118" stroke-width="4" stroke-dasharray="22 14" stroke="#F5C26B" opacity="0.45"/>
+        </g>
+        <g class="arc-ring-ccw" stroke="#22D3EE" fill="none" opacity="0.72">
+          <circle cx="150" cy="150" r="96" stroke-width="2" stroke-dasharray="36 16 10 16"/>
+          <circle cx="150" cy="150" r="78" stroke-width="1.4" stroke-dasharray="6 10" stroke="#8B5CF6"/>
+        </g>
+        <g class="arc-core-pulse">
+          <circle cx="150" cy="150" r="52" fill="url(#arcCoreGrad)" opacity="0.32"/>
+          <circle cx="150" cy="150" r="34" fill="none" stroke="#67E8F9" stroke-width="1.5" opacity="0.7"/>
+        </g>
+      </svg>
+    </div>
     <div class="holo-floor" aria-hidden="true"></div>
     <div id="canvas-container"></div>
 
+    <!-- Collapsible Phase 6 Iron Man HUD Telemetry Deck -->
+    <section id="hud-deck" class="no-scrollbars" role="region" aria-label="Iron Man Telemetry HUD Deck">
+      <div class="hud-deck-hdr">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <span class="hud-deck-title">⚡ STARK TACTICAL TELEMETRY</span>
+          <span class="hud-mood-tag" id="hud-deck-mood">MOOD: NEUTRAL</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+          <button type="button" class="small-btn" id="hud-fx-cycle-btn">FX: AUTO</button>
+          <button type="button" class="small-btn" id="hud-sfx-btn">🔊 SFX: ON</button>
+          <button type="button" class="small-btn" id="hud-alert-toggle-btn">⚠️ Alert Test</button>
+          <button type="button" class="small-btn" id="hud-refresh-btn">🔄 Sync</button>
+          <button type="button" class="small-btn danger" id="hud-deck-close-btn">✕</button>
+        </div>
+      </div>
+
+      <div class="hud-deck-grid">
+        <!-- 1. System Stats -->
+        <div class="hud-panel">
+          <div class="hud-panel-hdr">
+            <h4>🖥️ Core System Stats</h4>
+            <span id="hud-fps-pill" style="font-family:var(--font-mono);font-size:10px;color:var(--accent-green);">60 FPS</span>
+          </div>
+          <div class="hud-kv-grid" id="hud-sys-grid">
+            <div class="hud-kv"><span>Server RSS</span><b id="hud-stat-rss">-- MB</b></div>
+            <div class="hud-kv"><span>CPU Load / Cores</span><b id="hud-stat-cpu">--</b></div>
+            <div class="hud-kv"><span>Database Mode</span><b id="hud-stat-db">--</b></div>
+            <div class="hud-kv"><span>Tools / Agent</span><b id="hud-stat-tools">--</b></div>
+            <div class="hud-kv"><span>Uptime</span><b id="hud-stat-uptime">--</b></div>
+            <div class="hud-kv"><span>Unresolved Issues</span><b id="hud-stat-issues">0</b></div>
+          </div>
+        </div>
+
+        <!-- 2. Interactive World Map -->
+        <div class="hud-panel">
+          <div class="hud-panel-hdr">
+            <h4>🌐 Global Sector Map</h4>
+            <span id="hud-map-coords" style="font-family:var(--font-mono);font-size:9.5px;color:var(--accent-cyan);">ISB 33.68°N 73.05°E</span>
+          </div>
+          <svg class="hud-map-svg" viewBox="0 0 360 150" xmlns="http://www.w3.org/2000/svg" aria-label="Interactive World Map">
+            <g stroke="rgba(34,211,238,0.12)" stroke-width="0.6">
+              <line x1="0" y1="38" x2="360" y2="38"/><line x1="0" y1="75" x2="360" y2="75"/><line x1="0" y1="112" x2="360" y2="112"/>
+              <line x1="60" y1="0" x2="60" y2="150"/><line x1="120" y1="0" x2="120" y2="150"/><line x1="180" y1="0" x2="180" y2="150"/>
+              <line x1="240" y1="0" x2="240" y2="150"/><line x1="300" y1="0" x2="300" y2="150"/>
+            </g>
+            <!-- Stylized Continental Silhouettes -->
+            <g fill="rgba(34,211,238,0.14)" stroke="rgba(34,211,238,0.42)" stroke-width="0.9">
+              <path d="M22,28 L88,24 L106,46 L84,68 L58,64 L40,52 Z"/>
+              <path d="M74,76 L104,80 L112,110 L92,136 L78,122 L70,96 Z"/>
+              <path d="M152,26 L204,24 L212,48 L178,52 L156,44 Z"/>
+              <path d="M156,56 L196,58 L208,92 L188,128 L166,116 L154,84 Z"/>
+              <path d="M206,30 L314,24 L328,58 L294,86 L252,88 L224,72 L208,54 Z"/>
+              <path d="M282,98 L326,98 L334,126 L296,132 L278,118 Z"/>
+            </g>
+            <line x1="252" y1="53" x2="177" y2="38" stroke="rgba(245,194,107,0.35)" stroke-dasharray="3 3" stroke-width="0.9"/>
+            <line x1="252" y1="53" x2="312" y2="48" stroke="rgba(34,211,238,0.35)" stroke-dasharray="3 3" stroke-width="0.9"/>
+            <g id="hud-map-nodes">
+              <g class="map-city-node" data-city="New York" data-coords="NYC 40.71°N 74.01°W"><circle cx="96" cy="46" r="4" fill="#22D3EE"/><text x="96" y="39" text-anchor="middle" font-size="6.5" fill="#cbd5e1" font-family="monospace">NYC</text></g>
+              <g class="map-city-node" data-city="London" data-coords="LDN 51.51°N 0.13°W"><circle cx="177" cy="38" r="4" fill="#22D3EE"/><text x="177" y="31" text-anchor="middle" font-size="6.5" fill="#cbd5e1" font-family="monospace">LDN</text></g>
+              <g class="map-city-node" data-city="Dubai" data-coords="DXB 25.20°N 55.27°E"><circle cx="228" cy="60" r="4" fill="#22D3EE"/><text x="228" y="72" text-anchor="middle" font-size="6.5" fill="#cbd5e1" font-family="monospace">DXB</text></g>
+              <g class="map-city-node" data-city="Islamabad" data-coords="ISB 33.68°N 73.05°E"><circle cx="252" cy="53" r="5.5" fill="#F5C26B" stroke="#fff" stroke-width="1"/><text x="252" y="44" text-anchor="middle" font-size="7" fill="#F5C26B" font-weight="700" font-family="monospace">ISB HQ</text></g>
+              <g class="map-city-node" data-city="Tokyo" data-coords="TYO 35.68°N 139.69°E"><circle cx="312" cy="48" r="4" fill="#22D3EE"/><text x="312" y="41" text-anchor="middle" font-size="6.5" fill="#cbd5e1" font-family="monospace">TYO</text></g>
+            </g>
+          </svg>
+          <div class="hud-city-chips">
+            <button type="button" class="hud-city-btn active" data-hud-city="">Auto (Local)</button>
+            <button type="button" class="hud-city-btn" data-hud-city="Islamabad">Islamabad</button>
+            <button type="button" class="hud-city-btn" data-hud-city="Karachi">Karachi</button>
+            <button type="button" class="hud-city-btn" data-hud-city="Lahore">Lahore</button>
+            <button type="button" class="hud-city-btn" data-hud-city="Dubai">Dubai</button>
+            <button type="button" class="hud-city-btn" data-hud-city="London">London</button>
+            <button type="button" class="hud-city-btn" data-hud-city="New York">New York</button>
+          </div>
+        </div>
+
+        <!-- 3. Live Weather & Tasks -->
+        <div class="hud-panel">
+          <div class="hud-panel-hdr">
+            <h4>🌤️ Live Weather &amp; Queue</h4>
+            <button type="button" class="small-btn" id="hud-wx-refresh-btn" style="padding:2px 7px;min-height:24px;font-size:10px;">Fetch</button>
+          </div>
+          <div id="hud-weather-box" style="font-size:11.5px;line-height:1.45;color:var(--text-primary);background:rgba(4,7,17,0.45);border-radius:10px;padding:8px 10px;border:1px solid rgba(255,255,255,0.08);">
+            Detecting local weather telemetry...
+          </div>
+          <div class="hud-panel-hdr" style="margin-top:2px;">
+            <h4>✅ Next Tasks</h4>
+            <button type="button" class="small-btn" id="hud-open-tasks-btn" style="padding:2px 7px;min-height:24px;font-size:10px;">Schedule ↗</button>
+          </div>
+          <div id="hud-tasks-mini" class="hud-stream-list" style="max-height:92px;"></div>
+        </div>
+
+        <!-- 4. API Key Health -->
+        <div class="hud-panel">
+          <div class="hud-panel-hdr">
+            <h4>🔑 API Key Pool Health</h4>
+            <button type="button" class="small-btn green" id="hud-key-probe-btn" style="padding:2px 7px;min-height:24px;font-size:10px;">Auto-Find</button>
+          </div>
+          <div id="hud-keys-health" class="hud-stream-list" style="max-height:155px;"></div>
+        </div>
+
+        <!-- 5. Thought Stream -->
+        <div class="hud-panel">
+          <div class="hud-panel-hdr">
+            <h4>🧠 Thought Stream</h4>
+            <span id="hud-life-room-lbl" style="font-family:var(--font-mono);font-size:9.5px;color:var(--accent-cyan);">TECH OFFICE</span>
+          </div>
+          <div id="hud-thought-stream" class="hud-stream-list"></div>
+        </div>
+
+        <!-- 6. Live Transcript -->
+        <div class="hud-panel">
+          <div class="hud-panel-hdr">
+            <h4>🎙️ Live Transcript Feed</h4>
+            <button type="button" class="small-btn" id="hud-transcript-clear-btn" style="padding:2px 7px;min-height:24px;font-size:10px;">Clear</button>
+          </div>
+          <div id="hud-transcript-list" class="hud-stream-list"></div>
+        </div>
+      </div>
+    </section>
+
     <!-- Left 3D HUD Telemetry + Live Audio Spectrum -->
-    <aside class="hud-widget hud-widget-left" aria-hidden="true">
-      <div class="hud-label">CORE TELEMETRY</div>
+    <aside class="hud-widget hud-widget-left" aria-label="Core Time and Location Telemetry">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+        <div class="hud-label">CORE TELEMETRY</div>
+        <span class="hud-mood-tag" id="hud-mood-pill" style="padding:1px 6px;font-size:8.5px;">NEUTRAL</span>
+      </div>
       <div class="hud-clock" id="hud-clock">00:00</div>
-      <div class="hud-date" id="hud-date">SYSTEM ACTIVE</div>
+      <div class="hud-date" id="hud-date">SYNCING TIMEZONE</div>
+      <div id="hud-mini-weather" style="font-family:var(--font-mono);font-size:9.5px;color:var(--accent-cyan);">❓ Unknown • --°C</div>
+      <div id="hud-manual-loc-chip" class="loc-manual-chip">
+        <span id="hud-manual-loc-text">Location: Auto</span>
+        <button type="button" id="hud-manual-loc-clear" title="Clear manual location override" aria-label="Clear manual location">✕</button>
+      </div>
+      <button type="button" id="hud-enable-loc-btn" class="loc-enable-btn">📍 Enable location</button>
       <div class="spectrum-bars" id="spectrum-bars">
         <span></span><span></span><span></span><span></span><span></span><span></span><span></span>
         <span></span><span></span><span></span><span></span><span></span><span></span><span></span>
@@ -1311,8 +1660,9 @@
     <aside class="hud-widget hud-widget-right" aria-hidden="true">
       <div class="hud-label">QUICK ACCESS</div>
       <div class="kbd-row"><kbd>Ctrl</kbd>+<kbd>Space</kbd> Command</div>
+      <div class="kbd-row"><kbd>Alt</kbd>+<kbd>H</kbd> HUD Deck</div>
       <div class="kbd-row"><kbd>Alt</kbd>+<kbd>W</kbd> WhatsApp</div>
-      <div class="kbd-row">Drag to Orbit 3D</div>
+      <div id="hud-perf-readout" style="font-family:var(--font-mono);font-size:9px;color:var(--accent-green);">60 FPS • FULL FX</div>
     </aside>
 
     <div id="more-popover" role="dialog" aria-label="Call and Audio Settings">
@@ -1326,11 +1676,15 @@
       </div>
       <div class="card-row">
         <button class="hud-btn" id="mob-test-voice" style="flex:1;justify-content:center;">🔊 Test Voice</button>
-        <button class="hud-btn danger" id="mob-stop-btn" style="flex:1;justify-content:center;">⏹ Stop</button>
+        <button class="hud-btn danger is-hidden" id="mob-stop-btn" style="flex:1;justify-content:center;">⏹ Stop</button>
       </div>
       <div class="card-row">
         <button class="hud-btn" id="mob-screen-share" style="flex:1;justify-content:center;">🖥️ Share Screen</button>
         <button class="hud-btn" id="mob-vision-btn" style="flex:1;justify-content:center;">👁️ Vision</button>
+      </div>
+      <div class="card-row">
+        <button class="hud-btn" id="mob-hud-deck" style="flex:1;justify-content:center;">📡 HUD Deck</button>
+        <button class="hud-btn" id="mob-sfx-toggle" style="flex:1;justify-content:center;">🔊 SFX: ON</button>
       </div>
       <div class="card-row">
         <button class="hud-btn" id="mob-key-select" style="flex:1;justify-content:center;">🔑 API Key: Auto</button>
@@ -1340,10 +1694,10 @@
       </div>
       <div class="card-row">
         <select id="mob-lang-mode" class="lang-select" style="flex:1;" aria-label="Mobile Language Mode">
-          <option value="auto">Lang: AUTO</option>
+          <option value="auto">Lang: Auto</option>
           <option value="en">English</option>
+          <option value="roman">Roman Urdu</option>
           <option value="ur">Urdu (اردو)</option>
-          <option value="mix">Mix (Urdu+EN)</option>
         </select>
         <button id="mob-theme-toggle" class="hud-btn icon-only" aria-label="Toggle theme">☀️</button>
       </div>
@@ -1372,7 +1726,12 @@
       </div>
     </div>
 
-    <div id="live-subtitle" class="no-scrollbars">Say "Hey Jarvis" once to activate hands-free chat, or press Ctrl+Space.</div>
+    <div id="live-subtitle" class="no-scrollbars hidden"></div>
+    <div id="thinking-hud-pill" aria-live="polite">
+      <span class="thinking-dots"><span></span><span></span><span></span></span>
+      <span id="thinking-hud-label">Thinking...</span>
+      <button type="button" id="thinking-stop-btn">⏹ Cancel</button>
+    </div>
 
     <div id="sys-strip">
       <span><i class="sys-dot" id="sys-online-dot"></i><span id="sys-online-lbl">ONLINE</span></span>
@@ -1587,7 +1946,10 @@
   let audioCtx = null, analyser = null, audioGainNode = null, audioSourceNode = null, fallbackAudioEl = null, isAudioInit = false;
   let mouthLevel = 0, mouthTarget = 0;
   let requestSeq = 0, latestReqId = '';
-  let activeJarvisBubble = null, activeSubtitleText = '';
+  let activeJarvisBubble = null, activeSubtitleText = '', lastPreviewSentence = '', activeLiveCaption = '';
+  let lastUserPromptText = '';
+  let hasFirstTokenForTurn = false;
+  let thinkingSlowTimer = null, thinkingTimeoutTimer = null, errorResetTimer = null;
   let pendingImageBase64 = null, historyLoaded = false;
   let authToken = localStorage.getItem('jarvis_token') || '', isAuthed = false;
 
@@ -1607,6 +1969,9 @@
   const statusDot = document.getElementById('status-dot');
   const statusText = document.getElementById('status-text');
   const liveSubtitle = document.getElementById('live-subtitle');
+  const thinkingHudPill = document.getElementById('thinking-hud-pill');
+  const thinkingHudLabel = document.getElementById('thinking-hud-label');
+  const thinkingStopBtn = document.getElementById('thinking-stop-btn');
   const chatMessages = document.getElementById('chat-messages');
   const typingIndicator = document.getElementById('typing-indicator');
   const userInput = document.getElementById('user-input');
@@ -1624,6 +1989,7 @@
   const btnScreenShare = document.getElementById('btn-screen-share');
   const mobScreenShare = document.getElementById('mob-screen-share');
   const btnInterrupt = document.getElementById('btn-interrupt');
+  const mobStopBtn = document.getElementById('mob-stop-btn');
   const btnKeySelect = document.getElementById('btn-key-select');
   const mobKeySelect = document.getElementById('mob-key-select');
   const keyModal = document.getElementById('key-modal');
@@ -1649,40 +2015,456 @@
   // Bidirectional status watchdog every 450ms:
   // - Never shows SPEAKING when silent
   // - Never shows IDLE while voice is playing
-  // - Never shows LISTENING when mic capture is inactive
+  // - Never overrides thinking/error/alert/entering transitions prematurely
   setInterval(() => {
     const audioActive = isActuallyAudioActive();
     const micCapturing = Boolean(isRecordingVoiceNote || vadSpeaking || liveVadActive || Date.now() < listeningHoldUntil);
 
     if (audioActive && currentState !== 'speaking') {
       setState('speaking');
-    } else if (currentState === 'speaking' && !audioActive) {
-      setState('idle');
-    } else if (micCapturing && !audioActive && currentState !== 'thinking' && currentState !== 'listening') {
+    } else if (currentState === 'speaking' && !audioActive && !isPreparingAudio) {
+      setState(micCapturing && activeCallType ? 'listening' : 'idle');
+    } else if (
+      micCapturing &&
+      !audioActive &&
+      currentState !== 'thinking' &&
+      currentState !== 'listening' &&
+      currentState !== 'error' &&
+      currentState !== 'alert' &&
+      currentState !== 'entering'
+    ) {
       setState('listening');
-    } else if (currentState === 'listening' && !micCapturing) {
+    } else if (currentState === 'listening' && !micCapturing && !activeCallType) {
       setState('idle');
     }
   }, 450);
 
-  const STATE_COLORS = { idle: '#10b981', listening: '#22D3EE', thinking: '#F5C26B', speaking: '#8B5CF6', entering: '#22D3EE' };
+  const STATE_COLORS = { idle: '#10b981', listening: '#22D3EE', thinking: '#F5C26B', speaking: '#8B5CF6', entering: '#22D3EE', alert: '#EF4444', error: '#EF4444' };
   const TAB_ORDER = ['chat', 'tasks', 'contacts', 'socials', 'memory'];
 
-  // Live HUD Clock locked strictly to Pakistan / Islamabad Time (Asia/Karachi PKT)
+  // Phase 6: Cinematic HUD FX, Synthesized Web Audio SFX, Mood & Telemetry State
+  let particleField = null;
+  let hudFxPref = localStorage.getItem('jarvis_hud_fx') || 'auto';
+  let hudFxEffective = 'full';
+  let sfxEnabled = localStorage.getItem('jarvis_hud_sfx') !== 'false';
+  let sfxAudioCtx = null;
+  let currentMood = 'neutral';
+  let activeHudCity = localStorage.getItem('jarvis_hud_city') || '';
+  let resolvedLocationCtx = null;
+  let lastTimeDebugInfo = null;
+  let browserGeoCoords = null;
+  let geoPermissionDenied = false;
+  let geoPermissionState = 'unknown';
+  let geoWatchId = null;
+  let lastBrowserTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  const liveTranscriptLog = [];
+  let memSearchQuery = '';
+  let memRagResults = null;
+  let memClearPending = false;
+  let fpsFrames = 0;
+  let fpsLastTs = performance.now();
+  let currentFps = 60;
+  let alertResetTimer = null;
+
+  function detectHardwareFxMode() {
+    try {
+      if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return 'lite';
+      if ((navigator.deviceMemory && navigator.deviceMemory <= 2) || (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4)) return 'lite';
+      const canvas = document.createElement('canvas');
+      const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
+      if (!gl) return 'lite';
+      const ext = gl.getExtension('WEBGL_debug_renderer_info');
+      if (ext) {
+        const rendererStr = String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || '');
+        if (/SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(rendererStr)) return 'lite';
+      }
+    } catch {}
+    return 'full';
+  }
+
+  function applyHudFxMode(pref = hudFxPref) {
+    hudFxPref = (pref === 'full' || pref === 'lite' || pref === 'auto') ? pref : 'auto';
+    localStorage.setItem('jarvis_hud_fx', hudFxPref);
+    hudFxEffective = hudFxPref === 'auto' ? detectHardwareFxMode() : hudFxPref;
+    document.body.dataset.hudFx = hudFxEffective;
+    if (renderer) {
+      renderer.setPixelRatio(hudFxEffective === 'lite' ? 1 : Math.min(window.devicePixelRatio, 2));
+    }
+    if (particleField) {
+      particleField.visible = true;
+    }
+    const fxBtn = document.getElementById('hud-fx-cycle-btn');
+    if (fxBtn) fxBtn.textContent = `FX: ${hudFxPref.toUpperCase()} (${hudFxEffective.toUpperCase()})`;
+    const perfEl = document.getElementById('hud-perf-readout');
+    if (perfEl) perfEl.textContent = `${currentFps} FPS • ${hudFxEffective.toUpperCase()} FX`;
+  }
+
+  function playHudSfx(kind = 'click') {
+    if (!sfxEnabled) return;
+    try {
+      if (!sfxAudioCtx) sfxAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (sfxAudioCtx.state === 'suspended') {
+        void sfxAudioCtx.resume().catch(() => {});
+        if (sfxAudioCtx.state !== 'running') return;
+      }
+      const now = sfxAudioCtx.currentTime;
+      const playTone = (freq, endFreq, dur, gainPeak, type = 'sine', delay = 0) => {
+        const osc = sfxAudioCtx.createOscillator();
+        const g = sfxAudioCtx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, now + delay);
+        osc.frequency.exponentialRampToValueAtTime(Math.max(40, endFreq), now + delay + dur);
+        g.gain.setValueAtTime(0.0001, now + delay);
+        g.gain.linearRampToValueAtTime(gainPeak, now + delay + 0.012);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + delay + dur);
+        osc.connect(g);
+        g.connect(sfxAudioCtx.destination);
+        osc.start(now + delay);
+        osc.stop(now + delay + dur + 0.02);
+      };
+      if (kind === 'boot') {
+        playTone(320, 640, 0.18, 0.035, 'triangle', 0);
+        playTone(640, 960, 0.22, 0.035, 'sine', 0.14);
+      } else if (kind === 'tab') {
+        playTone(540, 760, 0.075, 0.02, 'sine', 0);
+      } else if (kind === 'send') {
+        playTone(480, 880, 0.09, 0.024, 'triangle', 0);
+      } else if (kind === 'alert') {
+        playTone(740, 520, 0.14, 0.04, 'sawtooth', 0);
+        playTone(740, 520, 0.14, 0.04, 'sawtooth', 0.16);
+      } else {
+        playTone(660, 820, 0.055, 0.018, 'sine', 0);
+      }
+    } catch {}
+  }
+
+  function syncSfxButtons() {
+    const b1 = document.getElementById('btn-sfx-toggle');
+    const b2 = document.getElementById('mob-sfx-toggle');
+    const b3 = document.getElementById('hud-sfx-btn');
+    if (b1) { b1.textContent = sfxEnabled ? '🔊' : '🔇'; b1.classList.toggle('active', sfxEnabled); }
+    if (b2) { b2.textContent = sfxEnabled ? '🔊 SFX: ON' : '🔇 SFX: OFF'; b2.classList.toggle('active', sfxEnabled); }
+    if (b3) { b3.textContent = sfxEnabled ? '🔊 SFX: ON' : '🔇 SFX: OFF'; b3.classList.toggle('active', sfxEnabled); }
+  }
+
+  function setMood(mood = 'neutral') {
+    const allowed = ['neutral', 'tired', 'stressed', 'happy', 'angry', 'rushed'];
+    currentMood = allowed.includes(mood) ? mood : 'neutral';
+    document.body.dataset.mood = currentMood;
+    const pill = document.getElementById('hud-mood-pill');
+    const deckMood = document.getElementById('hud-deck-mood');
+    if (pill) pill.textContent = currentMood.toUpperCase();
+    if (deckMood) deckMood.textContent = `MOOD: ${currentMood.toUpperCase()}`;
+  }
+
+  function runBootSequence() {
+    const overlay = document.getElementById('jarvis-boot-overlay');
+    if (!overlay) return;
+    const skipBtn = document.getElementById('boot-skip-btn');
+    const dismiss = () => {
+      if (overlay.classList.contains('done')) return;
+      overlay.classList.add('done');
+      setTimeout(() => { overlay.style.display = 'none'; }, 460);
+    };
+    if (skipBtn) skipBtn.onclick = dismiss;
+    if (hudFxEffective === 'lite' || sessionStorage.getItem('jarvis_boot_shown') === '1') {
+      overlay.style.display = 'none';
+      return;
+    }
+    sessionStorage.setItem('jarvis_boot_shown', '1');
+    const rows = Array.from(document.querySelectorAll('[data-boot-step]'));
+    rows.forEach((row, idx) => {
+      setTimeout(() => {
+        row.classList.add('ok');
+        const st = row.querySelectorAll('span')[1];
+        if (st) st.textContent = 'ONLINE';
+      }, 220 * (idx + 1));
+    });
+    setTimeout(dismiss, 1280);
+  }
+
+  function recordLiveTranscript(role, text) {
+    const clean = String(text || '').trim();
+    if (!clean) return;
+    liveTranscriptLog.unshift({
+      role: role === 'user' ? 'YOU' : role === 'system' ? 'SYS' : 'JARVIS',
+      text: clean.slice(0, 220),
+      time: formatTimeNow(),
+    });
+    if (liveTranscriptLog.length > 24) liveTranscriptLog.length = 24;
+    renderHudTranscriptFeed();
+  }
+
+  function getActiveBrowserOrResolvedTz() {
+    return resolvedLocationCtx?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  }
+
+  function getTzDisplayMeta(tz) {
+    const safeTz = tz || 'UTC';
+    const now = new Date();
+    let abbrev = resolvedLocationCtx?.tzAbbrev || '';
+    if (!abbrev) {
+      try {
+        const parts = new Intl.DateTimeFormat('en-US', { timeZone: safeTz, timeZoneName: 'short' }).formatToParts(now);
+        const found = parts.find(p => p.type === 'timeZoneName')?.value || '';
+        abbrev = /^GMT[+-]/.test(found) && safeTz === 'Asia/Karachi' ? 'PKT' : found;
+      } catch {}
+    }
+    let offsetLabel = resolvedLocationCtx?.utcOffsetLabel || '';
+    if (!offsetLabel) {
+      try {
+        const parts = new Intl.DateTimeFormat('en-CA', {
+          timeZone: safeTz, year: 'numeric', month: '2-digit', day: '2-digit',
+          hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
+        }).formatToParts(now);
+        const get = (t) => Number(parts.find(p => p.type === t)?.value || 0);
+        const h = get('hour') === 24 ? 0 : get('hour');
+        const zonedMs = Date.UTC(get('year'), get('month') - 1, get('day'), h, get('minute'), get('second'));
+        const offsetMins = Math.round((zonedMs - Math.floor(now.getTime() / 1000) * 1000) / 60000);
+        const sign = offsetMins >= 0 ? '+' : '-';
+        const abs = Math.abs(offsetMins);
+        offsetLabel = `UTC${sign}${String(Math.floor(abs / 60)).padStart(2, '0')}:${String(abs % 60).padStart(2, '0')}`;
+      } catch {
+        offsetLabel = 'UTC';
+      }
+    }
+    return { abbrev: abbrev || offsetLabel, offsetLabel };
+  }
+
+  function getSourceBadgeIcon(source) {
+    switch (source) {
+      case 'gps': return '🛰️';
+      case 'ip': return '🌐';
+      case 'manual': return '📌';
+      case 'memory': return '💾';
+      case 'default': return '⚙️';
+      default: return '❓';
+    }
+  }
+
+  function applyResolvedContext(loc, debug = null, virtualLifeSnap = null) {
+    if (loc) {
+      resolvedLocationCtx = loc;
+    }
+    if (debug) {
+      lastTimeDebugInfo = debug;
+    }
+    if (virtualLifeSnap) {
+      if (!latestDash) latestDash = {};
+      latestDash.virtual_life = virtualLifeSnap;
+    }
+    if (loc) {
+      renderLocationTelemetry(loc);
+      updateHudClock();
+    }
+    if (activeTabName === 'memory' && activeMindSubtab === 'issues') {
+      renderMindPane();
+    }
+  }
+
+  function renderLocationTelemetry(loc) {
+    if (!loc) return;
+    const mini = document.getElementById('hud-mini-weather');
+    const chip = document.getElementById('hud-manual-loc-chip');
+    const chipTxt = document.getElementById('hud-manual-loc-text');
+    const enableBtn = document.getElementById('hud-enable-loc-btn');
+    const icon = getSourceBadgeIcon(loc.source);
+    const city = loc.city || 'Unknown';
+    const tempTxt = typeof loc.temperatureC === 'number' ? `${loc.temperatureC}°C` : '--°C';
+    if (mini) {
+      mini.textContent = `${icon} ${city} • ${tempTxt}`;
+      mini.title = `Source: ${String(loc.source || 'unknown').toUpperCase()} (${loc.timezone})`;
+    }
+    if (chip && chipTxt) {
+      if (loc.source === 'manual' && loc.manualCity) {
+        chip.style.display = 'inline-flex';
+        chipTxt.textContent = `Location: ${loc.manualCity} (manual)`;
+      } else {
+        chip.style.display = 'none';
+      }
+    }
+    if (enableBtn) {
+      const showEnable = (geoPermissionDenied || loc.permissionDenied) && loc.source !== 'manual';
+      enableBtn.style.display = showEnable ? 'inline-flex' : 'none';
+    }
+    const coordEl = document.getElementById('hud-map-coords');
+    if (coordEl && !activeHudCity && loc.city && loc.city !== 'Unknown') {
+      const latTxt = typeof loc.lat === 'number' ? `${loc.lat.toFixed(2)}°` : '';
+      const lonTxt = typeof loc.lon === 'number' ? `${loc.lon.toFixed(2)}°` : '';
+      coordEl.textContent = latTxt && lonTxt ? `${loc.city.toUpperCase()} ${latTxt} ${lonTxt}` : loc.city.toUpperCase();
+    }
+  }
+
+  function buildClientContextPayload() {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    return {
+      timezone: tz,
+      utcOffsetMinutes: -new Date().getTimezoneOffset(),
+      locale: navigator.language || 'en-US',
+      lat: browserGeoCoords?.lat ?? null,
+      lon: browserGeoCoords?.lon ?? null,
+      accuracy: browserGeoCoords?.accuracy ?? null,
+      city: browserGeoCoords?.city ?? null,
+      country: browserGeoCoords?.country ?? null,
+      permissionDenied: geoPermissionDenied,
+      permissionState: geoPermissionState,
+    };
+  }
+
+  async function sendClientContext(viaHttp = true) {
+    const payload = buildClientContextPayload();
+    if (ws?.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'client_context', ...payload }));
+    }
+    if (liveWs?.readyState === WebSocket.OPEN) {
+      liveWs.send(JSON.stringify({ type: 'client_context', ...payload }));
+    }
+    if (viaHttp && isAuthed) {
+      try {
+        const r = await apiFetch('/api/context', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        if (r.ok) {
+          const d = await r.json();
+          applyResolvedContext(d.location, d.debug, d.virtual_life);
+        }
+      } catch {}
+    }
+  }
+
+  function distanceKmBetween(lat1, lon1, lat2, lon2) {
+    const toRad = d => (d * Math.PI) / 180;
+    const dLat = toRad(lat2 - lat1);
+    const dLon = toRad(lon2 - lon1);
+    const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+    return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  }
+
+  function acceptBrowserCoords(pos) {
+    const lat = pos?.coords?.latitude;
+    const lon = pos?.coords?.longitude;
+    const accuracy = pos?.coords?.accuracy ?? null;
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
+    const prev = browserGeoCoords;
+    if (prev && distanceKmBetween(prev.lat, prev.lon, lat, lon) < 1.5 && Date.now() - (prev.ts || 0) < 15 * 60_000) {
+      return;
+    }
+    browserGeoCoords = { lat, lon, accuracy, ts: Date.now() };
+    geoPermissionDenied = false;
+    geoPermissionState = 'granted';
+    try { localStorage.setItem('jarvis_geo_cache', JSON.stringify(browserGeoCoords)); } catch {}
+    void sendClientContext(true).then(() => {
+      if (!activeHudCity) void fetchHudWeather('');
+    });
+  }
+
+  function requestBrowserLocation(interactive = false) {
+    try {
+      const cachedRaw = localStorage.getItem('jarvis_geo_cache');
+      if (cachedRaw && !interactive) {
+        const cached = JSON.parse(cachedRaw);
+        if (cached && Number.isFinite(cached.lat) && Number.isFinite(cached.lon) && Date.now() - Number(cached.ts || 0) < 15 * 60_000) {
+          browserGeoCoords = cached;
+        }
+      }
+    } catch {}
+
+    if (!('geolocation' in navigator)) {
+      geoPermissionDenied = false;
+      geoPermissionState = 'unknown';
+      void sendClientContext(true);
+      return;
+    }
+
+    const askedBefore = localStorage.getItem('jarvis_geo_asked') === '1';
+    if (!interactive && askedBefore && !browserGeoCoords) {
+      // Check permission silently via Permissions API before falling back to IP
+      if (navigator.permissions?.query) {
+        navigator.permissions.query({ name: 'geolocation' }).then((status) => {
+          geoPermissionState = status.state;
+          geoPermissionDenied = status.state === 'denied';
+          if (status.state === 'granted') {
+            navigator.geolocation.getCurrentPosition(acceptBrowserCoords, () => void sendClientContext(true), {
+              enableHighAccuracy: false, maximumAge: 10 * 60_000, timeout: 8000,
+            });
+          } else {
+            void sendClientContext(true);
+          }
+        }).catch(() => void sendClientContext(true));
+        return;
+      }
+    }
+
+    localStorage.setItem('jarvis_geo_asked', '1');
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        acceptBrowserCoords(pos);
+        if (!geoWatchId) {
+          geoWatchId = navigator.geolocation.watchPosition(acceptBrowserCoords, () => {}, {
+            enableHighAccuracy: false, maximumAge: 10 * 60_000, timeout: 15000,
+          });
+        }
+      },
+      (err) => {
+        if (err && err.code === 1) {
+          geoPermissionDenied = true;
+          geoPermissionState = 'denied';
+          if (interactive) showToast('Location permission denied — using IP fallback.');
+        }
+        void sendClientContext(true);
+      },
+      { enableHighAccuracy: false, maximumAge: 10 * 60_000, timeout: 8000 }
+    );
+  }
+
+  async function clearManualLocationOverride() {
+    try {
+      const r = await apiFetch('/api/location/manual', { method: 'DELETE' });
+      if (r.ok) {
+        const d = await r.json();
+        activeHudCity = '';
+        localStorage.removeItem('jarvis_hud_city');
+        applyResolvedContext(d.location, d.debug, d.virtual_life);
+        void fetchHudWeather('');
+        showToast('Returned to automatic location detection.');
+      }
+    } catch {
+      showToast('Could not clear manual location.');
+    }
+  }
+
+  // Live HUD Clock driven dynamically by active client or manual override IANA timezone
   function updateHudClock() {
+    const browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    if (browserTz !== lastBrowserTz) {
+      lastBrowserTz = browserTz;
+      void sendClientContext(true);
+    }
+    const tz = getActiveBrowserOrResolvedTz();
+    const { abbrev, offsetLabel } = getTzDisplayMeta(tz);
+    const tzBadge = abbrev === offsetLabel ? offsetLabel : `${abbrev} • ${offsetLabel}`;
     const now = new Date();
     const clk = document.getElementById('hud-clock');
     const dt = document.getElementById('hud-date');
     try {
-      if (clk) clk.textContent = now.toLocaleTimeString('en-US', { timeZone: 'Asia/Karachi', hour: '2-digit', minute: '2-digit' });
-      if (dt) dt.textContent = now.toLocaleDateString('en-US', { timeZone: 'Asia/Karachi', weekday: 'short', month: 'short', day: 'numeric' }) + ' • PKT';
+      if (clk) clk.textContent = now.toLocaleTimeString('en-US', { timeZone: tz, hour: '2-digit', minute: '2-digit' });
+      if (dt) dt.textContent = `${now.toLocaleDateString('en-US', { timeZone: tz, weekday: 'short', month: 'short', day: 'numeric' })} • ${tzBadge}`;
     } catch {
       if (clk) clk.textContent = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-      if (dt) dt.textContent = now.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }) + ' • PKT';
+      if (dt) dt.textContent = `${now.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })} • ${tzBadge}`;
     }
   }
   updateHudClock();
   setInterval(updateHudClock, 15000);
+  setInterval(() => {
+    if (isAuthed && !geoPermissionDenied && ('geolocation' in navigator)) {
+      navigator.geolocation.getCurrentPosition(acceptBrowserCoords, () => {}, {
+        enableHighAccuracy: false, maximumAge: 10 * 60_000, timeout: 8000,
+      });
+    }
+  }, 15 * 60_000);
 
   function showToast(msg) {
     const box = document.getElementById('toast-container');
@@ -1890,25 +2672,136 @@
     requestAnimationFrame(() => { el.scrollTop = el.scrollHeight; setTimeout(() => { el.scrollTop = el.scrollHeight; }, 40); });
   }
 
-  function setState(state, sentiment = null) {
-    currentState = state;
-    if (sentiment) currentSentiment = sentiment;
-    document.body.dataset.state = state;
-    document.body.dataset.sentiment = currentSentiment;
-    const c = STATE_COLORS[state] || STATE_COLORS.idle;
-    statusDot.style.backgroundColor = c;
-    statusDot.style.boxShadow = `0 0 10px ${c}`;
-    statusText.innerText = state.toUpperCase();
-    statusText.style.color = c;
-    typingIndicator.style.display = state === 'thinking' ? 'flex' : 'none';
-    if (state === 'thinking') scrollDown(chatMessages);
+  function clearThinkingTimers() {
+    clearTimeout(thinkingSlowTimer);
+    clearTimeout(thinkingTimeoutTimer);
+    thinkingSlowTimer = null;
+    thinkingTimeoutTimer = null;
+  }
+
+  function clearErrorTimer() {
+    clearTimeout(errorResetTimer);
+    errorResetTimer = null;
+  }
+
+  function setSubtitleText(text) {
+    const clean = String(text || '').trim();
+    if (!clean) {
+      liveSubtitle.textContent = '';
+      liveSubtitle.classList.add('hidden');
+      return;
+    }
+    liveSubtitle.textContent = clean;
+    liveSubtitle.classList.remove('hidden');
+    scrollDown(liveSubtitle);
+  }
+
+  function syncStopButtons(state) {
+    const showStop = state === 'thinking' || state === 'speaking';
+    if (btnInterrupt) btnInterrupt.classList.toggle('is-hidden', !showStop);
+    if (mobStopBtn) mobStopBtn.classList.toggle('is-hidden', !showStop);
+  }
+
+  const JarvisUI = {
+    setState(state, sentiment = null, opts = {}) {
+      const allowed = new Set(['idle', 'listening', 'thinking', 'speaking', 'entering', 'alert', 'error']);
+      const next = allowed.has(state) ? state : 'idle';
+      currentState = next;
+      if (sentiment) currentSentiment = sentiment;
+      document.body.dataset.state = next;
+      document.body.dataset.sentiment = currentSentiment;
+
+      const c = STATE_COLORS[next] || STATE_COLORS.idle;
+      statusDot.style.backgroundColor = c;
+      statusDot.style.boxShadow = `0 0 10px ${c}`;
+      statusText.innerText = next.toUpperCase();
+      statusText.style.color = c;
+      syncStopButtons(next);
+
+      if (next === 'thinking') {
+        clearErrorTimer();
+        setSubtitleText('');
+        if (thinkingHudLabel) thinkingHudLabel.textContent = 'Thinking...';
+        if (thinkingHudPill) {
+          thinkingHudPill.classList.remove('slow');
+          thinkingHudPill.style.display = 'flex';
+        }
+        typingIndicator.style.display = hasFirstTokenForTurn ? 'none' : 'flex';
+        if (!hasFirstTokenForTurn) scrollDown(chatMessages);
+
+        clearThinkingTimers();
+        thinkingSlowTimer = setTimeout(() => {
+          if (currentState === 'thinking' && thinkingHudLabel && thinkingHudPill) {
+            thinkingHudLabel.textContent = 'Still working...';
+            thinkingHudPill.classList.add('slow');
+          }
+        }, 12000);
+        thinkingTimeoutTimer = setTimeout(() => {
+          if (currentState === 'thinking') {
+            transitionError('Response timed out, Sir.');
+          }
+        }, 45000);
+        return;
+      }
+
+      clearThinkingTimers();
+      if (thinkingHudPill) {
+        thinkingHudPill.style.display = 'none';
+        thinkingHudPill.classList.remove('slow');
+      }
+      typingIndicator.style.display = 'none';
+
+      if (next === 'speaking') {
+        clearErrorTimer();
+        if (opts.caption !== undefined) setSubtitleText(opts.caption);
+      } else if (next === 'error') {
+        if (!opts.keepSubtitle) setSubtitleText('');
+        clearErrorTimer();
+        errorResetTimer = setTimeout(() => {
+          if (currentState === 'error') JarvisUI.setState('idle');
+        }, 3200);
+      } else {
+        clearErrorTimer();
+        if (!opts.keepSubtitle) setSubtitleText('');
+      }
+    }
+  };
+
+  function setState(state, sentiment = null, opts = {}) {
+    JarvisUI.setState(state, sentiment, opts);
+  }
+
+  function beginThinkingState() {
+    hasFirstTokenForTurn = false;
+    lastPreviewSentence = '';
+    clearThinkingTimers();
+    clearErrorTimer();
+    setState('thinking');
+  }
+
+  function markFirstTokenArrived() {
+    hasFirstTokenForTurn = true;
+    typingIndicator.style.display = 'none';
+  }
+
+  function transitionError(errMsg) {
+    const cleanErr = String(errMsg || 'Something went wrong, Sir.').trim();
+    latestReqId = `err-${++requestSeq}`;
+    stopActiveAudioSource();
+    audioQueue = [];
+    setState('error', null, { message: cleanErr });
+    addChatBubble('system', `⚠️ ${cleanErr}`);
+    showToast(cleanErr);
+    playHudSfx('alert');
   }
 
   function formatTimeNow() {
+    const tz = getActiveBrowserOrResolvedTz();
+    const { abbrev } = getTzDisplayMeta(tz);
     try {
-      return new Date().toLocaleTimeString('en-US', { timeZone: 'Asia/Karachi', hour: '2-digit', minute: '2-digit' }) + ' PKT';
+      return `${new Date().toLocaleTimeString('en-US', { timeZone: tz, hour: '2-digit', minute: '2-digit' })} ${abbrev}`;
     } catch {
-      return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      return `${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} ${abbrev}`;
     }
   }
 
@@ -1926,7 +2819,9 @@
     saveBtn.textContent = '💾 Save to Documents';
     saveBtn.onclick = () => saveFileToPcDocuments(fileObj);
     row.appendChild(dlBtn); row.appendChild(saveBtn);
-    bubble.appendChild(row);
+    const footer = bubble.querySelector('.msg-footer');
+    if (footer) bubble.insertBefore(row, footer);
+    else bubble.appendChild(row);
   }
 
   function appendExtractedTextCard(bubble, extractedText, modeLabel = 'ocr') {
@@ -1948,19 +2843,29 @@
     const pre = document.createElement('pre');
     pre.textContent = extractedText;
     card.append(hdr, pre);
-    bubble.appendChild(card);
+    const footer = bubble.querySelector('.msg-footer');
+    if (footer) bubble.insertBefore(card, footer);
+    else bubble.appendChild(card);
     scrollDown(chatMessages);
   }
 
-  function addChatBubble(role, text, actionUrl = null, thumbUrl = null, fileObj = null, extractedText = null, visionMode = null) {
+  function addChatBubble(role, text, actionUrl = null, thumbUrl = null, fileObj = null, extractedText = null, visionMode = null, promptForRegen = null) {
     if (!text && !thumbUrl && !fileObj && !extractedText) return null;
+    if (role === 'user' && text) lastUserPromptText = text;
     const div = document.createElement('div');
     div.className = `msg ${role}`;
+    if (role === 'jarvis') {
+      const regenPrompt = String(promptForRegen || lastUserPromptText || '').trim();
+      if (regenPrompt) div.dataset.prompt = regenPrompt;
+    }
     if (thumbUrl) {
       const img = document.createElement('img'); img.src = thumbUrl; img.className = 'chat-thumb'; div.appendChild(img);
     }
-    if (text) {
-      const span = document.createElement('span'); span.textContent = text; div.appendChild(span);
+    if (text || role === 'jarvis') {
+      const span = document.createElement('span');
+      span.className = 'msg-body';
+      span.textContent = text || '';
+      div.appendChild(span);
     }
     if (extractedText) {
       appendExtractedTextCard(div, extractedText, visionMode || 'ocr');
@@ -1974,32 +2879,79 @@
       div.appendChild(br); div.appendChild(a);
     }
     if (role !== 'system') {
+      const footer = document.createElement('div');
+      footer.className = 'msg-footer';
       const meta = document.createElement('span'); meta.className = 'msg-meta';
       meta.textContent = `${role === 'user' ? 'You' : 'JARVIS'} • ${formatTimeNow()}`;
-      div.appendChild(meta);
+      footer.appendChild(meta);
+
+      if (role === 'jarvis') {
+        const actions = document.createElement('div');
+        actions.className = 'msg-actions';
+
+        const copyBtn = document.createElement('button');
+        copyBtn.type = 'button';
+        copyBtn.className = 'msg-act-btn';
+        copyBtn.title = 'Copy reply';
+        copyBtn.textContent = '📋';
+        copyBtn.onclick = async () => {
+          const bodyTxt = div.querySelector('.msg-body')?.textContent?.trim() || '';
+          if (!bodyTxt) return;
+          try {
+            await navigator.clipboard.writeText(bodyTxt);
+            copyBtn.textContent = '✓';
+            showToast('Reply copied');
+            setTimeout(() => { copyBtn.textContent = '📋'; }, 1400);
+          } catch {
+            showToast('Copy failed');
+          }
+        };
+        actions.appendChild(copyBtn);
+
+        if (div.dataset.prompt) {
+          const regenBtn = document.createElement('button');
+          regenBtn.type = 'button';
+          regenBtn.className = 'msg-act-btn';
+          regenBtn.title = 'Regenerate reply';
+          regenBtn.textContent = '🔄';
+          regenBtn.onclick = () => {
+            const promptToRetry = div.dataset.prompt || '';
+            if (promptToRetry) void sendUserMessage(promptToRetry);
+          };
+          actions.appendChild(regenBtn);
+        }
+        footer.appendChild(actions);
+      }
+      div.appendChild(footer);
     }
     chatMessages.appendChild(div);
     scrollDown(chatMessages);
+    if (text && role !== 'system') recordLiveTranscript(role, text);
     return div;
   }
 
   function appendJarvisLine(text, isFirst = false, actionUrl = null, fileObj = null, extractedText = null, visionMode = null) {
     if (!text && !fileObj && !extractedText) return;
     if (isFirst || !activeJarvisBubble) {
-      activeJarvisBubble = addChatBubble('jarvis', text, actionUrl, null, fileObj, extractedText, visionMode);
+      activeJarvisBubble = addChatBubble('jarvis', text, actionUrl, null, fileObj, extractedText, visionMode, lastUserPromptText);
     } else {
-      const bodySpan = activeJarvisBubble.querySelector('span');
-      if (bodySpan && text) bodySpan.textContent += ' ' + text;
+      const bodySpan = activeJarvisBubble.querySelector('.msg-body') || activeJarvisBubble.querySelector('span');
+      if (bodySpan && text) {
+        bodySpan.textContent = bodySpan.textContent ? `${bodySpan.textContent} ${text}` : text;
+      }
       if (extractedText) appendExtractedTextCard(activeJarvisBubble, extractedText, visionMode || 'ocr');
       if (fileObj) {
         appendFileCardToBubble(activeJarvisBubble, fileObj);
       } else if (actionUrl && !actionUrl.includes('/api/files/')) {
         const a = document.createElement('a');
         a.className = 'link-card'; a.href = actionUrl; a.target = '_blank'; a.rel = 'noopener'; a.textContent = labelForActionUrl(actionUrl);
-        activeJarvisBubble.appendChild(a);
+        const footer = activeJarvisBubble.querySelector('.msg-footer');
+        if (footer) activeJarvisBubble.insertBefore(a, footer);
+        else activeJarvisBubble.appendChild(a);
       }
       scrollDown(chatMessages);
     }
+    if (text) recordLiveTranscript('jarvis', text);
   }
 
   const SHEET_TITLES = {
@@ -2045,6 +2997,7 @@
       if (curSheet === 'closed') setSheetState(tabName === 'chat' ? 'half' : 'full');
       else syncSheetExpandBtn();
     }
+    playHudSfx('tab');
     refreshDashboard();
   }
 
@@ -2290,14 +3243,63 @@
     controls.update();
   }
 
+  function buildHoloParticles() {
+    if (particleField) {
+      scene.remove(particleField);
+      particleField.geometry.dispose();
+      particleField.material.dispose();
+      particleField = null;
+    }
+    const count = hudFxEffective === 'lite' ? 110 : 380;
+    const positions = new Float32Array(count * 3);
+    const colors = new Float32Array(count * 3);
+    const cyanR = 0.13, cyanG = 0.83, cyanB = 0.93;
+    const goldR = 0.96, goldG = 0.76, goldB = 0.42;
+    for (let i = 0; i < count; i++) {
+      const radius = 1.6 + Math.random() * 4.4;
+      const theta = Math.random() * Math.PI * 2;
+      const y = -0.3 + Math.random() * 3.1;
+      positions[i * 3] = Math.cos(theta) * radius;
+      positions[i * 3 + 1] = y;
+      positions[i * 3 + 2] = Math.sin(theta) * radius - 0.6;
+      const isGold = i % 5 === 0;
+      colors[i * 3] = isGold ? goldR : cyanR;
+      colors[i * 3 + 1] = isGold ? goldG : cyanG;
+      colors[i * 3 + 2] = isGold ? goldB : cyanB;
+    }
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    const mat = new THREE.PointsMaterial({
+      size: hudFxEffective === 'lite' ? 0.035 : 0.028,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    particleField = new THREE.Points(geom, mat);
+    scene.add(particleField);
+  }
+
   function initScene() {
     const container = document.getElementById('canvas-container');
     clock = new THREE.Clock(); scene = new THREE.Scene();
     camera = new THREE.PerspectiveCamera(34, container.clientWidth / container.clientHeight, 0.1, 25);
-    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer = new THREE.WebGLRenderer({ antialias: hudFxEffective !== 'lite', alpha: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(hudFxEffective === 'lite' ? 1 : Math.min(window.devicePixelRatio, 2));
     renderer.outputEncoding = THREE.sRGBEncoding; renderer.toneMapping = THREE.ACESFilmicToneMapping;
     container.appendChild(renderer.domElement);
+
+    renderer.domElement.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      showToast('WebGL telemetry paused — restoring holographic renderer...');
+    }, false);
+    renderer.domElement.addEventListener('webglcontextrestored', () => {
+      updateCameraFraming();
+      buildHoloParticles();
+      showToast('Holographic renderer restored');
+    }, false);
 
     controls = new OrbitControls(camera, renderer.domElement);
     controls.minDistance = 0.8; controls.maxDistance = 4.8; controls.enableDamping = true;
@@ -2306,6 +3308,7 @@
     scene.add(new THREE.AmbientLight(0xffffff, 0.95));
     const dir = new THREE.DirectionalLight(0xfff5ea, 1.35); dir.position.set(1, 2, 1.2); scene.add(dir);
     const fill = new THREE.DirectionalLight(0x67e8f9, 0.65); fill.position.set(-1.2, 1.2, 1); scene.add(fill);
+    buildHoloParticles();
     avatarPivot = new THREE.Group(); scene.add(avatarPivot);
     window.addEventListener('resize', updateCameraFraming);
 
@@ -2331,16 +3334,12 @@
 
     const loader = new GLTFLoader();
     loader.register((p) => new VRMLoaderPlugin(p));
-    liveSubtitle.innerText = 'Loading 3D Jarvis Avatar...';
     loader.load('/face/model.vrm', (gltf) => {
       const vrm = gltf.userData.vrm;
       VRMUtils.removeUnnecessaryVertices(gltf.scene); VRMUtils.removeUnnecessaryJoints(gltf.scene); VRMUtils.rotateVRM0(vrm);
       currentVrm = vrm; avatarPivot.add(vrm.scene);
       avatarPivot.position.set(-2.2, 0, 0); avatarPivot.rotation.y = Math.PI * 0.46;
       applyExpressiveBodyLanguage(0, 0.1); vrm.update(0);
-      if (liveSubtitle.innerText.startsWith('Loading 3D')) {
-        liveSubtitle.innerText = 'Say "Hey Jarvis" once to activate hands-free chat, or press Ctrl+Space.';
-      }
       avatarLoaded = true; entranceActive = true; entranceElapsed = 0; setState('entering');
     }, undefined, (err) => {
       console.warn('VRM load fallback:', err);
@@ -2427,6 +3426,29 @@
       }
       currentVrm.update(delta);
     }
+
+    if (particleField) {
+      const spinSpeed = currentState === 'thinking' ? 0.34 : currentState === 'alert' ? 0.45 : isPlayingAudio ? 0.18 + currentVoiceRms * 1.4 : 0.07;
+      particleField.rotation.y += delta * spinSpeed;
+      particleField.position.y = Math.sin(time * 0.45) * 0.06;
+      const mat = particleField.material;
+      if (mat) {
+        mat.opacity = currentState === 'alert' ? 0.55 + Math.abs(Math.sin(time * 7)) * 0.38 : isPlayingAudio ? Math.min(0.95, 0.62 + currentVoiceRms * 2.2) : 0.68;
+      }
+    }
+
+    fpsFrames++;
+    const nowPerf = performance.now();
+    if (nowPerf - fpsLastTs >= 1000) {
+      currentFps = Math.max(1, Math.round((fpsFrames * 1000) / (nowPerf - fpsLastTs)));
+      fpsFrames = 0;
+      fpsLastTs = nowPerf;
+      const fpsPill = document.getElementById('hud-fps-pill');
+      const perfEl = document.getElementById('hud-perf-readout');
+      if (fpsPill) fpsPill.textContent = `${currentFps} FPS`;
+      if (perfEl) perfEl.textContent = `${currentFps} FPS • ${hudFxEffective.toUpperCase()} FX`;
+    }
+
     renderer.render(scene, camera);
   }
 
@@ -2476,7 +3498,7 @@
     isPlayingAudio = false; isPreparingAudio = false; currentVoiceRms = 0;
   }
 
-  function playViaHtmlAudio(bytes, mimeType = 'audio/mpeg') {
+  function playViaHtmlAudio(bytes, mimeType = 'audio/mpeg', captionText = '') {
     return new Promise((resolve) => {
       try {
         const blob = new Blob([bytes], { type: mimeType || 'audio/mpeg' });
@@ -2489,7 +3511,10 @@
           if (fallbackAudioEl === audio) fallbackAudioEl = null;
           resolve();
         };
-        audio.onplay = () => { isPlayingAudio = true; setState('speaking'); };
+        audio.onplay = () => {
+          isPlayingAudio = true;
+          setState('speaking', null, captionText ? { caption: captionText } : {});
+        };
         audio.onended = finish;
         audio.onerror = finish;
         audio.play().catch(() => { audioPrompt.style.display = 'block'; finish(); });
@@ -2504,19 +3529,37 @@
     };
   }
 
+  function looksLikeRomanUrduClient(text) {
+    const words = String(text || '').toLowerCase().match(/\b[a-z]+\b/g) || [];
+    if (!words.length) return false;
+    const markers = new Set([
+      'aap','tum','mein','mujhe','mujy','mera','meri','mere','kaise','kese','kesy','kaisa','kaisi',
+      'kya','kia','kyun','kyn','kab','kahan','kaun','haan','nahi','nahin','nhi','hai','hei','hain',
+      'hoon','hun','hn','ho','raha','rahi','rha','rhi','bhai','yaar','theek','thk','bilkul','acha',
+      'accha','bohat','bahut','bht','karo','kro','krna','karna','batao','btao','sunao','puch','pooch',
+      'shukriya','salam','assalamualaikum','mausam','aaj','kal','din','abhi','sab','kuch'
+    ]);
+    let hits = 0;
+    for (const w of words) {
+      if (markers.has(w)) hits++;
+    }
+    return hits >= 2;
+  }
+
   function pickMaleBrowserVoice(isUrdu) {
     const voices = window.speechSynthesis?.getVoices?.() || [];
     if (!voices.length) return null;
     const femaleAvoid = /\b(female|woman|girl|samantha|victoria|zira|hazel|sonia|libby|susan|aria|jenny|karen|moira|tessa|fiona|uzma|heera|kalpana|veena|neerja|swara|lekha|amelie|alice|anna|elsa|sara|katja|catherine|cortana|flo|shelley|sandy)\b/i;
-    const malePrefer = /\b(male|man|daniel|george|ryan|guy|david|mark|alex|fred|arthur|oliver|thomas|james|asad|salman|ravi|prabhat|charon|fenrir)\b/i;
-    const langPrefix = isUrdu ? 'ur' : 'en';
-    const matching = voices.filter(v => (v.lang || '').toLowerCase().startsWith(langPrefix) && !femaleAvoid.test(v.name));
+    const malePrefer = /\b(male|man|daniel|george|ryan|guy|david|mark|alex|fred|arthur|oliver|thomas|james|asad|salman|ravi|prabhat|madhur|charon|fenrir)\b/i;
+    const urduMatching = voices.filter(v => /^(ur|hi)\b/i.test((v.lang || '').trim()) && !femaleAvoid.test(v.name));
+    const exactUrdu = voices.filter(v => (v.lang || '').toLowerCase().startsWith('ur') && !femaleAvoid.test(v.name));
+    const matching = isUrdu ? (exactUrdu.length ? exactUrdu : urduMatching) : voices.filter(v => (v.lang || '').toLowerCase().startsWith('en') && !femaleAvoid.test(v.name));
     const nonFemaleAll = voices.filter(v => !femaleAvoid.test(v.name));
     const enMalePool = voices.filter(v => (v.lang || '').toLowerCase().startsWith('en') && !femaleAvoid.test(v.name));
     const pool = matching.length ? matching : (enMalePool.length ? enMalePool : (nonFemaleAll.length ? nonFemaleAll : voices));
     return (
       pool.find(v => malePrefer.test(v.name)) ||
-      pool.find(v => /uk|gb/i.test(v.lang) && !femaleAvoid.test(v.name)) ||
+      pool.find(v => /ur-pk|hi-in|uk|gb/i.test(v.lang) && !femaleAvoid.test(v.name)) ||
       pool[0] ||
       null
     );
@@ -2538,10 +3581,11 @@
       const myGen = ++speechFallbackGen;
       const utter = new SpeechSynthesisUtterance(text);
       window.__jarvisActiveUtter = utter;
-      const lockedEn = langMode.value === 'en';
-      const isUrdu = !lockedEn && /[\u0600-\u06FF]/.test(text);
+      const hasUrduScript = /[\u0600-\u06FF]/.test(text);
+      const hasRoman = looksLikeRomanUrduClient(text);
+      const isUrdu = hasUrduScript || hasRoman || (langMode.value === 'ur' || langMode.value === 'roman');
       utter.volume = masterVolume;
-      utter.rate = 0.98;
+      utter.rate = isUrdu ? 0.94 : 0.98;
       utter.pitch = 0.86;
       utter.lang = isUrdu ? 'ur-PK' : 'en-GB';
       const chosen = pickMaleBrowserVoice(isUrdu);
@@ -2558,7 +3602,7 @@
       utter.onstart = () => {
         if (myGen !== speechFallbackGen) return;
         isPlayingAudio = true;
-        setState('speaking');
+        setState('speaking', null, { caption: text });
       };
       utter.onend = finish;
       utter.onerror = finish;
@@ -2593,7 +3637,7 @@
       currentVoiceRms = 0;
       isPlayingAudio = false;
       isPreparingAudio = false;
-      setState('idle');
+      setState(activeCallType ? 'listening' : 'idle');
       if (wakeEnabled && !micPermissionDenied && !activeCallType) setTimeout(startRecognition, 250);
       return;
     }
@@ -2612,7 +3656,7 @@
 
     // If WebAudio is suspended (first visit before tap), try HTMLAudio once cleanly; if blocked, reset to IDLE
     if (!unlocked) {
-      await playViaHtmlAudio(item.bytes, item.mime);
+      await playViaHtmlAudio(item.bytes, item.mime, item.text || '');
       isPreparingAudio = false;
       isPlayingAudio = false;
       if (myGen !== audioPlaybackGen) return;
@@ -2647,11 +3691,11 @@
       };
       isPreparingAudio = false;
       isPlayingAudio = true;
-      setState('speaking');
+      setState('speaking', null, { caption: item.text || '' });
       audioSourceNode.start(0);
     } catch (err) {
       console.warn('WebAudio decode failed, using HTMLAudio fallback:', err);
-      await playViaHtmlAudio(item.bytes, item.mime);
+      await playViaHtmlAudio(item.bytes, item.mime, item.text || '');
       if (myGen !== audioPlaybackGen) return;
       isPreparingAudio = false;
       isPlayingAudio = false;
@@ -2659,15 +3703,34 @@
     }
   }
 
-  function interruptSpeech() {
-    stopActiveAudioSource(); audioQueue = [];
-    listeningHoldUntil = Date.now() + 3500;
-    setState('listening');
+  function stopAllExecution(reason = 'manual') {
+    latestReqId = `cancelled-${++requestSeq}`;
+    clearThinkingTimers();
+    clearErrorTimer();
+    stopActiveAudioSource();
+    audioQueue = [];
+    activeJarvisBubble = null;
+    activeSubtitleText = '';
+    lastPreviewSentence = '';
+    activeLiveCaption = '';
     if (liveWs?.readyState === WebSocket.OPEN) {
       try { liveWs.send(JSON.stringify({ type: 'audio_stream_end' })); } catch {}
     }
-    if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'interrupt' }));
+    if (ws?.readyState === WebSocket.OPEN) {
+      try { ws.send(JSON.stringify({ type: 'interrupt' })); } catch {}
+    }
+    if (reason === 'voice_barge_in') {
+      listeningHoldUntil = Date.now() + 3500;
+      setState('listening');
+    } else {
+      listeningHoldUntil = 0;
+      setState(activeCallType ? 'listening' : 'idle');
+    }
     if (wakeEnabled && !activeCallType) setTimeout(startRecognition, 150);
+  }
+
+  function interruptSpeech() {
+    stopAllExecution('voice_barge_in');
   }
 
   // =========================================================================
@@ -2852,7 +3915,8 @@
     }
     else if (action.startsWith('ui_tab:')) switchTab(action.split(':')[1]);
     else if (action.startsWith('ui_lang:')) {
-      const v = action.split(':')[1];
+      const rawV = action.split(':')[1];
+      const v = rawV === 'mix' ? 'roman' : (['auto', 'en', 'roman', 'ur'].includes(rawV) ? rawV : 'auto');
       langMode.value = v; mobLangMode.value = v;
       localStorage.setItem('jarvis_lang_mode', v);
     }
@@ -2884,18 +3948,41 @@
       connBanner.style.display = 'none';
       document.getElementById('sys-online-dot').classList.remove('off');
       document.getElementById('sys-online-lbl').innerText = 'ONLINE';
-      ws.send(JSON.stringify({ type: 'set_language', language: langMode.value === 'auto' ? null : langMode.value }));
+      ws.send(JSON.stringify({ type: 'set_language', language: langMode.value || 'auto' }));
       if (googleAccessToken) ws.send(JSON.stringify({ type: 'set_workspace_token', token: googleAccessToken }));
+      void sendClientContext(false);
       if (avatarLoaded && !entranceActive && !introSent) { introSent = true; ws.send(JSON.stringify({ type: 'intro_greeting' })); }
       refreshDashboard();
     };
     ws.onmessage = (ev) => {
-      const msg = JSON.parse(ev.data);
+      let msg;
+      try { msg = JSON.parse(ev.data); } catch { return; }
       if (msg.active_key) updateActiveKeyBadge(msg.active_key);
+      if (msg.type === 'context_update' && msg.location) {
+        applyResolvedContext(msg.location, msg.debug || null, msg.virtual_life || null);
+        return;
+      }
+      if (msg.type === 'mood_update' && msg.mood) {
+        setMood(msg.mood);
+        return;
+      }
+      if (msg.type === 'alert_state') {
+        clearTimeout(alertResetTimer);
+        if (msg.active) {
+          setState('alert');
+          playHudSfx('alert');
+          if (msg.reason) showToast(`⚠️ ${msg.reason}`);
+          alertResetTimer = setTimeout(() => { if (currentState === 'alert') setState('idle'); }, 7500);
+        } else if (currentState === 'alert') {
+          setState('idle');
+        }
+        return;
+      }
       if (msg.type === 'life_update' && msg.snapshot) {
         if (!latestDash) latestDash = {};
         latestDash.virtual_life = msg.snapshot;
         if (activeTabName === 'memory' && activeMindSubtab === 'journal') renderMindPane();
+        renderHudThoughtStream();
         return;
       }
       if (msg.type === 'desktop_status') {
@@ -2908,12 +3995,10 @@
         const textMsg = `${alertTitle}${msg.text || ''}`.trim();
         addChatBubble('jarvis', textMsg);
         showToast(msg.title ? `📌 ${msg.title}` : '📌 Proactive Alert');
-        if (msg.text) {
-          liveSubtitle.innerText = msg.text;
-          scrollDown(liveSubtitle);
-        }
+        playHudSfx('alert');
         if (msg.audio_base64) playAudioBase64(msg.audio_base64, msg.text || '', true, msg.audio_mime || 'audio/mpeg');
         if (document.getElementById('proactive-modal')?.classList.contains('open')) void refreshProactiveInsights();
+        renderHudThoughtStream();
         return;
       }
       if (msg.type === 'agent_plan_update' && msg.run) {
@@ -2921,41 +4006,47 @@
         return;
       }
       if (msg.type === 'reminder') {
-        activeJarvisBubble = null; activeSubtitleText = msg.text;
+        activeJarvisBubble = null;
         addChatBubble('jarvis', `⏰ ${msg.text}`);
-        liveSubtitle.innerText = msg.text; scrollDown(liveSubtitle);
         if (msg.audio_base64) playAudioBase64(msg.audio_base64, msg.text, true, msg.audio_mime || 'audio/mpeg');
         else speakBrowserFallback(msg.text);
         refreshDashboard(); return;
       }
       if (msg.request_id && msg.request_id !== latestReqId) return;
 
+      if (msg.type === 'error' || msg.action === 'error') {
+        transitionError(msg.text || 'Something went wrong, Sir.');
+        return;
+      }
+
       const sentenceText = msg.text || msg.sentence || '';
       const isFirst = Boolean(msg.is_first_sentence || msg.action === 'intro' || msg.type === 'call_status');
 
       if (msg.type === 'text_preview' && (sentenceText || msg.file_created || msg.extracted_text)) {
+        markFirstTokenArrived();
+        if (sentenceText) lastPreviewSentence = sentenceText;
         appendJarvisLine(sentenceText, isFirst, msg.open_url || null, msg.file_created || null, msg.extracted_text || null, msg.vision_mode || null);
-        if (sentenceText) {
-          activeSubtitleText = isFirst ? sentenceText : (activeSubtitleText ? activeSubtitleText + ' ' + sentenceText : sentenceText);
-          liveSubtitle.innerText = activeSubtitleText; scrollDown(liveSubtitle);
-        }
         if (msg.file_created) handleCreatedFile(msg.file_created, true);
         else if (msg.open_url || msg.native_url) openExternalOrNative(msg.open_url, msg.native_url);
         handleUiAction(msg.action);
         return;
       }
 
-      if ((sentenceText || msg.file_created || msg.extracted_text) && !msg.text_already_shown && (msg.type === 'audio_sentence' || msg.type === 'response' || msg.type === 'call_status')) {
-        appendJarvisLine(sentenceText, isFirst, msg.open_url || null, msg.file_created || null, msg.extracted_text || null, msg.vision_mode || null);
-        if (sentenceText) {
-          activeSubtitleText = isFirst ? sentenceText : (activeSubtitleText ? activeSubtitleText + ' ' + sentenceText : sentenceText);
-          liveSubtitle.innerText = activeSubtitleText; scrollDown(liveSubtitle);
+      if (sentenceText || msg.file_created || msg.extracted_text) {
+        if (msg.type === 'audio_sentence' || msg.type === 'response' || msg.type === 'call_status') {
+          markFirstTokenArrived();
+          if (sentenceText) lastPreviewSentence = sentenceText;
+          if (!msg.text_already_shown) {
+            appendJarvisLine(sentenceText, isFirst, msg.open_url || null, msg.file_created || null, msg.extracted_text || null, msg.vision_mode || null);
+          }
         }
       }
-      if (msg.done || msg.type === 'audio_sentence' || msg.type === 'response') {
+      if (msg.done || msg.type === 'stream_done' || msg.type === 'audio_sentence' || msg.type === 'response') {
         refreshDashboard();
       }
-      if (msg.done && !isActuallyAudioActive()) setState('idle');
+      if ((msg.done || msg.type === 'stream_done') && !isActuallyAudioActive() && !isPreparingAudio && audioQueue.length === 0) {
+        setState(activeCallType ? 'listening' : 'idle');
+      }
       if (!msg.text_already_shown) {
         if (msg.file_created) handleCreatedFile(msg.file_created, true);
         else if (msg.open_url || msg.native_url) openExternalOrNative(msg.open_url, msg.native_url);
@@ -2964,17 +4055,34 @@
 
       if (msg.type === 'state') {
         if (msg.state === 'speaking' && !isActuallyAudioActive()) return;
+        if (msg.state === 'thinking') { beginThinkingState(); return; }
         if (msg.state === 'listening') listeningHoldUntil = Date.now() + 3000;
         setState(msg.state, msg.sentiment);
       } else if (msg.audio_base64) {
-        playAudioBase64(msg.audio_base64, sentenceText, isFirst, msg.audio_mime || 'audio/mpeg');
+        const captionForAudio = sentenceText || lastPreviewSentence || '';
+        playAudioBase64(msg.audio_base64, captionForAudio, isFirst, msg.audio_mime || 'audio/mpeg');
       } else if (msg.type === 'response' && sentenceText) {
         speakBrowserFallback(sentenceText, msg.action === 'intro');
       }
     };
+    ws.onerror = () => {
+      if (currentState === 'thinking') {
+        transitionError('WebSocket connection error, Sir.');
+      }
+    };
     ws.onclose = (e) => {
       ws = null;
-      if (e.code === 4401) { isAuthed = false; authOverlay.style.display = 'flex'; return; }
+      if (e.code === 4401) {
+        clearThinkingTimers();
+        clearErrorTimer();
+        setState('idle');
+        isAuthed = false;
+        authOverlay.style.display = 'flex';
+        return;
+      }
+      if (currentState === 'thinking') {
+        transitionError('Connection lost while thinking, Sir.');
+      }
       connBanner.style.display = 'block';
       document.getElementById('sys-online-dot').classList.add('off');
       document.getElementById('sys-online-lbl').innerText = 'RECONNECTING';
@@ -2997,10 +4105,11 @@
     clearPendingImage();
 
     stopActiveAudioSource(); audioQueue = [];
-    activeJarvisBubble = null; activeSubtitleText = '';
+    activeJarvisBubble = null; activeSubtitleText = ''; lastPreviewSentence = '';
     addChatBubble('user', clean, null, userThumb);
-    setState('thinking'); liveSubtitle.innerText = `Thinking: "${clean}"`;
+    playHudSfx('send');
     latestReqId = `req-${++requestSeq}`;
+    beginThinkingState();
 
     if (liveReady && liveWs?.readyState === WebSocket.OPEN && !imgToSend) {
       liveUserBubble = null;
@@ -3009,7 +4118,7 @@
       return;
     }
 
-    const selectedLang = langMode.value === 'auto' ? null : langMode.value;
+    const selectedLang = langMode.value || 'auto';
     if (ws?.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({
         type: 'user_message',
@@ -3028,20 +4137,18 @@
         });
         const data = await res.json();
         if (res.ok && data.reply) {
+          markFirstTokenArrived();
           appendJarvisLine(data.reply, true, null);
-          liveSubtitle.innerText = data.reply;
           if (data.audio_base64) playAudioBase64(data.audio_base64, data.reply, true, data.audio_mime || 'audio/mpeg');
           else speakBrowserFallback(data.reply);
         } else {
-          showToast('Could not analyze photo right now.');
-          setState('idle');
+          transitionError(data?.detail || 'Could not analyze photo right now.');
         }
       } catch {
-        showToast('Reconnecting to server...');
-        setState('idle');
+        transitionError('Reconnecting to server...');
       }
     } else {
-      showToast('Reconnecting to server...');
+      transitionError('Not connected to server yet, Sir. Reconnecting...');
     }
   }
 
@@ -3122,7 +4229,7 @@
 
       liveScheduledSources.add(src);
       isPlayingAudio = true;
-      setState('speaking');
+      setState('speaking', null, activeLiveCaption ? { caption: activeLiveCaption } : {});
 
       src.onended = () => {
         liveScheduledSources.delete(src);
@@ -3130,6 +4237,7 @@
         if (liveScheduledSources.size === 0 && !audioSourceNode) {
           isPlayingAudio = false;
           currentVoiceRms = 0;
+          activeLiveCaption = '';
           setState(activeCallType ? 'listening' : 'idle');
         }
       };
@@ -3238,13 +4346,16 @@
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const params = new URLSearchParams();
     if (authToken) params.set('token', authToken);
-    if (langMode.value && langMode.value !== 'auto') params.set('language', langMode.value);
+    if (langMode.value) params.set('language', langMode.value);
     if (IS_MOBILE) params.set('mobile', '1');
 
     liveWs = new WebSocket(`${proto}//${location.host}/ws/live?${params.toString()}`);
     liveWs.onopen = () => {
       if (googleAccessToken && liveWs?.readyState === WebSocket.OPEN) {
         liveWs.send(JSON.stringify({ type: 'set_workspace_token', token: googleAccessToken }));
+      }
+      if (liveWs?.readyState === WebSocket.OPEN) {
+        liveWs.send(JSON.stringify({ type: 'client_context', ...buildClientContextPayload() }));
       }
     };
 
@@ -3259,8 +4370,7 @@
         liveReady = true;
         document.getElementById('call-type-label').innerText =
           type === 'video' ? '⚡ GEMINI LIVE VIDEO + BARGE-IN' : '⚡ GEMINI LIVE AUDIO + BARGE-IN';
-        liveSubtitle.innerText = 'Live Voice active — speak naturally in English or Urdu, interrupt anytime.';
-        showToast('⚡ Gemini Live Voice active');
+        showToast('⚡ Gemini Live Voice active — speak naturally');
         startLiveMicPump(stream, myCallGen);
         ensureLiveVideoLoop();
         return;
@@ -3276,8 +4386,8 @@
         isPlayingAudio = false;
         currentVoiceRms = 0;
         liveAssistantBubble = null;
+        activeLiveCaption = '';
         setState('listening');
-        liveSubtitle.innerText = 'Listening, Sir...';
         return;
       }
 
@@ -3285,28 +4395,34 @@
         if (!liveUserBubble) {
           liveUserBubble = addChatBubble('user', msg.text);
         } else {
-          const span = liveUserBubble.querySelector('span');
+          const span = liveUserBubble.querySelector('.msg-body') || liveUserBubble.querySelector('span');
           if (span) span.textContent = msg.text;
           scrollDown(chatMessages);
         }
-        liveSubtitle.innerText = `You: ${msg.text}`;
         return;
       }
 
       if (msg.type === 'output_transcript' && (msg.fullText || msg.text)) {
         const display = msg.fullText || msg.text;
+        activeLiveCaption = display;
         if (!liveAssistantBubble) {
           liveAssistantBubble = addChatBubble('jarvis', display);
         } else {
-          const span = liveAssistantBubble.querySelector('span');
+          const span = liveAssistantBubble.querySelector('.msg-body') || liveAssistantBubble.querySelector('span');
           if (span) span.textContent = display;
           scrollDown(chatMessages);
         }
-        liveSubtitle.innerText = display; scrollDown(liveSubtitle);
+        if (isPlayingAudio || currentState === 'speaking') {
+          setSubtitleText(display);
+        }
         return;
       }
 
       if (msg.type === 'turn_complete') {
+        const uTxt = liveUserBubble?.querySelector('.msg-body')?.textContent || liveUserBubble?.querySelector('span')?.textContent;
+        const aTxt = liveAssistantBubble?.querySelector('.msg-body')?.textContent || liveAssistantBubble?.querySelector('span')?.textContent;
+        if (uTxt) recordLiveTranscript('user', uTxt);
+        if (aTxt) recordLiveTranscript('jarvis', aTxt);
         liveUserBubble = null;
         liveAssistantBubble = null;
         refreshDashboard();
@@ -3529,10 +4645,7 @@
           activateConvWindow();
           const rest = t.replace(BARGE_IN_REGEX, '').replace(WAKE_REGEX, '').replace(/^[,:\s]+/, '').trim();
           if (rest.length > 3) sendUserMessage(rest);
-          else {
-            liveSubtitle.innerText = 'Listening, Sir — go ahead.';
-            showToast('Stopped — listening, Sir');
-          }
+          else showToast('Stopped — listening, Sir');
         }
         return;
       }
@@ -3540,7 +4653,7 @@
       if (wakeEnabled && !activeCallType) {
         if (SLEEP_REGEX.test(t)) {
           deactivateConvWindow();
-          liveSubtitle.innerText = 'Always-on wake active. Say "Hey Jarvis" anytime.';
+          setState('idle');
           showToast('Standby mode');
           return;
         }
@@ -3802,10 +4915,11 @@
     const actLow = (vl.activity || '').toLowerCase();
     const isCooking = liveRoom === 'kitchen' && (actLow.includes('cook') || actLow.includes('espresso') || actLow.includes('dinner') || actLow.includes('lunch') || actLow.includes('breakfast'));
     const isWorking = liveRoom === 'lab';
-    const pktShort = escapeHtml((vl.localTime || 'PKT').replace(/\s*(AM|PM)/, ' $1'));
+    const vlTzLabel = escapeHtml(vl.tzAbbrev || getTzDisplayMeta(getActiveBrowserOrResolvedTz()).abbrev || 'UTC');
+    const pktShort = escapeHtml((vl.localTime || vlTzLabel).replace(/\s*(AM|PM)/, ' $1'));
     const taskCount = Number(vl.pendingTasksCount || 0);
     const skillCount = (latestDash?.skills || []).length;
-    const goalShort = escapeHtml((vl.currentFocusGoal || 'PKT AUTOMATION').slice(0, 18));
+    const goalShort = escapeHtml((vl.currentFocusGoal || 'AUTO ROUTINE').slice(0, 18));
 
     const charSvg = isSleeping && liveRoom === 'quarters'
       ? `<g transform="translate(108, 152)">
@@ -3861,7 +4975,7 @@
           </radialGradient>
         </defs>
 
-        <!-- Dynamic Islamabad Sky, Clouds, Stars & Margalla Hills -->
+        <!-- Dynamic Sky, Clouds & Skyline -->
         <rect width="680" height="410" fill="url(#vwSky)"/>
         <path d="M0 340 Q88 286 185 316 T380 294 T565 312 L680 296 L680 410 L0 410 Z" fill="rgba(10,18,38,0.48)"/>
         <path d="M0 364 Q120 326 260 348 T510 336 L680 352 L680 410 L0 410 Z" fill="rgba(5,9,20,0.62)"/>
@@ -3872,7 +4986,7 @@
         <!-- Modern Architectural Roofline -->
         <polygon points="18,32 340,6 662,32" fill="#09132b" stroke="#22D3EE" stroke-width="1.8"/>
         <rect x="170" y="14" width="340" height="18" rx="6" fill="rgba(8,47,73,0.9)" stroke="rgba(34,211,238,0.5)"/>
-        <text x="340" y="26" text-anchor="middle" font-size="10.5" font-family="monospace" fill="#67e8f9" font-weight="700">ISLAMABAD SMART VILLA &amp; TECH OFFICE • ${pktShort}</text>
+        <text x="340" y="26" text-anchor="middle" font-size="10.5" font-family="monospace" fill="#67e8f9" font-weight="700">SMART VILLA &amp; TECH OFFICE • ${pktShort}</text>
 
         <!-- ZONE 1: MASTER SMART QUARTERS (TOP-LEFT) -->
         <g data-room="quarters" style="cursor:pointer;">
@@ -3960,7 +5074,7 @@
           <rect x="114" y="282" width="84" height="46" rx="5" fill="url(#screenGlow)" stroke="#22D3EE" stroke-width="1.6"/>
           <rect x="206" y="282" width="84" height="46" rx="5" fill="url(#screenGlow)" stroke="#a855f7" stroke-width="1.6"/>
           <text x="156" y="302" text-anchor="middle" font-size="10.5" font-family="monospace" fill="#38bdf8" font-weight="700">${pktShort}</text>
-          <text x="156" y="317" text-anchor="middle" font-size="9" font-family="monospace" fill="#34d399">LVL ${vl.level || 1} • PKT</text>
+          <text x="156" y="317" text-anchor="middle" font-size="9" font-family="monospace" fill="#34d399">LVL ${vl.level || 1} • ${vlTzLabel}</text>
           <text x="248" y="302" text-anchor="middle" font-size="10.5" font-family="monospace" fill="#e9d5ff" font-weight="700">${taskCount} TASKS</text>
           <text x="248" y="317" text-anchor="middle" font-size="9" font-family="monospace" fill="#22D3EE">SKILLS: ${skillCount}</text>
           <!-- Interactive Hotspots: Desk Work & Auto-Skill -->
@@ -3970,10 +5084,10 @@
           </g>
         </g>
 
-        <!-- ZONE 4: MARGALLA ROOFTOP TERRACE (BOTTOM-RIGHT) -->
+        <!-- ZONE 4: ROOFTOP TERRACE (BOTTOM-RIGHT) -->
         <g data-room="observatory" style="cursor:pointer;">
           <rect x="348" y="224" width="308" height="172" rx="10" fill="rgba(10,18,40,0.68)" ${hl('observatory')}/>
-          <text x="362" y="244" font-size="11.5" font-family="monospace" fill="#e2e8f0" font-weight="700">🔭 MARGALLA TERRACE</text>
+          <text x="362" y="244" font-size="11.5" font-family="monospace" fill="#e2e8f0" font-weight="700">🔭 ROOFTOP TERRACE</text>
           <!-- Glass Balustrade -->
           <rect x="358" y="352" width="288" height="36" rx="4" fill="rgba(34,211,238,0.12)" stroke="#38bdf8" stroke-width="1.3"/>
           <!-- Olive Planter -->
@@ -4123,9 +5237,9 @@
 
     box.querySelector('#sk-auto-learn-btn').onclick = triggerAutoLearnSkill;
     const presets = {
-      brief: { name: 'morning_plan', trigger_phrase: 'start my day', instructions: 'Give Islamabad time & weather, list top 3 pending tasks, and move Jarvis to Tech Office.' },
+      brief: { name: 'morning_plan', trigger_phrase: 'start my day', instructions: 'Give current local time & weather, list top 3 pending tasks, and move Jarvis to Tech Office.' },
       work: { name: 'office_status', trigger_phrase: 'office report', instructions: 'Summarize today pending tasks, system health, and API key status concisely in 2 sentences.' },
-      urdu: { name: 'islamabad_greet', trigger_phrase: 'salam jarvis', instructions: 'Greet warmly in crisp English or Urdu matching the user and announce pending tasks for today.' },
+      urdu: { name: 'local_greet', trigger_phrase: 'salam jarvis', instructions: 'Greet warmly in crisp English or Urdu matching the user and announce pending tasks for today.' },
     };
     box.querySelectorAll('[data-preset]').forEach(b => {
       b.onclick = () => {
@@ -4218,43 +5332,185 @@
     if (activeMindSubtab === 'learned') {
       mList.appendChild(buildSkillManagerEl());
       mList.appendChild(buildFilesVaultEl());
-      const memHdr = document.createElement('div');
-      memHdr.className = 'section-hdr';
-      memHdr.textContent = `Stored Facts (${(latestDash.memories || []).length})`;
-      mList.appendChild(memHdr);
-      (latestDash.memories || []).forEach(m => {
-        const c = document.createElement('div'); c.className = 'card';
-        c.innerHTML = `<strong>📌 ${escapeHtml(m.key)} <span style="color:var(--text-muted);font-weight:400;">(${escapeHtml(m.category)})</span></strong><span>${escapeHtml(m.value)}</span>`;
-        mList.appendChild(c);
+
+      const vaultBox = document.createElement('div');
+      vaultBox.className = 'vw-skills-panel';
+
+      const allMemories = Array.isArray(latestDash.memories) ? latestDash.memories : [];
+      const hdrRow = document.createElement('div');
+      hdrRow.className = 'card-row';
+      const hdrTitle = document.createElement('strong');
+      hdrTitle.style.cssText = 'font-size:12px;color:var(--accent-cyan);';
+      hdrTitle.textContent = `🧠 Memory Vault (${allMemories.length})`;
+      const clearBtn = document.createElement('button');
+      clearBtn.type = 'button';
+      clearBtn.className = 'small-btn danger';
+      clearBtn.textContent = memClearPending ? 'Confirm Clear All?' : '🧹 Clear All';
+      clearBtn.onclick = async () => {
+        if (!memClearPending) {
+          memClearPending = true;
+          clearBtn.textContent = 'Confirm Clear All?';
+          setTimeout(() => { if (memClearPending) { memClearPending = false; renderMindPane(); } }, 3500);
+          return;
+        }
+        memClearPending = false;
+        await apiFetch('/api/memories/clear', { method: 'POST' });
+        latestDash.memories = [];
+        memRagResults = null;
+        showToast('Memory vault cleared');
+        renderMindPane();
+      };
+      hdrRow.append(hdrTitle, clearBtn);
+
+      const searchRow = document.createElement('div');
+      searchRow.className = 'card-row';
+      const searchIn = document.createElement('input');
+      searchIn.type = 'text';
+      searchIn.placeholder = '🔍 Search memories or semantic RAG...';
+      searchIn.value = memSearchQuery;
+      searchIn.style.flex = '1';
+      const ragBtn = document.createElement('button');
+      ragBtn.type = 'button';
+      ragBtn.className = 'small-btn';
+      ragBtn.textContent = 'RAG Search';
+      ragBtn.onclick = async () => {
+        const q = searchIn.value.trim();
+        memSearchQuery = q;
+        if (!q) { memRagResults = null; renderMindPane(); return; }
+        try {
+          const r = await apiFetch(`/api/memory/search?q=${encodeURIComponent(q)}&limit=8`);
+          const d = await r.json();
+          memRagResults = Array.isArray(d.matches) ? d.matches : [];
+          renderMindPane();
+        } catch {
+          showToast('Semantic search unavailable');
+        }
+      };
+      searchIn.oninput = () => {
+        memSearchQuery = searchIn.value;
+        if (!memSearchQuery.trim()) memRagResults = null;
+        renderFilteredFacts();
+      };
+      searchRow.append(searchIn, ragBtn);
+
+      const addForm = document.createElement('form');
+      addForm.className = 'vw-skill-form';
+      const rowTop = document.createElement('div');
+      rowTop.className = 'card-row';
+      const kIn = document.createElement('input');
+      kIn.type = 'text'; kIn.placeholder = 'Fact key (e.g. coffee_order)'; kIn.required = true; kIn.style.flex = '1';
+      const catSel = document.createElement('select');
+      ['personal', 'preference', 'work', 'health', 'contact'].forEach(cat => {
+        const opt = document.createElement('option'); opt.value = cat; opt.textContent = cat; catSel.appendChild(opt);
       });
-      if (!(latestDash.memories || []).length) {
-        const empty = document.createElement('div'); empty.className = 'card';
-        empty.textContent = 'Jarvis learns your preferences & facts automatically as you chat!';
-        mList.appendChild(empty);
-      }
+      rowTop.append(kIn, catSel);
+      const rowBot = document.createElement('div');
+      rowBot.className = 'card-row';
+      const vIn = document.createElement('input');
+      vIn.type = 'text'; vIn.placeholder = 'Value to remember...'; vIn.required = true; vIn.style.flex = '1';
+      const saveMemBtn = document.createElement('button');
+      saveMemBtn.type = 'submit'; saveMemBtn.className = 'small-btn green'; saveMemBtn.textContent = '+ Remember';
+      rowBot.append(vIn, saveMemBtn);
+      addForm.append(rowTop, rowBot);
+      addForm.onsubmit = async (e) => {
+        e.preventDefault();
+        const key = kIn.value.trim(), value = vIn.value.trim(), category = catSel.value;
+        if (!key || !value) return;
+        const r = await apiFetch('/api/memories', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ key, value, category }),
+        });
+        const d = await r.json();
+        if (r.ok && Array.isArray(d.memories)) latestDash.memories = d.memories;
+        memRagResults = null;
+        showToast(`Remembered '${key}'`);
+        renderMindPane();
+      };
+
+      const factsWrap = document.createElement('div');
+      factsWrap.style.cssText = 'display:flex;flex-direction:column;gap:6px;';
+
+      const renderFilteredFacts = () => {
+        factsWrap.textContent = '';
+        const q = memSearchQuery.trim().toLowerCase();
+        const list = memRagResults
+          ? memRagResults
+          : allMemories.filter(m => !q || String(m.key || '').toLowerCase().includes(q) || String(m.value || '').toLowerCase().includes(q) || String(m.category || '').toLowerCase().includes(q));
+        if (!list.length) {
+          const empty = document.createElement('div');
+          empty.className = 'card';
+          empty.textContent = q ? 'No matching memories found.' : 'Jarvis learns your preferences & facts automatically as you chat!';
+          factsWrap.appendChild(empty);
+          return;
+        }
+        list.forEach(m => {
+          const c = document.createElement('div');
+          c.className = 'card';
+          const top = document.createElement('div');
+          top.className = 'card-row';
+          const titleWrap = document.createElement('strong');
+          const keyLabel = m.key || m.source_type || 'memory';
+          titleWrap.textContent = `📌 ${keyLabel}`;
+          const catTag = document.createElement('span');
+          catTag.style.cssText = 'color:var(--text-muted);font-weight:400;margin-left:6px;font-size:10.5px;';
+          catTag.textContent = m.score !== undefined ? `(${Math.round(m.score * 100)}% match)` : `(${m.category || 'general'})`;
+          titleWrap.appendChild(catTag);
+          top.appendChild(titleWrap);
+
+          if (m.key) {
+            const delBtn = document.createElement('button');
+            delBtn.type = 'button';
+            delBtn.className = 'small-btn danger';
+            delBtn.style.cssText = 'padding:2px 7px;min-height:24px;font-size:10px;';
+            delBtn.textContent = '🗑️';
+            delBtn.onclick = async () => {
+              const r = await apiFetch(`/api/memories/${encodeURIComponent(m.key)}`, { method: 'DELETE' });
+              const d = await r.json();
+              if (r.ok && Array.isArray(d.memories)) latestDash.memories = d.memories;
+              memRagResults = null;
+              showToast(`Forgot '${m.key}'`);
+              renderMindPane();
+            };
+            top.appendChild(delBtn);
+          }
+          const bodyVal = document.createElement('span');
+          bodyVal.textContent = m.value || m.text || '';
+          c.append(top, bodyVal);
+          factsWrap.appendChild(c);
+        });
+      };
+
+      renderFilteredFacts();
+      vaultBox.append(hdrRow, searchRow, addForm, factsWrap);
+      mList.appendChild(vaultBox);
     } else if (activeMindSubtab === 'journal') {
+      const fallbackTzMeta = getTzDisplayMeta(getActiveBrowserOrResolvedTz());
       const vl = latestDash.virtual_life || {
         room: 'lab', roomLabel: 'Tech Office', activity: 'Working at Tech Office',
         thought: 'Ready to learn and assist you, Sir.', mood: 'focused', isSleeping: false,
         isManualOverride: false, autonomousMode: true, blockProgressPct: 50,
-        nextBlockTitle: 'Evening Transition', nextBlockTime: '18:30 PKT', xp: 100, level: 2,
-        localTime: '', dateLabel: '', city: 'Islamabad, Pakistan', timezone: 'Asia/Karachi (PKT)',
+        nextBlockTitle: 'Evening Transition', nextBlockTime: '', xp: 100, level: 2,
+        localTime: '', dateLabel: '', city: resolvedLocationCtx?.city || 'Local Sector',
+        timezone: `${getActiveBrowserOrResolvedTz()} (${fallbackTzMeta.abbrev})`,
+        tzAbbrev: fallbackTzMeta.abbrev,
         timeOfDay: 'day', pendingTasksCount: 0, vitals: { energy: 85, hunger: 84, focus: 85, curiosity: 90 },
         routine: [], worldUpdates: [], episodes: latestDash.episodes || []
       };
       const displayRoom = selectedLifeRoom || vl.room || 'lab';
+      const vlCity = escapeHtml(vl.city || resolvedLocationCtx?.city || 'Local Sector');
+      const vlTz = escapeHtml(vl.tzAbbrev || fallbackTzMeta.abbrev || 'UTC');
 
       const stage = document.createElement('div');
       stage.className = 'vw-stage';
       stage.dataset.tod = vl.timeOfDay || 'day';
       stage.innerHTML = `
         <div class="vw-top">
-          <span class="vw-pill">📍 Islamabad, PK • ${escapeHtml(vl.localTime || '')} PKT</span>
+          <span class="vw-pill">📍 ${vlCity} • ${escapeHtml(vl.localTime || '')} ${vlTz}</span>
           <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
             <button type="button" class="vw-auto-toggle ${vl.autonomousMode === false ? 'off' : ''}" id="vw-auto-life-btn">
               ${vl.autonomousMode === false ? '⏸ Auto: PAUSED' : '● Auto Life: ON'}
             </button>
-            ${vl.isManualOverride ? '<button type="button" class="small-btn" id="vw-auto-sched-btn" style="padding:2px 7px;min-height:24px;font-size:9.5px;">↺ Resume PKT</button>' : ''}
+            ${vl.isManualOverride ? '<button type="button" class="small-btn" id="vw-auto-sched-btn" style="padding:2px 7px;min-height:24px;font-size:9.5px;">↺ Resume Auto</button>' : ''}
           </div>
         </div>
         <div class="vw-kpi-strip">
@@ -4369,12 +5625,12 @@
       const pendingTodos = (latestDash.todos || []).slice(0, 4);
       if (pendingTodos.length) {
         const tHdr = document.createElement('div'); tHdr.className = 'section-hdr';
-        tHdr.textContent = `Active Islamabad Tasks (${latestDash.todos.length})`;
+        tHdr.textContent = `Active Scheduled Tasks (${latestDash.todos.length})`;
         mList.appendChild(tHdr);
         const strip = document.createElement('div'); strip.className = 'vw-task-strip';
         pendingTodos.forEach(t => {
           const row = document.createElement('div'); row.className = 'vw-task-mini';
-          row.innerHTML = `<span>• ${escapeHtml(t.task)} <em style="color:var(--text-muted);font-style:normal;">(${escapeHtml(t.due_readable || 'PKT')})</em></span>
+          row.innerHTML = `<span>• ${escapeHtml(t.task)} <em style="color:var(--text-muted);font-style:normal;">(${escapeHtml(t.due_readable || vlTz)})</em></span>
             <button type="button" class="small-btn green" style="padding:2px 7px;min-height:22px;font-size:10px;">✓</button>`;
           row.querySelector('button').onclick = async () => {
             await apiFetch(`/api/todos/${t.id}/complete`, { method: 'POST' });
@@ -4398,7 +5654,7 @@
       }
 
       if ((vl.routine || []).length) {
-        const hdr = document.createElement('div'); hdr.className = 'section-hdr'; hdr.textContent = 'Daily Islamabad Routine (PKT)'; mList.appendChild(hdr);
+        const hdr = document.createElement('div'); hdr.className = 'section-hdr'; hdr.textContent = `Daily Routine (${vlTz})`; mList.appendChild(hdr);
         vl.routine.forEach(r => {
           const row = document.createElement('div');
           row.className = `vw-routine-row ${r.status === 'active' ? 'active' : ''}`;
@@ -4420,10 +5676,43 @@
         });
       } else {
         const empty = document.createElement('div'); empty.className = 'card';
-        empty.textContent = 'Jarvis is active in his Islamabad Home & Tech Office. Tap any room or News Sync!';
+        empty.textContent = 'Jarvis is active in his Smart Home & Tech Office. Tap any room or News Sync!';
         mList.appendChild(empty);
       }
     } else {
+      const dbg = lastTimeDebugInfo || latestDash.time_debug || {};
+      const loc = resolvedLocationCtx || latestDash.location_context || {};
+      const dbgCard = document.createElement('div');
+      dbgCard.className = 'card';
+      const dbgTitle = document.createElement('strong');
+      dbgTitle.textContent = '🧭 Time & Location Debug';
+      const dbgLine = document.createElement('span');
+      dbgLine.style.cssText = 'font-family:var(--font-mono);font-size:10.5px;color:var(--accent-cyan);line-height:1.5;word-break:break-word;';
+      dbgLine.textContent =
+        `Client TZ: ${dbg.clientTimezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'unknown'} | ` +
+        `Server Time: ${dbg.serverTime || '--'} | ` +
+        `UTC: ${dbg.utcTime || new Date().toISOString()} | ` +
+        `Resolved City: ${dbg.resolvedCity || loc.city || 'Unknown'} | ` +
+        `Source: ${dbg.source || loc.source || 'unknown'}`;
+      const dbgActions = document.createElement('div');
+      dbgActions.className = 'card-row';
+      const geoRefreshBtn = document.createElement('button');
+      geoRefreshBtn.type = 'button';
+      geoRefreshBtn.className = 'small-btn';
+      geoRefreshBtn.textContent = '📍 Detect GPS / Sync';
+      geoRefreshBtn.onclick = () => requestBrowserLocation(true);
+      dbgActions.appendChild(geoRefreshBtn);
+      if (loc.source === 'manual' && loc.manualCity) {
+        const clrManualBtn = document.createElement('button');
+        clrManualBtn.type = 'button';
+        clrManualBtn.className = 'small-btn danger';
+        clrManualBtn.textContent = `Clear Manual (${loc.manualCity}) ✕`;
+        clrManualBtn.onclick = () => void clearManualLocationOverride();
+        dbgActions.appendChild(clrManualBtn);
+      }
+      dbgCard.append(dbgTitle, dbgLine, dbgActions);
+      mList.appendChild(dbgCard);
+
       const w = latestDash.system_report_weekly || {}, m = latestDash.system_report_monthly || {};
       const hdr = document.createElement('div'); hdr.className = 'stat-grid';
       hdr.innerHTML = `
@@ -4482,18 +5771,211 @@
       });
       if (latestDash.key_status) updateActiveKeyBadge(latestDash.key_status);
       if (latestDash.desktop_agent) updatePcAgentBadge(Boolean(latestDash.desktop_agent.connected), latestDash.desktop_agent.agent || null);
-      renderTasksPane(); renderContactsList(); renderMindPane();
+      if (latestDash.user_mood) setMood(latestDash.user_mood);
+      if (latestDash.location_context) applyResolvedContext(latestDash.location_context, latestDash.time_debug || null);
+      renderTasksPane(); renderContactsList(); renderMindPane(); renderHudDeckWidgets();
     } catch {}
+  }
+
+  // Phase 6: Collapsible Stark HUD Telemetry Deck Controllers
+  function formatUptimeShort(sec) {
+    const s = Math.max(0, Number(sec || 0));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    if (h > 0) return `${h}h ${m}m`;
+    return `${m}m ${s % 60}s`;
+  }
+
+  function renderHudTranscriptFeed() {
+    const listEl = document.getElementById('hud-transcript-list');
+    if (!listEl) return;
+    listEl.textContent = '';
+    if (!liveTranscriptLog.length) {
+      const empty = document.createElement('div');
+      empty.className = 'hud-stream-item';
+      empty.textContent = 'Awaiting live voice or text traffic...';
+      listEl.appendChild(empty);
+      return;
+    }
+    liveTranscriptLog.slice(0, 14).forEach(entry => {
+      const row = document.createElement('div');
+      row.className = 'hud-stream-item';
+      const head = document.createElement('strong');
+      head.style.color = entry.role === 'YOU' ? 'var(--accent-gold)' : 'var(--accent-cyan)';
+      head.textContent = `${entry.role} • ${entry.time}: `;
+      const body = document.createElement('span');
+      body.textContent = entry.text;
+      row.append(head, body);
+      listEl.appendChild(row);
+    });
+  }
+
+  function renderHudThoughtStream() {
+    const box = document.getElementById('hud-thought-stream');
+    const roomLbl = document.getElementById('hud-life-room-lbl');
+    if (!box) return;
+    box.textContent = '';
+    const vl = latestDash?.virtual_life;
+    if (roomLbl && vl?.roomLabel) roomLbl.textContent = String(vl.roomLabel).toUpperCase();
+    if (vl?.thought) {
+      const cur = document.createElement('div');
+      cur.className = 'hud-stream-item';
+      const tag = document.createElement('strong');
+      tag.style.color = 'var(--accent-cyan)';
+      tag.textContent = `${vl.activity || 'Active'} (${String(vl.mood || 'focused').toUpperCase()}): `;
+      const txt = document.createElement('span');
+      txt.textContent = vl.thought;
+      cur.append(tag, txt);
+      box.appendChild(cur);
+    }
+    const eps = (vl?.episodes || latestDash?.episodes || []).slice(0, 5);
+    eps.forEach(ep => {
+      const row = document.createElement('div');
+      row.className = 'hud-stream-item';
+      row.textContent = `${ep.summary || ''}${ep.created_at ? ' • ' + ep.created_at : ''}`;
+      box.appendChild(row);
+    });
+    if (!box.childNodes.length) {
+      const empty = document.createElement('div');
+      empty.className = 'hud-stream-item';
+      empty.textContent = 'Virtual life cognitive stream standby.';
+      box.appendChild(empty);
+    }
+  }
+
+  function renderHudDeckWidgets() {
+    renderHudThoughtStream();
+    renderHudTranscriptFeed();
+
+    const tasksBox = document.getElementById('hud-tasks-mini');
+    if (tasksBox) {
+      tasksBox.textContent = '';
+      const todos = (latestDash?.todos || []).slice(0, 4);
+      if (!todos.length) {
+        const ok = document.createElement('div');
+        ok.className = 'hud-stream-item';
+        ok.textContent = 'All clear — zero pending tasks.';
+        tasksBox.appendChild(ok);
+      } else {
+        todos.forEach(t => {
+          const row = document.createElement('div');
+          row.className = 'hud-stream-item';
+          row.textContent = `• ${t.task}${t.due_readable ? ' (' + t.due_readable + ')' : ''}`;
+          tasksBox.appendChild(row);
+        });
+      }
+    }
+
+    const keysBox = document.getElementById('hud-keys-health');
+    if (keysBox) {
+      keysBox.textContent = '';
+      const ks = latestDash?.key_status;
+      const keys = ks?.keys || [];
+      if (!keys.length) {
+        const empty = document.createElement('div');
+        empty.className = 'hud-stream-item';
+        empty.textContent = 'No API keys detected in key pool.';
+        keysBox.appendChild(empty);
+      } else {
+        keys.forEach(k => {
+          const row = document.createElement('div');
+          row.className = 'hud-stream-item';
+          row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:6px;';
+          const lbl = document.createElement('span');
+          lbl.textContent = `${k.label}${ks.activeId === k.id ? ' ★' : ''}`;
+          const st = document.createElement('strong');
+          st.style.color = k.status === 'ready' ? 'var(--accent-green)' : k.status === 'cooldown' ? 'var(--accent-gold)' : 'var(--accent-red)';
+          st.textContent = k.status === 'cooldown' ? `${k.cooldownRemainingSec}s` : String(k.status || 'unknown').toUpperCase();
+          row.append(lbl, st);
+          keysBox.appendChild(row);
+        });
+      }
+    }
+  }
+
+  async function syncHudTelemetry() {
+    if (!isAuthed) return;
+    try {
+      const r = await apiFetch('/api/hud/telemetry');
+      if (!r.ok) return;
+      const t = await r.json();
+      const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+      setTxt('hud-stat-rss', `${t.rss_mb ?? '--'} MB`);
+      setTxt('hud-stat-cpu', `${t.load_avg ?? '--'} / ${t.cpu_count ?? 1}C`);
+      setTxt('hud-stat-db', `${String(t.db_mode || 'local').toUpperCase()}${t.pgvector ? ' + RAG' : ''}`);
+      setTxt('hud-stat-tools', `${t.tools_count ?? 0}T • ${t.desktop_agent_connected ? 'PC ON' : 'PC OFF'}`);
+      setTxt('hud-stat-uptime', formatUptimeShort(t.uptime_sec));
+      setTxt('hud-stat-issues', String(t.unresolved_issues ?? 0));
+      if (t.user_mood) setMood(t.user_mood);
+      if (t.location_context) applyResolvedContext(t.location_context, t.time_debug || null);
+    } catch {}
+  }
+
+  async function fetchHudWeather(city = activeHudCity) {
+    if (!isAuthed) return;
+    const cleanCity = String(city || '').trim();
+    activeHudCity = cleanCity;
+    if (cleanCity) {
+      localStorage.setItem('jarvis_hud_city', activeHudCity);
+    } else {
+      localStorage.removeItem('jarvis_hud_city');
+    }
+    document.querySelectorAll('[data-hud-city]').forEach(btn => {
+      btn.classList.toggle('active', (btn.dataset.hudCity || '').toLowerCase() === cleanCity.toLowerCase());
+    });
+    const box = document.getElementById('hud-weather-box');
+    const mini = document.getElementById('hud-mini-weather');
+    if (box) box.textContent = cleanCity ? `Fetching live telemetry for ${cleanCity}...` : 'Fetching local weather telemetry...';
+    try {
+      const qs = cleanCity ? `?city=${encodeURIComponent(cleanCity)}` : '';
+      const r = await apiFetch(`/api/hud/weather${qs}`);
+      const d = await r.json();
+      if (d.location_context) {
+        applyResolvedContext(d.location_context);
+      }
+      if (d.status === 'success') {
+        if (box) box.textContent = d.message || `${d.city}: ${d.temperature_c}°C (${d.condition})`;
+        if (mini) {
+          const icon = getSourceBadgeIcon(d.location_context?.source || (cleanCity ? 'manual' : 'unknown'));
+          const lbl = d.city || cleanCity || 'Unknown';
+          mini.textContent = `${icon} ${lbl} • ${d.temperature_c ?? '--'}°C`;
+        }
+      } else {
+        if (box) box.textContent = d.message || `Weather unavailable${cleanCity ? ' for ' + cleanCity : ''}.`;
+      }
+    } catch {
+      if (box) box.textContent = `Weather telemetry offline${cleanCity ? ' for ' + cleanCity : ''}.`;
+    }
+  }
+
+  function toggleHudDeck(forceOpen = null) {
+    const deck = document.getElementById('hud-deck');
+    const btn = document.getElementById('btn-hud-deck');
+    if (!deck) return;
+    const nextOpen = forceOpen === null ? !deck.classList.contains('open') : Boolean(forceOpen);
+    deck.classList.toggle('open', nextOpen);
+    if (btn) btn.classList.toggle('active', nextOpen);
+    playHudSfx('click');
+    if (nextOpen) {
+      renderHudDeckWidgets();
+      void syncHudTelemetry();
+      void fetchHudWeather(activeHudCity);
+    }
   }
 
   // Real-time local Virtual Life clock/room refresh (0 API cost)
   setInterval(async () => {
-    if (!isAuthed || activeMindSubtab !== 'journal') return;
+    if (!isAuthed) return;
+    if (document.getElementById('hud-deck')?.classList.contains('open')) {
+      void syncHudTelemetry();
+    }
+    if (activeMindSubtab !== 'journal') return;
     try {
       const r = await apiFetch('/api/life');
       if (r.ok && latestDash) {
         latestDash.virtual_life = await r.json();
         renderMindPane();
+        renderHudThoughtStream();
       }
     } catch {}
   }, 30000);
@@ -4511,7 +5993,11 @@
       if (authToken) localStorage.setItem('jarvis_token', authToken);
       isAuthed = true; errEl.textContent = ''; authOverlay.style.display = 'none';
       await ensureAudioUnlocked();
+      playHudSfx('boot');
       initWebSocket(); refreshDashboard();
+      requestBrowserLocation(false);
+      void syncHudTelemetry();
+      void fetchHudWeather(activeHudCity);
       if (wakeEnabled) startRecognition();
     } catch { errEl.textContent = 'Connection error.'; }
   }
@@ -4522,9 +6008,13 @@
       const d = await r.json();
       if (!d.auth_required || d.authenticated) {
         isAuthed = true; authOverlay.style.display = 'none';
-        initWebSocket(); refreshDashboard(); if (wakeEnabled) startRecognition();
+        initWebSocket(); refreshDashboard();
+        requestBrowserLocation(false);
+        void syncHudTelemetry();
+        void fetchHudWeather(activeHudCity);
+        if (wakeEnabled) startRecognition();
       } else { isAuthed = false; authOverlay.style.display = 'flex'; }
-    } catch { isAuthed = true; initWebSocket(); if (wakeEnabled) startRecognition(); }
+    } catch { isAuthed = true; initWebSocket(); requestBrowserLocation(false); if (wakeEnabled) startRecognition(); }
   }
 
   function triggerTestAudio() {
@@ -4576,27 +6066,28 @@
   document.getElementById('mob-audio-call').onclick = () => { morePopover.classList.remove('open'); startCall('audio'); };
   document.getElementById('mob-video-call').onclick = () => { morePopover.classList.remove('open'); startCall('video'); };
   document.getElementById('mob-test-voice').onclick = () => { morePopover.classList.remove('open'); triggerTestAudio(); };
-  document.getElementById('mob-stop-btn').onclick = () => { morePopover.classList.remove('open'); interruptSpeech(); };
+  if (mobStopBtn) mobStopBtn.onclick = () => { morePopover.classList.remove('open'); stopAllExecution('manual'); };
   if (btnKeySelect) btnKeySelect.onclick = () => openKeyModal();
   if (mobKeySelect) mobKeySelect.onclick = () => { morePopover.classList.remove('open'); openKeyModal(); };
-  const savedLang = localStorage.getItem('jarvis_lang_mode') || 'en';
-  if (['auto', 'en', 'ur', 'mix'].includes(savedLang)) {
-    langMode.value = savedLang;
-    mobLangMode.value = savedLang;
-  }
+  const rawSavedLang = localStorage.getItem('jarvis_lang_mode') || 'auto';
+  const savedLang = rawSavedLang === 'mix' ? 'roman' : (['auto', 'en', 'roman', 'ur'].includes(rawSavedLang) ? rawSavedLang : 'auto');
+  langMode.value = savedLang;
+  mobLangMode.value = savedLang;
+  localStorage.setItem('jarvis_lang_mode', savedLang);
   const applyLangPreference = (val) => {
-    langMode.value = val;
-    mobLangMode.value = val;
-    localStorage.setItem('jarvis_lang_mode', val);
-    if (recognition) recognition.lang = val === 'ur' ? 'ur-PK' : 'en-US';
-    const normLang = val === 'auto' ? null : val;
+    const norm = ['auto', 'en', 'roman', 'ur'].includes(val) ? val : 'auto';
+    langMode.value = norm;
+    mobLangMode.value = norm;
+    localStorage.setItem('jarvis_lang_mode', norm);
+    if (recognition) recognition.lang = norm === 'ur' ? 'ur-PK' : 'en-US';
     if (ws?.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ type: 'set_language', language: normLang }));
+      ws.send(JSON.stringify({ type: 'set_language', language: norm }));
     }
     if (liveWs?.readyState === WebSocket.OPEN) {
-      liveWs.send(JSON.stringify({ type: 'set_language', language: normLang }));
+      liveWs.send(JSON.stringify({ type: 'set_language', language: norm }));
     }
-    showToast(`Language locked: ${val.toUpperCase()}`);
+    const labelMap = { auto: 'Auto', en: 'English', roman: 'Roman Urdu', ur: 'Urdu' };
+    showToast(`Language mode: ${labelMap[norm] || norm}`);
   };
   mobLangMode.onchange = () => applyLangPreference(mobLangMode.value);
   langMode.onchange = () => applyLangPreference(langMode.value);
@@ -4635,7 +6126,8 @@
   document.getElementById('clear-chat-btn').onclick = async () => {
     await apiFetch('/api/chat/clear', { method: 'POST' });
     chatMessages.innerHTML = '<div class="msg system">Chat cleared.</div>';
-    activeJarvisBubble = null; activeSubtitleText = ''; liveSubtitle.innerText = 'Chat cleared. Ready, Sir.';
+    activeJarvisBubble = null; activeSubtitleText = ''; lastPreviewSentence = '';
+    setState('idle');
     showToast('Chat cleared');
   };
 
@@ -4714,7 +6206,8 @@
   btnVideoCall.onclick = () => startCall('video');
   if (btnScreenShare) btnScreenShare.onclick = () => void toggleScreenShare();
   if (mobScreenShare) mobScreenShare.onclick = () => { morePopover.classList.remove('open'); void toggleScreenShare(); };
-  btnInterrupt.onclick = interruptSpeech;
+  if (btnInterrupt) btnInterrupt.onclick = () => stopAllExecution('manual');
+  if (thinkingStopBtn) thinkingStopBtn.onclick = () => stopAllExecution('manual');
   document.getElementById('volume-slider').oninput = (e) => { masterVolume = parseFloat(e.target.value); syncVolumeSliders(); };
 
   document.getElementById('add-task-btn').onclick = async () => {
@@ -4977,7 +6470,7 @@
     setState('thinking');
 
     try {
-      const selectedLang = langMode.value === 'auto' ? null : langMode.value;
+      const selectedLang = langMode.value || 'auto';
       const r = await apiFetch('/api/vision/analyze', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -5008,8 +6501,7 @@
         extWrap.style.display = 'flex';
       }
       clearPendingImage();
-      addChatBubble('jarvis', d.reply, null, null, null, d.extracted_text || null, d.detected_mode || mode);
-      liveSubtitle.innerText = d.reply;
+      addChatBubble('jarvis', d.reply, null, null, null, d.extracted_text || null, d.detected_mode || mode, prompt);
       if (d.audio_base64) playAudioBase64(d.audio_base64, d.reply, true, d.audio_mime || 'audio/mpeg');
       else {
         setState('idle');
@@ -5017,7 +6509,7 @@
       }
     } catch {
       resBox.textContent = 'Vision analysis request failed.';
-      setState('idle');
+      transitionError('Vision analysis request failed.');
     }
   }
 
@@ -5530,8 +7022,7 @@
       });
       const d = await r.json();
       if (d.message) {
-        addChatBubble('jarvis', `☀️ ${d.message}`);
-        liveSubtitle.innerText = d.message;
+        addChatBubble('jarvis', `☀️ ${d.message}`, null, null, null, null, null, 'Give me my proactive briefing');
         if (d.audio_base64) playAudioBase64(d.audio_base64, d.message, true, d.audio_mime || 'audio/mpeg');
       }
     } catch {
@@ -5559,8 +7050,11 @@
   };
 
   document.getElementById('agent-preset-btn').onclick = () => {
+    const cityTxt = resolvedLocationCtx?.city && resolvedLocationCtx.city !== 'Unknown'
+      ? `${resolvedLocationCtx.city} weather`
+      : 'local weather';
     document.getElementById('agent-goal-input').value =
-      'Check my pending tasks, inspect Islamabad weather, and summarize recent technology news.';
+      `Check my pending tasks, inspect ${cityTxt}, and summarize recent technology news.`;
   };
 
   document.getElementById('agent-plan-form').onsubmit = async (e) => {
@@ -5664,6 +7158,108 @@
     switchTab('chat');
   };
 
+  // Phase 6: HUD Deck, FX Mode, Synthesized SFX & Map Controls
+  const toggleSfx = () => {
+    sfxEnabled = !sfxEnabled;
+    localStorage.setItem('jarvis_hud_sfx', sfxEnabled ? 'true' : 'false');
+    syncSfxButtons();
+    if (sfxEnabled) playHudSfx('click');
+    showToast(sfxEnabled ? 'HUD sound effects enabled' : 'HUD sound effects muted');
+  };
+  document.getElementById('btn-sfx-toggle')?.addEventListener('click', toggleSfx);
+  document.getElementById('mob-sfx-toggle')?.addEventListener('click', () => { morePopover.classList.remove('open'); toggleSfx(); });
+  document.getElementById('hud-sfx-btn')?.addEventListener('click', toggleSfx);
+
+  document.getElementById('btn-hud-deck')?.addEventListener('click', () => toggleHudDeck());
+  document.getElementById('mob-hud-deck')?.addEventListener('click', () => { morePopover.classList.remove('open'); toggleHudDeck(true); });
+  document.getElementById('hud-deck-close-btn')?.addEventListener('click', () => toggleHudDeck(false));
+  document.getElementById('hud-refresh-btn')?.addEventListener('click', () => {
+    playHudSfx('click');
+    refreshDashboard();
+    void syncHudTelemetry();
+    void fetchHudWeather(activeHudCity);
+  });
+  document.getElementById('hud-wx-refresh-btn')?.addEventListener('click', () => {
+    playHudSfx('click');
+    void fetchHudWeather(activeHudCity);
+  });
+  document.getElementById('hud-open-tasks-btn')?.addEventListener('click', () => {
+    toggleHudDeck(false);
+    switchTab('tasks');
+  });
+  document.getElementById('hud-transcript-clear-btn')?.addEventListener('click', () => {
+    liveTranscriptLog.length = 0;
+    renderHudTranscriptFeed();
+  });
+  document.getElementById('hud-fx-cycle-btn')?.addEventListener('click', () => {
+    const order = ['auto', 'full', 'lite'];
+    const next = order[(order.indexOf(hudFxPref) + 1) % order.length];
+    applyHudFxMode(next);
+    buildHoloParticles();
+    playHudSfx('click');
+    showToast(`HUD FX: ${next.toUpperCase()} (${hudFxEffective.toUpperCase()})`);
+  });
+  document.getElementById('hud-alert-toggle-btn')?.addEventListener('click', () => {
+    clearTimeout(alertResetTimer);
+    if (currentState === 'alert') {
+      setState('idle');
+    } else {
+      setState('alert');
+      playHudSfx('alert');
+      showToast('⚠️ Alert Mode Active (Crimson HUD Test)');
+      alertResetTimer = setTimeout(() => { if (currentState === 'alert') setState('idle'); }, 4500);
+    }
+  });
+  document.getElementById('hud-key-probe-btn')?.addEventListener('click', async () => {
+    const btn = document.getElementById('hud-key-probe-btn');
+    if (btn) { btn.disabled = true; btn.textContent = 'Probing...'; }
+    try {
+      const r = await apiFetch('/api/keys/probe', { method: 'POST' });
+      const d = await r.json();
+      if (d?.status) {
+        if (!latestDash) latestDash = {};
+        latestDash.key_status = d.status;
+        updateActiveKeyBadge(d.status);
+        renderHudDeckWidgets();
+      }
+      showToast(d?.message || 'Key probe finished');
+    } catch {
+      showToast('Key probe failed');
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = 'Auto-Find'; }
+    }
+  });
+
+  document.getElementById('hud-manual-loc-clear')?.addEventListener('click', () => {
+    playHudSfx('click');
+    void clearManualLocationOverride();
+  });
+  document.getElementById('hud-enable-loc-btn')?.addEventListener('click', () => {
+    playHudSfx('click');
+    requestBrowserLocation(true);
+  });
+
+  document.querySelectorAll('#hud-map-nodes .map-city-node').forEach(node => {
+    node.addEventListener('click', () => {
+      const city = node.dataset.city || '';
+      const coords = node.dataset.coords || city;
+      const coordEl = document.getElementById('hud-map-coords');
+      if (coordEl) coordEl.textContent = coords;
+      playHudSfx('click');
+      void fetchHudWeather(city);
+    });
+  });
+  document.querySelectorAll('[data-hud-city]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const city = btn.dataset.hudCity || '';
+      const matchNode = city ? document.querySelector(`#hud-map-nodes .map-city-node[data-city="${city}"]`) : null;
+      const coordEl = document.getElementById('hud-map-coords');
+      if (coordEl) coordEl.textContent = matchNode?.dataset?.coords || (city ? `${city.toUpperCase()} SECTOR` : 'AUTO SECTOR');
+      playHudSfx('click');
+      void fetchHudWeather(city);
+    });
+  });
+
   window.addEventListener('keydown', (e) => {
     if (e.ctrlKey && e.code === 'Space') {
       e.preventDefault();
@@ -5673,6 +7269,9 @@
     } else if (e.altKey && e.key.toLowerCase() === 'w') {
       e.preventDefault();
       openQuickWhatsAppModal();
+    } else if (e.altKey && e.key.toLowerCase() === 'h') {
+      e.preventDefault();
+      toggleHudDeck();
     } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       openCmdModal();
@@ -5686,6 +7285,9 @@
     }
   }));
 
+  applyHudFxMode(hudFxPref);
+  syncSfxButtons();
+  runBootSequence();
   updateWakeBadge();
   updateLiveVoiceBadge();
   initScene();

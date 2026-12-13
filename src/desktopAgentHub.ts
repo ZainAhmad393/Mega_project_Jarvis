@@ -1,7 +1,8 @@
 import crypto from "node:crypto";
 import { WebSocket } from "ws";
 import { logger } from "./core/logger.js";
-import { memory, getZonedParts, APP_TIMEZONE } from "./memory.js";
+import { memory } from "./memory.js";
+import { getActiveTimezone, getZonedParts } from "./core/time.js";
 import type { PermissionLevel } from "./tools/types.js";
 
 export type DesktopCommandType =
@@ -139,10 +140,10 @@ class DesktopAgentHub {
   }
 
   recordAudit(entry: Omit<DesktopAuditEntry, "id" | "timestamp">): DesktopAuditEntry {
-    const z = getZonedParts(APP_TIMEZONE);
+    const z = getZonedParts(getActiveTimezone());
     const item: DesktopAuditEntry = {
       id: this.nextAuditId++,
-      timestamp: `${z.shortDate} ${z.localTime} PKT`,
+      timestamp: `${z.shortDate} ${z.localTime} ${z.tzAbbrev}`,
       ...entry,
     };
     this.auditLog.unshift(item);
@@ -170,8 +171,8 @@ class DesktopAgentHub {
       }
     }
 
-    const z = getZonedParts(APP_TIMEZONE);
-    const nowStr = `${z.shortDate} ${z.localTime} PKT`;
+    const z = getZonedParts(getActiveTimezone());
+    const nowStr = `${z.shortDate} ${z.localTime} ${z.tzAbbrev}`;
     this.agentWs = ws;
     this.agentInfo = {
       agentId: String(initialInfo.agentId || crypto.randomUUID().slice(0, 8)),
@@ -202,9 +203,9 @@ class DesktopAgentHub {
       return;
     }
 
-    const z = getZonedParts(APP_TIMEZONE);
+    const z = getZonedParts(getActiveTimezone());
     if (this.agentInfo) {
-      this.agentInfo.lastSeenAt = `${z.shortDate} ${z.localTime} PKT`;
+      this.agentInfo.lastSeenAt = `${z.shortDate} ${z.localTime} ${z.tzAbbrev}`;
     }
 
     if (msg.type === "register") {

@@ -1,32 +1,27 @@
 import { Content, ThinkingLevel } from "@google/genai";
 import { getGeminiClient, getGeminiClientForKey, GEMINI_TEXT_MODEL, GEMINI_LITE_MODEL } from "./geminiClient.js";
 import { keyManager, ApiKeySlot } from "./keyManager.js";
-import { memory, getZonedParts, APP_TIMEZONE } from "./memory.js";
+import { memory } from "./memory.js";
+import { contextManager } from "./core/contextManager.js";
 import { FUNCS, GEMINI_TOOL_DECLARATIONS, TOOL_DEFINITIONS, ToolContext, executePendingAction } from "./tools.js";
 import { virtualLife } from "./virtualLife.js";
 import { desktopAgentHub } from "./desktopAgentHub.js";
 import { visionEngine } from "./visionEngine.js";
 import { getActiveWorkspaceToken } from "./workspaceService.js";
+import { detectMood, MOOD_STYLE, Mood } from "./mood.js";
+import {
+  LanguagePreference,
+  ResolvedReplyLanguage,
+  buildLanguageRule,
+  containsUrduScript,
+  detectInputLanguage,
+  normalizeLanguagePreference,
+  resolveReplyLanguage,
+} from "./core/language.js";
 
 const SENTENCE_END = /([.!?؛؟۔]\s+)/;
-const ARABIC_SCRIPT = /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/;
 const MAX_HISTORY = 14;
 const MAX_TOOL_ROUNDS = 3;
-
-// Strict unambiguous Roman Urdu vocabulary (never include common English words like main/me/or/ha)
-const ROMAN_URDU_WORDS = new Set([
-  "aap", "kaise", "kese", "kesy", "kaisa", "kaisi", "kya", "hain", "hai", "hei",
-  "nahin", "nahi", "nhi", "haan", "theek", "thk", "kahan", "kyun", "kyn", "kab",
-  "mein", "mujhe", "mujy", "mera", "meri", "mere", "mery", "apna", "apni", "hum",
-  "yeh", "woh", "abhi", "pehle", "baad", "saath", "sath", "karna", "krna", "kro",
-  "karo", "krdo", "kardo", "kare", "karu", "kahu", "sakta", "skta", "batao", "btao",
-  "kaho", "bolo", "sunao", "dikhao", "chalao", "lagao", "kholo", "kuch", "koun",
-  "kaun", "kia", "kitna", "kitni", "bhej", "bhejo", "likho", "yaad", "bhai", "bahi",
-  "yaar", "chaho", "chahta", "madad", "tumhe", "tumy", "mausam", "raha", "rahi",
-  "rha", "rhi", "acha", "accha", "bohat", "bahut", "bht", "zara", "zaroor",
-  "shukriya", "hoon", "baat", "isko", "usko", "uska", "uski", "unka", "gaya",
-  "gayi", "puchu", "pooch", "kehta", "kaha", "assalamualaikum", "salam", "ruko", "suno",
-]);
 
 function escapeRegex(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -37,7 +32,7 @@ function hasPhrase(clean: string, phrases: string[]): boolean {
 }
 
 function msgLanguage(msg: string): string {
-  return ARABIC_SCRIPT.test(msg) ? "ur" : "en";
+  return detectInputLanguage(msg);
 }
 
 export interface StreamChunk {
@@ -57,7 +52,9 @@ export interface StreamChunk {
 export class JarvisAI {
   private groqModel: string;
   private groqFastModel: string;
-  private preferredLanguage: string | null = null;
+  private preferredLanguage: LanguagePreference = "auto";
+  private currentUserMood: Mood = "neutral";
+  private lastAssistantReply = "";
   private history: Array<{ role: "user" | "assistant"; content: string }> = [];
 
   constructor() {
@@ -65,35 +62,90 @@ export class JarvisAI {
     this.groqFastModel = (process.env.GROQ_FAST_MODEL || "llama-3.1-8b-instant").trim();
   }
 
-  getPreferredLanguage(): string | null {
+  getLastUserMood(): Mood {
+    return this.currentUserMood;
+  }
+
+  getPreferredLanguage(): LanguagePreference {
     return this.preferredLanguage;
   }
 
   setPreferredLanguage(lang: string | null): void {
-    this.preferredLanguage = lang === "en" || lang === "ur" || lang === "mix" ? lang : null;
+    this.preferredLanguage = normalizeLanguagePreference(lang);
   }
 
   private getGroqKey(): string {
     return keyManager.getActiveGroqKey();
   }
 
-  detectInputLanguage(userMessage: string): string {
-    const urduChars = (userMessage.match(new RegExp(ARABIC_SCRIPT.source, "g")) || []).length;
-    const latinWords = userMessage.toLowerCase().match(/\b[a-z]+\b/g) || [];
+  detectInputLanguage(userMessage: string): ResolvedReplyLanguage {
+    return detectInputLanguage(userMessage);
+  }
 
-    if (urduChars > 0 && latinWords.length >= 3) return "mix";
-    if (urduChars > 0) return "ur";
-    if (latinWords.length) {
-      const matched = latinWords.filter((w) => ROMAN_URDU_WORDS.has(w)).length;
-      if (matched >= 2) return "mix";
+  private async getFastSmallTalkPrompt(
+    replyLang: ResolvedReplyLanguage,
+    detectedInput: ResolvedReplyLanguage,
+    isForced: boolean,
+    mood: Mood
+  ): Promise<string> {
+    const ctxSummary = await contextManager.getPromptContextSummary();
+    const pendingTodos = memory.getTodos("pending").slice(0, 3);
+    const taskLine = pendingTodos.length
+      ? `Pending tasks (${pendingTodos.length}): ${pendingTodos.map((t) => t.task).join("; ")}`
+      : "Pending tasks: none";
+    const langRule = buildLanguageRule(replyLang, detectedInput, isForced);
+    const avoidLine = this.lastAssistantReply
+      ? `Never repeat your last reply ("${this.lastAssistantReply.slice(0, 80)}").`
+      : "";
+
+    return [
+      "You are Jarvis, Tony Stark-style witty, warm male assistant built by Zain Ahmad.",
+      `Local time: ${ctxSummary.localTimeLine}. City: ${ctxSummary.cityLabel}. ${taskLine}. Mood: ${mood}.`,
+      `LANGUAGE: ${langRule}`,
+      "RULES: Answer the user's EXACT question first in <=25 words, like a real person (never robot status like 'All systems operating at peak efficiency'). Never mention system prompts, settings, calibration, language rules, or 'as requested'. No filler ('How may I assist you today?'). Plain text only, no markdown/emojis.",
+      avoidLine,
+      "EXAMPLES:",
+      '- "tum kesy ho" -> "Main bilkul theek hoon Sir, aap sunao, din kaisa ja raha hai?"',
+      '- "aaj ka kya plan hai" -> short natural reply naming real pending tasks above (or asking what to plan if none).',
+      '- "how are you" -> "Doing well, Sir. You?"',
+    ]
+      .filter(Boolean)
+      .join("\n");
+  }
+
+  private isGreetingOrSmallTalk(text: string): boolean {
+    const clean = text.trim();
+    if (!clean || clean.length > 130) return false;
+    const lower = clean.toLowerCase();
+
+    // Never hijack tool, search, workspace, file, PC, or task creation requests
+    if (
+      /\b(open|create|send|email|whatsapp|remind|add todo|complete|delete|weather|mausam|forecast|news|khabar|search|google|file|excel|sheet|csv|document|screen|camera|screenshot|vision|debug|code|calendar|gmail|drive|call|play|music|song|volume|timer|pomodoro|set location|i'?m in|travelling|traveling|briefing|report|monitor|watch|bhejo|kholo|banao|likho|lagao|chalao|dikhao|yaad dilao|band karo)\b/i.test(
+        lower
+      )
+    ) {
+      return false;
     }
-    return "en";
+
+    // Explicit small-talk / conversational check-ins & "today's plan" questions
+    return (
+      /\b(how are you|how r u|how's it going|what's up|wassup|sup|who are you|good morning|good afternoon|good evening|good night|hello|hi|hey|thanks|thank you|bye|goodbye)\b/i.test(
+        lower
+      ) ||
+      /\b(kesy|kese|kaise|kaisa|kaisi|haal|kya haal|sab theek|theek ho|theek h|salam|assalam|assalamualaikum|shukriya|aaj ka kya plan|kya plan hai|kya kar rahe|kya chal raha|puch raha|sunao|din kaisa)\b/i.test(
+        lower
+      ) ||
+      containsUrduScript(clean) && clean.length <= 60 && !/[؟?]/.test(clean)
+    );
   }
 
   private async getSystemPrompt(
-    language: string = "en",
+    replyLang: ResolvedReplyLanguage = "en",
     isMobile: boolean = false,
-    query: string = ""
+    query: string = "",
+    mood: Mood = this.currentUserMood,
+    detectedInput: ResolvedReplyLanguage = replyLang,
+    isForced: boolean = false
   ): Promise<string> {
     let memoryContext = "";
     try {
@@ -101,25 +153,12 @@ export class JarvisAI {
     } catch {
       memoryContext = "";
     }
-    const z = getZonedParts(APP_TIMEZONE);
-    const nowStr = `${z.weekday}, ${z.shortDate} ${z.localTime} PKT (Islamabad, Pakistan)`;
+    const ctxSummary = await contextManager.getPromptContextSummary();
     const life = virtualLife.getSnapshot();
-
-    let langInstruction: string;
-    if (language === "ur") {
-      langInstruction =
-        "LANGUAGE RULE (STRICT): Reply 100% in warm, natural, everyday Pakistani Urdu script (اردو). " +
-        "Do NOT switch to English unless reciting an exact proper noun. Address the user as 'سر' or 'جناب'. Write your name as 'جاروس' (NEVER J.A.R.V.I.S).";
-    } else if (language === "mix") {
-      langInstruction =
-        "LANGUAGE RULE (STRICT): The user spoke in Roman Urdu / Urdu-English mix. " +
-        "Reply in warm, natural, conversational Pakistani Urdu script (اردو) so pronunciation is authentic Pakistani Urdu — " +
-        "NEVER output Roman Urdu in Latin letters and NEVER write J.A.R.V.I.S with dots. Address the user as 'سر'.";
-    } else {
-      langInstruction =
-        "LANGUAGE RULE (STRICT): Reply 100% in crisp, witty British English ASCII prose like Tony Stark's Jarvis. " +
-        "NEVER switch to Urdu, Arabic, or Hindi characters or insert Urdu words unless explicitly asked. Always write 'Jarvis', NEVER 'J.A.R.V.I.S.' with dots. Address the user as 'Sir'.";
-    }
+    const langInstruction = buildLanguageRule(replyLang, detectedInput, isForced);
+    const avoidRepeat = this.lastAssistantReply
+      ? `NEVER repeat or paraphrase your exact previous reply ("${this.lastAssistantReply.slice(0, 100)}").`
+      : "";
 
     const agent = desktopAgentHub.getAgentInfo();
     const agentLine = agent
@@ -129,35 +168,40 @@ export class JarvisAI {
     const wsTokenActive = Boolean(getActiveWorkspaceToken());
     const waCloudActive = Boolean(process.env.WHATSAPP_ACCESS_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID);
 
-    return `You are Jarvis, a sharp, loyal, intelligent male AI assistant inspired by Iron Man, built by Zain Ahmad.
-Current Islamabad, Pakistan time: ${nowStr}
+    return `You are Jarvis, a sharp, loyal, warm male AI assistant inspired by Tony Stark's Jarvis, built by Zain Ahmad.
+Current local time: ${ctxSummary.localTimeLine}, city: ${ctxSummary.cityLabel}, weather: ${ctxSummary.weatherLine}.
+LOCATION & TIME ACCURACY RULE: Never guess or invent the current time, date, or city. Always use the exact local time and city provided above; if city is Unknown, say so honestly and offer to enable location or use set_location. Use the set_location tool whenever the user says they are in or travelling to a city (or asks to reset location to auto).
 Client device: ${isMobile ? "Mobile Phone (native mobile apps enabled: whatsapp://, vnd.youtube://, instagram://)" : "Desktop Chrome Browser (web apps enabled: https://web.whatsapp.com/, https://sheets.new, https://docs.new)"}
 ${agentLine}
 Google Workspace (Calendar/Gmail/Drive): ${wsTokenActive ? "SIGNED IN (live Calendar, Gmail & Drive tools ready)" : "NOT SIGNED IN (prompt user to click 'Sign in with Google' if they request personal Calendar/Gmail/Drive data)"}.
 WhatsApp Delivery Mode: ${waCloudActive ? "Meta WhatsApp Cloud API + free Chrome/mobile fallback (confirmation required)" : "Free Chrome Web / Mobile App deep link (confirmation required)"}.
 Jarvis Virtual Life right now: Lvl ${life.level} (${life.xp} XP) | ${life.activity} in ${life.roomLabel} | Mood: ${life.mood} | Energy: ${life.vitals.energy}% | Auto-Life: ${life.autonomousMode ? "ON" : "PAUSED"} | Pending Tasks: ${life.pendingTasksCount}.
+USER MOOD STYLE (${mood}): ${MOOD_STYLE[mood]}
 
 PERSISTENT MEMORY, CONTACTS & VIRTUAL LIFE JOURNAL:
 ${memoryContext}
 
+CONVERSATION STYLE & FEW-SHOT EXAMPLES:
+- User: "tum kesy ho" -> Jarvis: "Main bilkul theek hoon Sir, aap sunao, din kaisa ja raha hai?"
+- User: "aaj ka kya plan hai" -> Short reply grounded in Sir's real pending tasks above (or ask what to tackle if none are pending).
+- User: "how are you" -> Jarvis: "Doing well, Sir. You?"
+
 RULES:
-1. DIRECT & RELEVANT ANSWERS: Answer the exact question asked accurately and concisely. Never invent unrelated questions or off-topic tangents.
-2. USE TOOLS & LIVE SEARCH IMMEDIATELY:
-   - Multi-Step Goal Execution: When asked to complete a multi-part workflow (e.g. gather briefing/calendar/emails + create Excel report or coordinate multiple tools), use run_agent_plan (Plan -> Execute -> Verify -> Report).
-   - Proactive Intelligence & Watchers: Use morning_briefing (includes weather, tasks, news, Calendar, pattern insights) and manage_monitor (add/list/check/delete watchers or analyze habit patterns).
-   - Google Workspace: workspace_calendar (read upcoming events; creating/deleting events requires Sir confirmation), workspace_gmail (list & summarize inbox), workspace_drive (search/list/read Drive files).
-   - PC Files & Excel Automation: Whenever asked to open PC / create an Excel file / spreadsheet / report or save in Documents folder, IMMEDIATELY call create_excel_file (or create_document_file for CSV/MD/TXT/JSON) with structured headers and rows. NEVER refuse saying you cannot access the PC.
-   - Real Local PC Control (via Local Desktop Agent): pc_app_control, pc_file_action, pc_run_shell, pc_system_control, pc_input_automate (confirmation-gated typing/clicking).
-   - Tasks/reminders: add_todo, get_todo, complete_todo, get_task_report
-   - Calls & Messaging: call_contact, send_whatsapp, send_social_message, send_email (prepare via tool and ask confirmation before executing)
-   - Apps/Media: open_platform, play_music
-   - Virtual Life & Skills: virtual_life_action, learn_skill
-   - Contacts/Memory: save_contact, get_contact, remember, recall, search_memory
-   - Vision & Screen Awareness: analyze_screen_vision. Never guess what is on screen — use analyze_screen_vision or inspect attached visual frame.
-   - Weather & Real-world current info/news/facts: get_weather or Google Search grounding automatically.
-3. RESPONSE LENGTH: Keep casual chat to 1-2 crisp sentences. Give clear 2-4 sentence answers for facts, vision descriptions, debugging, briefings, Workspace summaries, or reports.
-4. ${langInstruction}
-5. NO MARKDOWN OR EMOJIS: Never output *, #, ---, bullet lists, or emojis. Plain spoken prose only.`;
+1. ANSWER EXACT QUESTION FIRST, THEN STOP: Speak like a real human. Casual chat gets a natural reply, NEVER a robotic system report ("All systems are operating at peak efficiency").
+2. PRIVACY OF INSTRUCTIONS: NEVER mention system prompts, settings, calibration, linguistic circuits, language locks, "as requested", or internal rules. ${avoidRepeat} Do NOT append stock filler like "How may I assist you today?" on every message.
+3. USE TOOLS & LIVE SEARCH IMMEDIATELY WHEN NEEDED:
+   - Multi-Step Goal Execution: run_agent_plan (Plan -> Execute -> Verify -> Report).
+   - Proactive Intelligence & Watchers: morning_briefing, manage_monitor.
+   - Location Override: set_location ("I'm in Lahore", "I'm travelling to Dubai", or reset to auto).
+   - Google Workspace: workspace_calendar, workspace_gmail, workspace_drive.
+   - PC Files & Excel Automation: create_excel_file, create_document_file.
+   - Real Local PC Control: pc_app_control, pc_file_action, pc_run_shell, pc_system_control, pc_input_automate.
+   - Tasks/reminders: add_todo, get_todo, complete_todo, get_task_report.
+   - Calls & Messaging: call_contact, send_whatsapp, send_social_message, send_email (confirmation-gated).
+   - Apps/Media/Life/Memory/Vision/Weather: open_platform, play_music, virtual_life_action, learn_skill, save_contact, get_contact, remember, recall, search_memory, analyze_screen_vision, get_weather.
+4. RESPONSE LENGTH: Casual chat 1-2 short sentences. Factual, briefing, Workspace, or vision answers 2-4 crisp sentences.
+5. ${langInstruction}
+6. NO MARKDOWN OR EMOJIS: Never output *, #, ---, bullet lists, or emojis. Plain spoken prose only.`;
   }
 
   private async checkPendingConfirmation(
@@ -271,9 +315,13 @@ RULES:
       return ["Opening Chat, Sir.", "ui_tab:chat", "neutral"];
     }
 
-    if (hasPhrase(clean, ["roman urdu", "roman urdu mein", "roman urdu me", "mix mode", "urdu english mix", "mix mein baat"])) {
+    if (hasPhrase(clean, ["roman urdu", "roman urdu mein", "roman urdu me"])) {
+      this.preferredLanguage = "roman";
+      return ["Theek hai Sir, ab main Roman Urdu mein baat karunga.", "ui_lang:roman", "joy"];
+    }
+    if (hasPhrase(clean, ["mix mode", "urdu english mix", "mix mein baat"])) {
       this.preferredLanguage = "mix";
-      return ["ٹھیک ہے سر، اب ہم پاکستانی اردو میں بات کریں گے۔", "ui_lang:mix", "joy"];
+      return ["Theek hai Sir, ab hum Urdu English mix mein baat karenge.", "ui_lang:roman", "joy"];
     }
     if (hasPhrase(clean, ["switch to urdu", "speak in urdu", "speak urdu", "urdu mode", "urdu mein baat", "urdu me baat", "urdu mein bolo", "urdu bolo"])) {
       this.preferredLanguage = "ur";
@@ -284,7 +332,7 @@ RULES:
       return ["Right away, Sir. Switching to English mode.", "ui_lang:en", "joy"];
     }
     if (hasPhrase(clean, ["auto language", "auto mode"])) {
-      this.preferredLanguage = null;
+      this.preferredLanguage = "auto";
       return ["Language set to Auto mode, Sir.", "ui_lang:auto", "joy"];
     }
 
@@ -300,25 +348,17 @@ RULES:
 
   private checkGreetingIntent(userText: string, languageHint?: string | null): [string, string, string] | null {
     const clean = userText.toLowerCase().replace(/[^\w\s]/g, "").trim();
-    const pureGreetings = new Set([
-      "jarvis", "hi jarvis", "hello jarvis", "hey jarvis", "hi", "hello", "hey",
-      "good morning", "good evening", "good afternoon", "how are you", "how are you jarvis",
-      "are you there", "wake up",
-    ]);
-    if (!pureGreetings.has(clean)) return null;
-    const activeLang =
-      languageHint === "en" || languageHint === "ur" || languageHint === "mix"
-        ? languageHint
-        : this.preferredLanguage || "en";
-    if (activeLang === "ur" || activeLang === "mix") {
-      return ["جی سر، میں حاضر ہوں۔ فرمائیے کیا حکم ہے؟", "chat", "joy"];
+    // Only instant-ack bare wake triggers; real greetings/questions go to fast small-talk LLM so replies are natural & varied
+    const pureWakeCalls = new Set(["jarvis", "hey jarvis", "are you there", "wake up"]);
+    if (!pureWakeCalls.has(clean)) return null;
+    const pref = languageHint ? normalizeLanguagePreference(languageHint) : this.preferredLanguage;
+    if (pref === "ur") {
+      return ["جی سر، میں سن رہا ہوں۔", "chat", "joy"];
     }
-    const responses = [
-      "At your service, Sir. I am listening.",
-      "Online and ready, Sir. Go ahead.",
-      "Yes Sir, how may I assist you?",
-    ];
-    return [responses[Math.floor(Math.random() * responses.length)], "chat", "joy"];
+    if (pref === "roman" || pref === "mix") {
+      return ["Ji Sir, main sun raha hoon.", "chat", "joy"];
+    }
+    return ["Yes Sir, listening.", "chat", "joy"];
   }
 
   private async quickIntent(
@@ -415,11 +455,14 @@ RULES:
     return "neutral";
   }
 
-  private say(lang: string, en: string, ur: string): string {
-    return lang === "en" ? en : ur;
+  private say(lang: string, en: string, ur: string, roman?: string): string {
+    if (lang === "en") return en;
+    if (lang === "roman" || lang === "mixed" || lang === "mix") return roman || ur;
+    return ur;
   }
 
   private rememberTurn(userText: string, reply: string): void {
+    this.lastAssistantReply = reply;
     this.history.push({ role: "user", content: userText }, { role: "assistant", content: reply });
     this.trimHistory();
   }
@@ -502,10 +545,94 @@ RULES:
     );
   }
 
+  private async tryFastSmallTalk(
+    slot: ApiKeySlot,
+    text: string,
+    lang: ResolvedReplyLanguage,
+    fastPrompt: string,
+    signal?: AbortSignal
+  ): Promise<{ ok: true; chunks: StreamChunk[] } | { ok: false; failover: boolean; errStr: string }> {
+    const recentTurns = this.history.slice(-4);
+    try {
+      if (slot.provider === "gemini") {
+        const ai = getGeminiClientForKey(slot.apiKey);
+        if (!ai) return { ok: false, failover: true, errStr: "Empty Gemini key" };
+        const contents: Content[] = recentTurns.map((h) => ({
+          role: h.role === "assistant" ? "model" : "user",
+          parts: [{ text: h.content }],
+        }));
+        const resp = await ai.models.generateContent({
+          model: GEMINI_LITE_MODEL,
+          contents,
+          config: {
+            systemInstruction: fastPrompt,
+            maxOutputTokens: 90,
+            temperature: 0.7,
+            thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+          },
+        });
+        const reply =
+          this.cleanReplyForSpeech(resp.text || "") ||
+          this.say(lang, "Doing well, Sir. You?", "جی سر، بالکل ٹھیک۔ آپ سنائیں؟", "Main bilkul theek hoon Sir, aap sunao?");
+        this.lastAssistantReply = reply;
+        this.history.push({ role: "assistant", content: reply });
+        return {
+          ok: true,
+          chunks: [
+            {
+              sentence: reply,
+              sentiment: this.detectSentiment(reply),
+              action: "chat",
+              language: lang,
+              active_key: slot.label,
+              done: true,
+            },
+          ],
+        };
+      }
+
+      const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${slot.apiKey}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: this.groqFastModel,
+          messages: [{ role: "system", content: fastPrompt }, ...recentTurns],
+          temperature: 0.7,
+          max_tokens: 90,
+        }),
+        signal,
+      });
+      if (!res.ok) throw new Error(`Groq fast ${res.status}`);
+      const data = (await res.json()) as any;
+      const reply =
+        this.cleanReplyForSpeech(data?.choices?.[0]?.message?.content || "") ||
+        this.say(lang, "Doing well, Sir. You?", "جی سر، بالکل ٹھیک۔ آپ سنائیں؟", "Main bilkul theek hoon Sir, aap sunao?");
+      this.lastAssistantReply = reply;
+      this.history.push({ role: "assistant", content: reply });
+      return {
+        ok: true,
+        chunks: [
+          {
+            sentence: reply,
+            sentiment: this.detectSentiment(reply),
+            action: "chat",
+            language: lang,
+            active_key: slot.label,
+            done: true,
+          },
+        ],
+      };
+    } catch (err) {
+      if (signal?.aborted) return { ok: false, failover: false, errStr: "aborted" };
+      const errStr = String(err);
+      return { ok: false, failover: this.isFailoverWorthy(errStr), errStr };
+    }
+  }
+
   private async tryGeminiCandidate(
     slot: ApiKeySlot,
     text: string,
-    lang: string,
+    lang: ResolvedReplyLanguage,
     imageBase64: string | null | undefined,
     ctx: ToolContext,
     signal?: AbortSignal,
@@ -714,14 +841,15 @@ RULES:
       if (!succeeded && lastErr) throw lastErr;
 
       if (!finalText && (pendingUrl || pendingFileCreated)) {
-        finalText = this.say(lang, "Right away, Sir.", "جی سر، ابھی۔");
+        finalText = this.say(lang, "Right away, Sir.", "جی سر، ابھی۔", "Ji Sir, abhi karta hoon.");
       } else if (!finalText) {
         finalText =
           actionType !== "chat"
-            ? this.say(lang, "Done, Sir.", "جی سر، ہو گیا۔")
-            : this.say(lang, "I am ready, Sir. How can I help?", "جی سر، فرمائیے۔");
+            ? this.say(lang, "Done, Sir.", "جی سر، ہو گیا۔", "Ji Sir, ho gaya.")
+            : this.say(lang, "I am ready, Sir.", "جی سر، فرمائیے۔", "Ji Sir, bolein.");
       }
 
+      this.lastAssistantReply = finalText;
       this.history.push({ role: "assistant", content: finalText });
       const sentences = this.splitReply(finalText);
       const chunksText: string[] = [];
@@ -762,7 +890,7 @@ RULES:
   private async tryGroqCandidate(
     slot: ApiKeySlot,
     text: string,
-    lang: string,
+    lang: ResolvedReplyLanguage,
     ctx: ToolContext,
     signal?: AbortSignal,
     imageBase64?: string | null,
@@ -870,9 +998,10 @@ RULES:
         break;
       }
 
-      if (!reply && (pendingUrl || pendingFileCreated)) reply = this.say(lang, "Right away, Sir.", "جی سر، ابھی۔");
-      else if (!reply) reply = this.say(lang, "Done, Sir.", "جی سر، ہو گیا۔");
+      if (!reply && (pendingUrl || pendingFileCreated)) reply = this.say(lang, "Right away, Sir.", "جی سر، ابھی۔", "Ji Sir, abhi.");
+      else if (!reply) reply = this.say(lang, "Done, Sir.", "جی سر، ہو گیا۔", "Ji Sir, ho gaya.");
 
+      this.lastAssistantReply = reply;
       this.history.push({ role: "assistant", content: reply });
       return {
         ok: true,
@@ -919,8 +1048,12 @@ RULES:
       return;
     }
 
-    if (languageHint === "en" || languageHint === "ur" || languageHint === "mix") {
-      this.preferredLanguage = languageHint;
+    if (text) {
+      this.currentUserMood = detectMood(text);
+    }
+
+    if (languageHint !== undefined) {
+      this.preferredLanguage = languageHint === null ? "auto" : normalizeLanguagePreference(languageHint);
     }
 
     // Track skill trigger usage when user invokes a saved skill
@@ -948,10 +1081,10 @@ RULES:
       }
     }
 
-    const lang =
-      languageHint === "en" || languageHint === "ur" || languageHint === "mix"
-        ? languageHint
-        : this.preferredLanguage || this.detectInputLanguage(text);
+    const activePref = languageHint !== undefined
+      ? (languageHint === null ? "auto" : normalizeLanguagePreference(languageHint))
+      : this.preferredLanguage;
+    const { replyLang: lang, detectedInput, isForced } = resolveReplyLanguage(activePref, text);
 
     const candidates = keyManager.getOrderedCandidates();
     if (!candidates.length) {
@@ -969,7 +1102,10 @@ RULES:
     this.history.push({ role: "user", content: text });
     this.trimHistory();
 
-    const sysPrompt = await this.getSystemPrompt(lang, Boolean(ctx.isMobile), text);
+    const isSmallTalk = !hasImage && this.isGreetingOrSmallTalk(text);
+    const sysPrompt = isSmallTalk
+      ? await this.getFastSmallTalkPrompt(lang, detectedInput, isForced, this.currentUserMood)
+      : await this.getSystemPrompt(lang, Boolean(ctx.isMobile), text, this.currentUserMood, detectedInput, isForced);
 
     if (hasImage && imageBase64) {
       let visionResult;
@@ -1039,8 +1175,9 @@ RULES:
         return;
       }
 
-      const result =
-        slot.provider === "gemini"
+      const result = isSmallTalk
+        ? await this.tryFastSmallTalk(slot, text, lang, sysPrompt, signal)
+        : slot.provider === "gemini"
           ? await this.tryGeminiCandidate(slot, text, lang, imageBase64, ctx, signal, sysPrompt)
           : await this.tryGroqCandidate(slot, text, lang, ctx, signal, imageBase64, sysPrompt);
 
@@ -1092,14 +1229,20 @@ RULES:
     };
   }
 
-  async process(userMessage: string, ctx: ToolContext = {}): Promise<{ reply: string; sentiment: string }> {
+  async process(
+    userMessage: string,
+    ctx: ToolContext = {},
+    languageHint?: string | null
+  ): Promise<{ reply: string; sentiment: string; language: string }> {
     const parts: string[] = [];
     let sentiment = "neutral";
-    for await (const chunk of this.processStream(userMessage, null, null, undefined, ctx)) {
+    let replyLang = "en";
+    for await (const chunk of this.processStream(userMessage, languageHint, null, undefined, ctx)) {
       if (chunk.sentence) parts.push(chunk.sentence);
       if (chunk.sentiment) sentiment = chunk.sentiment;
+      if (chunk.language) replyLang = chunk.language;
     }
-    return { reply: parts.join(" ") || "Done, Sir.", sentiment };
+    return { reply: parts.join(" ") || "Done, Sir.", sentiment, language: replyLang };
   }
 
   reset(): void {

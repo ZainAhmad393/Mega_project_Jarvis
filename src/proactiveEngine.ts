@@ -1,6 +1,8 @@
 import crypto from "node:crypto";
 import { ThinkingLevel } from "@google/genai";
-import { memory, MonitorRuleRecord, getZonedParts, APP_TIMEZONE, toLocalIsoSeconds, localNow } from "./memory.js";
+import { memory, MonitorRuleRecord, parseStoredTimestamp } from "./memory.js";
+import { getActiveTimezone, getGreetingByHour, getZonedParts, toUtcIsoSeconds } from "./core/time.js";
+import { contextManager } from "./core/contextManager.js";
 import { getWeather, formatDueReadable } from "./tools/helpers.js";
 import { workspaceService, getActiveWorkspaceToken } from "./workspaceService.js";
 import { getGeminiClient, GEMINI_LITE_MODEL } from "./geminiClient.js";
@@ -69,12 +71,20 @@ export class ProactiveEngine {
     newsTopic?: string;
     workspaceToken?: string | null;
   } = {}): Promise<Record<string, any>> {
-    const z = getZonedParts(APP_TIMEZONE);
-    const nowStr = `${z.weekday}, ${z.localTime} Islamabad time`;
+    const loc = contextManager.getResolvedLocation();
+    const z = getZonedParts(loc.timezone);
+    const greeting = getGreetingByHour(z.hour);
+    const cityText = (opts.city || "").trim() || (loc.city !== "Unknown" ? loc.city : "");
+    const nowStr = cityText
+      ? `${z.weekday}, ${z.localTime} ${z.tzAbbrev} in ${cityText}`
+      : `${z.weekday}, ${z.localTime} ${z.tzAbbrev}`;
+    const newsTopic =
+      opts.newsTopic ||
+      (loc.country ? `${loc.country} technology global markets` : "world technology business");
 
     const [wx, headlines] = await Promise.all([
       getWeather(opts.city || ""),
-      fetchNewsHeadlines(opts.newsTopic || "Pakistan technology global markets", 3),
+      fetchNewsHeadlines(newsTopic, 3),
     ]);
 
     const token = getActiveWorkspaceToken(opts.workspaceToken);
@@ -107,7 +117,7 @@ export class ProactiveEngine {
       ? `Insight: ${patterns.suggestions[0].title}.`
       : "";
 
-    const fullMsg = [`Good day, Sir. It is ${nowStr}.`, wx.message || "", tasksText, calText, newsText, insightText]
+    const fullMsg = [`${greeting}, Sir. It is ${nowStr}.`, wx.message || "", tasksText, calText, newsText, insightText]
       .filter(Boolean)
       .join(" ")
       .replace(/\s{2,}/g, " ")
@@ -130,7 +140,8 @@ export class ProactiveEngine {
       return { status: "not_found", message: `Monitor #${id} not found.` };
     }
 
-    const nowIso = toLocalIsoSeconds(localNow());
+    const nowIso = toUtcIsoSeconds();
+    const tz = getActiveTimezone();
     let changed = false;
     let triggeredAlert = false;
     let currentValue = "";
@@ -174,8 +185,12 @@ export class ProactiveEngine {
         const pending = memory.getTodos("pending");
         const needle = mon.target.toLowerCase();
         const matching = pending.filter((t) => !needle || t.task.toLowerCase().includes(needle));
-        const nowMs = localNow().getTime();
-        const overdue = matching.filter((t) => t.due_time && new Date(t.due_time).getTime() < nowMs);
+        const nowMs = Date.now();
+        const overdue = matching.filter((t) => {
+          if (!t.due_time) return false;
+          const dt = parseStoredTimestamp(t.due_time, tz);
+          return Boolean(dt && dt.getTime() < nowMs);
+        });
         currentValue = `pending=${matching.length},overdue=${overdue.length}`;
         changed = Boolean(mon.last_value && mon.last_value !== currentValue);
         triggeredAlert = overdue.length > 0;
@@ -222,16 +237,18 @@ export class ProactiveEngine {
     try {
       // 1. Evaluate due monitors
       const monitors = memory.listMonitors().filter((m) => m.enabled);
+      const activeTz = getActiveTimezone();
       for (const mon of monitors) {
-        const lastMs = mon.last_checked_at ? new Date(mon.last_checked_at).getTime() : 0;
+        const lastDt = mon.last_checked_at ? parseStoredTimestamp(mon.last_checked_at, activeTz) : null;
+        const lastMs = lastDt ? lastDt.getTime() : 0;
         if (!lastMs || nowMs - lastMs >= mon.interval_mins * 60_000) {
           await this.checkMonitorRule(mon.id);
         }
       }
 
       if (connectedClientsCount > 0) {
-        // 2. Daily automatic proactive briefing (8:00-8:30 AM PKT once per day)
-        const z = getZonedParts(APP_TIMEZONE);
+        // 2. Daily automatic proactive briefing (8:00-8:30 AM local time once per day)
+        const z = getZonedParts(activeTz);
         const todayKey = z.shortDate;
         if (z.hour === 8 && z.minute <= 30 && this.lastBriefingDate !== todayKey) {
           this.lastBriefingDate = todayKey;

@@ -4,7 +4,7 @@ import { virtualLife } from "../../virtualLife.js";
 export const virtualLifeActionPlugin: ToolPlugin = {
   name: "virtual_life_action",
   description:
-    "Control or update Jarvis's Islamabad Home & Tech Office live virtual life (go to office/kitchen/bedroom/terrace, brew coffee, cook meal, sleep, wake, sync world news, or auto-learn a new skill).",
+    "Control or update Jarvis's Home & Tech Office live virtual life (go to office/kitchen/bedroom/terrace, brew coffee, cook meal, sleep, wake, sync world news, or auto-learn a new skill).",
   permissionLevel: "write",
   parameters: {
     type: "object",

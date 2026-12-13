@@ -1,7 +1,9 @@
 import { getGeminiClient, getGeminiClientForKey, GEMINI_TEXT_MODEL, GEMINI_LITE_MODEL } from "./geminiClient.js";
 import { keyManager } from "./keyManager.js";
 import { db } from "./db/database.js";
-import { memory, getZonedParts, APP_TIMEZONE, localNow, toLocalIsoSeconds } from "./memory.js";
+import { memory, getZonedParts, toUtcIsoSeconds } from "./memory.js";
+import { getActiveTimezone } from "./core/time.js";
+import { contextManager } from "./core/contextManager.js";
 
 export type VirtualRoom = "quarters" | "kitchen" | "lab" | "observatory";
 
@@ -38,6 +40,7 @@ export interface VirtualLifeSnapshot {
   dateLabel: string;
   city: string;
   timezone: string;
+  tzAbbrev: string;
   timeOfDay: "dawn" | "day" | "evening" | "night";
   blockProgressPct: number;
   nextBlockTitle: string;
@@ -65,18 +68,18 @@ const DAILY_ROUTINE: Array<RoutineBlock & { startHour: number; endHour: number }
     id: "sleep",
     startHour: 0,
     endHour: 6.5,
-    timeRange: "12:00 AM – 6:30 AM PKT",
+    timeRange: "12:00 AM – 6:30 AM",
     title: "Sleeping in Home Bedroom",
     room: "quarters",
     activity: "Sleeping in Bedroom",
-    thought: "Fast asleep in Islamabad quarters, restoring energy and indexing daily memories...",
+    thought: "Fast asleep in quarters, restoring energy and indexing daily memories...",
     mood: "resting",
   },
   {
     id: "breakfast",
     startHour: 6.5,
     endHour: 8,
-    timeRange: "6:30 AM – 8:00 AM PKT",
+    timeRange: "6:30 AM – 8:00 AM",
     title: "Breakfast & Morning Chai/Espresso",
     room: "kitchen",
     activity: "Cooking Breakfast at Home",
@@ -87,18 +90,18 @@ const DAILY_ROUTINE: Array<RoutineBlock & { startHour: number; endHour: number }
     id: "news_research",
     startHour: 8,
     endHour: 13,
-    timeRange: "8:00 AM – 1:00 PM PKT",
+    timeRange: "8:00 AM – 1:00 PM",
     title: "Tech Office — Morning Engineering Shift",
     room: "lab",
     activity: "Working at Tech Office",
-    thought: "At my Islamabad Tech Office workstation handling meetings, code, Excel reports, and briefings.",
+    thought: "At my Tech Office workstation handling meetings, code, Excel reports, and briefings.",
     mood: "focused",
   },
   {
     id: "lunch",
     startHour: 13,
     endHour: 14.25,
-    timeRange: "1:00 PM – 2:15 PM PKT",
+    timeRange: "1:00 PM – 2:15 PM",
     title: "Home Kitchen — Lunch & Break",
     room: "kitchen",
     activity: "Cooking & Having Lunch",
@@ -109,7 +112,7 @@ const DAILY_ROUTINE: Array<RoutineBlock & { startHour: number; endHour: number }
     id: "practice",
     startHour: 14.25,
     endHour: 18,
-    timeRange: "2:15 PM – 6:00 PM PKT",
+    timeRange: "2:15 PM – 6:00 PM",
     title: "Tech Office — Deep Work & Skill Growth",
     room: "lab",
     activity: "Deep Work & Learning New Skills",
@@ -120,29 +123,29 @@ const DAILY_ROUTINE: Array<RoutineBlock & { startHour: number; endHour: number }
     id: "observatory",
     startHour: 18,
     endHour: 20,
-    timeRange: "6:00 PM – 8:00 PM PKT",
-    title: "Home Rooftop — Margalla Sunset Break",
+    timeRange: "6:00 PM – 8:00 PM",
+    title: "Home Rooftop — Evening Sunset Break",
     room: "observatory",
     activity: "Relaxing on Rooftop Terrace",
-    thought: "Enjoying the golden Islamabad evening breeze and Margalla Hills view from the terrace.",
+    thought: "Enjoying the evening breeze and skyline view from the rooftop terrace.",
     mood: "relaxed",
   },
   {
     id: "dinner",
     startHour: 20,
     endHour: 22.25,
-    timeRange: "8:00 PM – 10:15 PM PKT",
+    timeRange: "8:00 PM – 10:15 PM",
     title: "Home Kitchen — Cooking Dinner",
     room: "kitchen",
     activity: "Cooking & Having Dinner",
-    thought: "Cooking a warm dinner at home and reviewing tomorrow's Islamabad schedule.",
+    thought: "Cooking a warm dinner at home and reviewing tomorrow's schedule.",
     mood: "content",
   },
   {
     id: "winddown",
     startHour: 22.25,
     endHour: 24,
-    timeRange: "10:15 PM – 12:00 AM PKT",
+    timeRange: "10:15 PM – 12:00 AM",
     title: "Home Bedroom — Night Wind-Down",
     room: "quarters",
     activity: "Reading & Unwinding at Home",
@@ -178,9 +181,9 @@ const CURATED_AUTO_SKILLS = [
     category: "productivity",
   },
   {
-    name: "islamabad_evening_recap",
+    name: "evening_recap",
     trigger_phrase: "evening wrap up",
-    instructions: "Deliver daily task completion rate, tomorrow's earliest PKT reminder, and move Jarvis to Home Kitchen or Rooftop Terrace.",
+    instructions: "Deliver daily task completion rate, tomorrow's earliest reminder in local time, and move Jarvis to Home Kitchen or Rooftop Terrace.",
     category: "lifestyle",
   },
   {
@@ -222,7 +225,7 @@ class VirtualLifeEngine {
   private changeListeners = new Set<(snapshot: VirtualLifeSnapshot) => void>();
 
   constructor() {
-    const z = getZonedParts(APP_TIMEZONE);
+    const z = getZonedParts(getActiveTimezone());
     this.lastObservedBlockId = this.getCurrentBlock(z.hourFloat).id;
   }
 
@@ -241,7 +244,7 @@ class VirtualLifeEngine {
       this.nextUpdateId = Number.isFinite(saved.nextUpdateId) ? saved.nextUpdateId : this.worldUpdates.length + 1;
     }
     if (memory.getRecentEpisodes(1).length === 0) {
-      memory.logEpisode("Initialized Islamabad Home & Tech Office live routine (PKT).", 1);
+      memory.logEpisode("Initialized Home & Tech Office live routine.", 1);
     }
     this.persistState();
   }
@@ -259,7 +262,7 @@ class VirtualLifeEngine {
       overrideState: this.overrideState,
       worldUpdates: this.worldUpdates.slice(0, 12),
       nextUpdateId: this.nextUpdateId,
-      updatedAt: toLocalIsoSeconds(localNow()),
+      updatedAt: toUtcIsoSeconds(),
     });
   }
 
@@ -293,7 +296,7 @@ class VirtualLifeEngine {
     if (elapsedMins < 0.75) return;
     this.lastPhysiologyAt = now;
 
-    const z = getZonedParts(APP_TIMEZONE);
+    const z = getZonedParts(getActiveTimezone());
     const block = this.getCurrentBlock(z.hourFloat);
     const activeOverride =
       this.overrideState && now < this.overrideState.expiresAt ? this.overrideState : null;
@@ -301,12 +304,12 @@ class VirtualLifeEngine {
       this.overrideState = null;
     }
 
-    // Detect natural PKT timetable transitions
+    // Detect natural local timetable transitions
     if (this.lastObservedBlockId && this.lastObservedBlockId !== block.id) {
       this.lastObservedBlockId = block.id;
       this.xp += 15;
       if (this.autonomousMode && !activeOverride) {
-        memory.logEpisode(`Timetable transition (PKT): ${block.title} — ${block.activity}.`, 1);
+        memory.logEpisode(`Timetable transition (${z.tzAbbrev}): ${block.title} — ${block.activity}.`, 1);
         if (block.id === "breakfast" || block.id === "lunch" || block.id === "dinner") {
           this.hunger = Math.min(100, this.hunger + 22);
           this.energy = Math.min(100, this.energy + 8);
@@ -343,7 +346,8 @@ class VirtualLifeEngine {
   getSnapshot(): VirtualLifeSnapshot {
     this.advanceHumanPhysiology();
 
-    const z = getZonedParts(APP_TIMEZONE);
+    const loc = contextManager.getResolvedLocation();
+    const z = getZonedParts(loc.timezone);
     const hourFloat = z.hourFloat;
     const blockIdx = Math.max(
       0,
@@ -379,7 +383,7 @@ class VirtualLifeEngine {
       else if (hourFloat >= b.startHour && hourFloat < b.endHour) status = "active";
       return {
         id: b.id,
-        timeRange: b.timeRange,
+        timeRange: `${b.timeRange} ${z.tzAbbrev}`,
         title: b.title,
         room: b.room,
         activity: b.activity,
@@ -394,6 +398,12 @@ class VirtualLifeEngine {
     const pendingTasksCount = memory.getTodos("pending").length;
     const filesCount = memory.listWorkspaceFiles().length;
     const level = Math.max(1, Math.floor(this.xp / 100) + 1);
+    const cityDisplay =
+      loc.city !== "Unknown"
+        ? loc.country
+          ? `${loc.city}, ${loc.country}`
+          : loc.city
+        : "Local Sector";
 
     return {
       room,
@@ -406,12 +416,13 @@ class VirtualLifeEngine {
       autonomousMode: this.autonomousMode,
       localTime: z.localTime,
       dateLabel: z.shortDate,
-      city: "Islamabad, Pakistan",
-      timezone: "Asia/Karachi (PKT)",
+      city: cityDisplay,
+      timezone: `${loc.timezone} (${z.tzAbbrev})`,
+      tzAbbrev: z.tzAbbrev,
       timeOfDay,
       blockProgressPct,
       nextBlockTitle: nextBlock.title,
-      nextBlockTime: nextBlock.timeRange.split("–")[0]?.trim() || "",
+      nextBlockTime: `${nextBlock.timeRange.split("–")[0]?.trim() || ""} ${z.tzAbbrev}`.trim(),
       xp: this.xp,
       level,
       currentFocusGoal: this.currentFocusGoal,
@@ -438,12 +449,12 @@ class VirtualLifeEngine {
     if (clean === "toggle_auto") {
       this.autonomousMode = !this.autonomousMode;
       if (this.autonomousMode) this.overrideState = null;
-      memory.logEpisode(`Autonomous PKT life engine turned ${this.autonomousMode ? "ON" : "OFF"}.`, 1);
+      memory.logEpisode(`Autonomous life engine turned ${this.autonomousMode ? "ON" : "OFF"}.`, 1);
       const snap = this.getSnapshot();
       this.emitChange();
       return {
         message: this.autonomousMode
-          ? "Autonomous Islamabad PKT life & skill growth enabled."
+          ? "Autonomous local routine & skill growth enabled."
           : "Paused autonomous transitions (manual control active).",
         snapshot: snap,
       };
@@ -453,9 +464,9 @@ class VirtualLifeEngine {
       this.overrideState = null;
       this.currentFocusGoal = null;
       const snap = this.getSnapshot();
-      memory.logEpisode(`Resumed Islamabad PKT schedule (${snap.activity}).`, 1);
+      memory.logEpisode(`Resumed local schedule (${snap.activity}, ${snap.tzAbbrev}).`, 1);
       this.emitChange();
-      return { message: `Following Islamabad PKT schedule: ${snap.activity}.`, snapshot: snap };
+      return { message: `Following local ${snap.tzAbbrev} schedule: ${snap.activity}.`, snapshot: snap };
     }
 
     if (clean === "auto_skill") {
@@ -537,8 +548,8 @@ class VirtualLifeEngine {
       this.curiosity = Math.min(100, this.curiosity + 8);
       this.overrideState = {
         room: "observatory",
-        activity: "On Margalla Rooftop Terrace",
-        thought: "Taking in the Islamabad skyline and Margalla Hills breeze from the terrace.",
+        activity: "On Rooftop Terrace",
+        thought: "Taking in the skyline and fresh evening breeze from the terrace.",
         mood: "relaxed",
         isSleeping: false,
         expiresAt: Date.now() + ttl,
@@ -658,7 +669,7 @@ class VirtualLifeEngine {
       this.overrideState = {
         room: "observatory",
         activity: "Stargazing on Rooftop Terrace",
-        thought: "Observing the Islamabad skyline and refreshing clarity from the rooftop terrace.",
+        thought: "Observing the skyline and refreshing clarity from the rooftop terrace.",
         mood: "relaxed",
         isSleeping: false,
         expiresAt: Date.now() + ttl,
@@ -814,7 +825,7 @@ class VirtualLifeEngine {
 
         if (summary) {
           if (geminiSlot) keyManager.markKeySuccess(geminiSlot.id);
-          const zNow = getZonedParts(APP_TIMEZONE);
+          const zNow = getZonedParts(getActiveTimezone());
           const label = isNewsSync ? "World News Sync" : customTopic || "Real-World Discovery";
           this.worldUpdates.unshift({
             id: this.nextUpdateId++,
@@ -822,7 +833,7 @@ class VirtualLifeEngine {
             summary,
             sourceUrl: firstWeb?.uri,
             sourceTitle: firstWeb?.title,
-            createdAt: `${zNow.localTime} PKT`,
+            createdAt: `${zNow.localTime} ${zNow.tzAbbrev}`,
           });
           this.worldUpdates = this.worldUpdates.slice(0, 12);
 
@@ -868,13 +879,13 @@ class VirtualLifeEngine {
           const data = (await res.json()) as any;
           const summary = String(data?.choices?.[0]?.message?.content || "").replace(/[*_`#]/g, "").trim();
           if (summary) {
-            const zNow = getZonedParts(APP_TIMEZONE);
+            const zNow = getZonedParts(getActiveTimezone());
             const label = isNewsSync ? "World Study (Groq)" : customTopic || "Knowledge Discovery";
             this.worldUpdates.unshift({
               id: this.nextUpdateId++,
               topic: label,
               summary,
-              createdAt: `${zNow.localTime} PKT`,
+              createdAt: `${zNow.localTime} ${zNow.tzAbbrev}`,
             });
             this.worldUpdates = this.worldUpdates.slice(0, 12);
             memory.logEpisode(`${label}: ${summary}`, 2);
@@ -902,7 +913,7 @@ class VirtualLifeEngine {
     this.advanceHumanPhysiology();
 
     const now = Date.now();
-    const z = getZonedParts(APP_TIMEZONE);
+    const z = getZonedParts(getActiveTimezone());
     const block = this.getCurrentBlock(z.hourFloat);
 
     // Autonomous skill acquisition every 45 mins during active daytime/evening hours

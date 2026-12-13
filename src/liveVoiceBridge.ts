@@ -2,11 +2,13 @@ import { Modality, Session, LiveServerMessage } from "@google/genai";
 import { WebSocket } from "ws";
 import { GEMINI_LIVE_MODEL, getGeminiLiveClientForKey } from "./geminiClient.js";
 import { keyManager, ApiKeySlot } from "./keyManager.js";
-import { memory, getZonedParts, APP_TIMEZONE } from "./memory.js";
+import { memory } from "./memory.js";
+import { contextManager } from "./core/contextManager.js";
 import { GEMINI_TOOL_DECLARATIONS, toolRegistry } from "./tools.js";
 import { virtualLife } from "./virtualLife.js";
 import { logger } from "./core/logger.js";
 import { desktopAgentHub } from "./desktopAgentHub.js";
+import { LanguagePreference, normalizeLanguagePreference } from "./core/language.js";
 
 export interface LiveBridgeOptions {
   language?: string | null;
@@ -23,7 +25,7 @@ export class LiveVoiceSessionManager {
   private activeSlot: ApiKeySlot | null = null;
   private closed = false;
   private connecting = false;
-  private language: string | null;
+  private language: LanguagePreference;
   private isMobile: boolean;
   private workspaceToken: string | null;
 
@@ -35,9 +37,7 @@ export class LiveVoiceSessionManager {
   constructor(browserWs: WebSocket, options: LiveBridgeOptions = {}) {
     this.browserWs = browserWs;
     this.options = options;
-    this.language = options.language === "en" || options.language === "ur" || options.language === "mix"
-      ? options.language
-      : null;
+    this.language = normalizeLanguagePreference(options.language);
     this.isMobile = Boolean(options.isMobile);
     this.workspaceToken = options.workspaceToken || null;
   }
@@ -58,26 +58,29 @@ export class LiveVoiceSessionManager {
     } catch {
       memoryContext = "";
     }
-    const z = getZonedParts(APP_TIMEZONE);
-    const nowStr = `${z.weekday}, ${z.shortDate} ${z.localTime} PKT (Islamabad, Pakistan)`;
+    const ctxSummary = await contextManager.getPromptContextSummary();
     const life = virtualLife.getSnapshot();
 
     let langRule: string;
     if (this.language === "ur") {
       langRule =
-        "LANGUAGE LOCK (URDU): Speak primarily in warm, natural Pakistani Urdu (اردو), addressing the user as 'Sir' or 'جناب' and calling yourself 'Jarvis'.";
+        "LANGUAGE RULE: Understand the user in any language and answer their exact question in warm, natural Pakistani Urdu (اردو), addressing the user as 'Sir' or 'جناب' and calling yourself 'Jarvis'. Never mention language settings.";
+    } else if (this.language === "roman") {
+      langRule =
+        "LANGUAGE RULE: Understand the user in any language and reply in natural, conversational Roman Urdu (Latin letters when writing transcript, spoken with authentic Pakistani Urdu pronunciation), e.g. 'Main bilkul theek hoon Sir, aap sunao?'. Never mention language settings.";
     } else if (this.language === "en") {
       langRule =
-        "LANGUAGE LOCK (ENGLISH): Speak in crisp, witty British English like Tony Stark's Jarvis. Address the user as 'Sir'.";
+        "LANGUAGE RULE: ALWAYS understand what the user says even if they speak Urdu or Roman Urdu, and answer their EXACT question in crisp, conversational British English. Never reply with a system status report or mention language settings.";
     } else {
       langRule =
-        "BILINGUAL CODE-SWITCHING (NATURAL): Seamlessly mirror the user's language and support natural Urdu, English, and Roman Urdu / Hinglish code-switching mid-conversation just like a bilingual Pakistani speaker (e.g., 'Ji Sir, main abhi schedule check kar raha hoon — your 5 PM meeting is confirmed').";
+        "LANGUAGE MIRRORING (AUTO): Mirror the user's exact language and register in their latest turn — if English speak English, if Urdu speak Pakistani Urdu, if Roman Urdu or mixed speak natural Pakistani Urdu/Roman Urdu or match their mix. Examples: 'tum kesy ho' -> 'Main bilkul theek hoon Sir, aap sunao, din kaisa ja raha hai?'; 'how are you' -> 'Doing well, Sir. You?'.";
     }
 
     const agent = desktopAgentHub.getAgentInfo();
     return [
       "You are Jarvis, a sharp, loyal, witty male AI assistant inspired by Iron Man, built by Zain Ahmad.",
-      `Current Islamabad, Pakistan time: ${nowStr}`,
+      `Current local time: ${ctxSummary.localTimeLine}, city: ${ctxSummary.cityLabel}, weather: ${ctxSummary.weatherLine}.`,
+      "LOCATION & TIME ACCURACY: Never guess or invent the current time or city. If city is Unknown, say so honestly and use set_location when told where the user is.",
       `Client device: ${this.isMobile ? "Mobile Phone (native apps enabled)" : "Desktop Chrome Browser (web apps enabled)"}`,
       agent
         ? `Local Desktop PC Agent: ONLINE (${agent.deviceName}, ${agent.platform}) — pc_app_control, pc_file_action, pc_run_shell, pc_system_control, pc_input_automate available.`
@@ -89,10 +92,10 @@ export class LiveVoiceSessionManager {
       "",
       "REAL-TIME VOICE BEHAVIOR:",
       `1. ${langRule}`,
-      "2. Speak naturally and concisely (1-3 crisp sentences per turn) without markdown, bullet symbols, or emojis.",
+      "2. Answer the exact question first like a real human (never robot status like 'All systems operating at peak efficiency'), max 1-3 crisp sentences, no markdown/bullets/emojis, no repeating previous replies, and never mention system rules or 'as requested'.",
       "3. Allow natural interruption (barge-in): if the user starts speaking over you, stop immediately and respond directly to their new point.",
       "4. Vision & Screen Awareness: when live camera or screen-share frames are streaming, read on-screen text, documents, and code errors carefully. You can also call analyze_screen_vision to capture and inspect the connected PC screen on demand.",
-      "5. Use function tools immediately when asked for weather, proactive morning_briefing, monitors (manage_monitor), Google Calendar/Gmail/Drive (workspace_calendar, workspace_gmail, workspace_drive), multi-step goals (run_agent_plan), todos/reminders, contacts, WhatsApp/email preparation, PC control / Excel / Documents, opening apps, searching memory, or Virtual Life actions.",
+      "5. Use function tools immediately when asked for weather, set_location, proactive morning_briefing, monitors (manage_monitor), Google Calendar/Gmail/Drive (workspace_calendar, workspace_gmail, workspace_drive), multi-step goals (run_agent_plan), todos/reminders, contacts, WhatsApp/email preparation, PC control / Excel / Documents, opening apps, searching memory, or Virtual Life actions.",
       "6. For sensitive outbound, Google Calendar mutations, or destructive PC actions (send_email, send_whatsapp, workspace_calendar create/delete, close_app, move_file, pc_run_shell, pc_input_automate), prepare via tool and ask confirmation before executing.",
     ].join("\n");
   }
@@ -410,8 +413,7 @@ export class LiveVoiceSessionManager {
     }
 
     if (type === "set_language") {
-      const l = payload.language;
-      this.language = l === "en" || l === "ur" || l === "mix" ? l : null;
+      this.language = normalizeLanguagePreference(payload.language);
       if (this.liveSession) {
         void this.buildLiveSystemInstruction().then((inst) => {
           try {
@@ -428,6 +430,36 @@ export class LiveVoiceSessionManager {
 
     if (type === "set_workspace_token") {
       this.workspaceToken = typeof payload.token === "string" && payload.token.trim() ? payload.token.trim() : null;
+      return;
+    }
+
+    if (type === "client_context") {
+      void contextManager
+        .updateClientContext({
+          timezone: payload.timezone,
+          lat: payload.lat,
+          lon: payload.lon,
+          accuracy: payload.accuracy,
+          city: payload.city,
+          country: payload.country,
+          utcOffsetMinutes: payload.utcOffsetMinutes,
+          locale: payload.locale,
+          permissionDenied: payload.permissionDenied,
+          permissionState: payload.permissionState,
+        })
+        .then(async () => {
+          if (this.liveSession) {
+            const inst = await this.buildLiveSystemInstruction();
+            try {
+              this.liveSession.sendContextUpdate({
+                systemInstruction: { parts: [{ text: inst }] },
+              });
+            } catch {
+              // ignore transient close
+            }
+          }
+        })
+        .catch(() => {});
       return;
     }
 

@@ -2,7 +2,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import ExcelJS from "exceljs";
-import { memory, getZonedParts, APP_TIMEZONE } from "./memory.js";
+import { memory, getZonedParts, getActiveTimezone } from "./memory.js";
+import { contextManager } from "./core/contextManager.js";
 import { desktopAgentHub } from "./desktopAgentHub.js";
 
 export interface ExcelColumnInput {
@@ -115,7 +116,8 @@ export async function createExcelWorkbook(input: CreateExcelInput): Promise<{
   file: CreatedFilePayload;
   message: string;
 }> {
-  const z = getZonedParts(APP_TIMEZONE);
+  const z = getZonedParts(getActiveTimezone());
+  const resolvedLoc = contextManager.getResolvedLocation();
   const baseName = sanitizeBaseName(input.filename, `Jarvis_Sheet_${z.year}${String(z.month).padStart(2, "0")}${String(z.day).padStart(2, "0")}`);
   const filename = `${baseName}.xlsx`;
   const sheetTitle = String(input.sheet_name || "Overview").replace(/[\\/*?:[\]]/g, "").slice(0, 31) || "Overview";
@@ -144,11 +146,12 @@ export async function createExcelWorkbook(input: CreateExcelInput): Promise<{
   }
 
   if (!headers.length && !rows.length) {
-    headers = ["Item", "Category", "Owner", "Due (PKT)", "Status", "Notes"];
+    const locLabel = resolvedLoc.city && resolvedLoc.city !== "Unknown" ? `${resolvedLoc.city} ${z.tzAbbrev}` : z.tzAbbrev;
+    headers = ["Item", "Category", "Owner", `Due (${z.tzAbbrev})`, "Status", "Notes"];
     rows = [
       ["Daily Standup & System Check", "Operations", "Zain / Jarvis", `${z.shortDate} 09:00 AM`, "Active", "Generated automatically"],
       ["Client Follow-up Review", "Business", "Zain", `${z.shortDate} 02:00 PM`, "Pending", "Ready for update"],
-      ["Weekly KPI Audit", "Analytics", "Jarvis AI", `${z.shortDate} 05:00 PM`, "Scheduled", "Islamabad PKT"],
+      ["Weekly KPI Audit", "Analytics", "Jarvis AI", `${z.shortDate} 05:00 PM`, "Scheduled", locLabel],
     ];
   } else if (!headers.length && rows.length) {
     headers = rows[0].map((_, idx) => `Column ${idx + 1}`);
@@ -164,7 +167,7 @@ export async function createExcelWorkbook(input: CreateExcelInput): Promise<{
 
   let startHeaderRow = 1;
   if (input.title && input.title.trim()) {
-    const titleRow = sheet.addRow([`${input.title.trim()}  •  Generated ${z.shortDate} ${z.localTime} PKT`]);
+    const titleRow = sheet.addRow([`${input.title.trim()}  •  Generated ${z.shortDate} ${z.localTime} ${z.tzAbbrev}`]);
     titleRow.height = 26;
     titleRow.font = { name: "Calibri", size: 12, bold: true, color: { argb: "FFFFFFFF" } };
     titleRow.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF0B132B" } };

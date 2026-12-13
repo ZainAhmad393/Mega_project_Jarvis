@@ -669,6 +669,18 @@ export class JarvisDatabase {
     });
   }
 
+  removeMemoryFact(key: string): void {
+    this.enqueuePg("removeMemoryFact", async (pool) => {
+      await pool.query("DELETE FROM jarvis_memories WHERE key = $1", [key]);
+    });
+  }
+
+  clearMemoryFacts(): void {
+    this.enqueuePg("clearMemoryFacts", async (pool) => {
+      await pool.query("DELETE FROM jarvis_memories");
+    });
+  }
+
   saveContact(contact: ContactRecord): void {
     this.enqueuePg("saveContact", async (pool) => {
       await pool.query(

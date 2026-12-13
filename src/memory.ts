@@ -3,14 +3,32 @@ import { vectorMemory } from "./rag/vectorMemory.js";
 import {
   APP_TIMEZONE,
   type ZonedTimeParts,
+  formatIsoWithOffset,
+  getActiveTimezone,
   getZonedParts,
   localNow,
+  parseWallTimeInZone,
   toLocalIsoMinutes,
   toLocalIsoSeconds,
+  toUtcIsoSeconds,
 } from "./core/time.js";
 
 export type { ZonedTimeParts, MonitorRuleRecord, AgentPlanRunRecord, AgentPlanStepRecord };
-export { APP_TIMEZONE, getZonedParts, localNow, toLocalIsoMinutes, toLocalIsoSeconds };
+export {
+  APP_TIMEZONE,
+  getActiveTimezone,
+  getZonedParts,
+  localNow,
+  parseWallTimeInZone,
+  toLocalIsoMinutes,
+  toLocalIsoSeconds,
+  toUtcIsoSeconds,
+};
+
+export function parseStoredTimestamp(raw?: string | null, fallbackTz: string = getActiveTimezone()): Date | null {
+  if (!raw || !String(raw).trim()) return null;
+  return parseWallTimeInZone(String(raw).trim(), fallbackTz);
+}
 
 export interface TodoItem {
   id: number;
@@ -162,10 +180,10 @@ export class MemoryManager {
         name: "executive_briefing",
         trigger_phrase: "executive summary",
         instructions:
-          "Deliver Islamabad PKT time, live weather, pending tasks count, and system key readiness in 2 crisp sentences.",
+          "Deliver current local time, live weather, pending tasks count, and system key readiness in 2 crisp sentences.",
         category: "productivity",
         usage_count: 0,
-        updated_at: toLocalIsoSeconds(localNow()),
+        updated_at: toUtcIsoSeconds(),
       };
       this.skillsMap.set(s1.name, s1);
       if (persist) db.saveSkill(s1);
@@ -178,7 +196,7 @@ export class MemoryManager {
           "Gather pending and completed tasks and call create_excel_file so a formatted .xlsx report saves cleanly.",
         category: "automation",
         usage_count: 0,
-        updated_at: toLocalIsoSeconds(localNow()),
+        updated_at: toUtcIsoSeconds(),
       };
       this.skillsMap.set(s2.name, s2);
       if (persist) db.saveSkill(s2);
@@ -258,7 +276,7 @@ export class MemoryManager {
       pre_reminded_30: 0,
       pre_reminded_5: 0,
       remind_before_mins: mins,
-      created_at: toLocalIsoSeconds(localNow()),
+      created_at: toUtcIsoSeconds(),
       completed_at: null,
     };
     this.todos.push(item);
@@ -282,15 +300,16 @@ export class MemoryManager {
     pre_due: TodoItem[];
     due_now: TodoItem[];
   } {
-    const now = nowInput || localNow();
+    const now = nowInput || new Date();
+    const tz = getActiveTimezone();
     const pre_30: TodoItem[] = [];
     const pre_5: TodoItem[] = [];
     const due_now: TodoItem[] = [];
 
     for (const row of this.todos) {
       if (row.status !== "pending" || !row.due_time) continue;
-      const dueDt = new Date(row.due_time);
-      if (Number.isNaN(dueDt.getTime())) continue;
+      const dueDt = parseStoredTimestamp(row.due_time, tz);
+      if (!dueDt) continue;
 
       const t30 = new Date(dueDt.getTime() - 30 * 60_000);
       const t5 = new Date(dueDt.getTime() - 5 * 60_000);
@@ -332,10 +351,11 @@ export class MemoryManager {
     const item = this.todos.find((t) => t.id === todoId);
     if (!item) return;
     if (recurrence === "daily" && currentDue) {
-      const dueDt = new Date(currentDue);
-      if (!Number.isNaN(dueDt.getTime())) {
-        dueDt.setDate(dueDt.getDate() + 1);
-        item.due_time = toLocalIsoMinutes(dueDt);
+      const tz = getActiveTimezone();
+      const dueDt = parseStoredTimestamp(currentDue, tz);
+      if (dueDt) {
+        const nextDt = new Date(dueDt.getTime() + 24 * 3600_000);
+        item.due_time = formatIsoWithOffset(nextDt, tz);
         item.reminded = 0;
         item.pre_reminded = 0;
         item.pre_reminded_30 = 0;
@@ -360,8 +380,9 @@ export class MemoryManager {
     }
     if (!item) return null;
 
-    const nowDt = localNow();
-    const nowIso = toLocalIsoSeconds(nowDt);
+    const tz = getActiveTimezone();
+    const nowDt = new Date();
+    const nowIso = toUtcIsoSeconds(nowDt);
 
     const comp: TaskCompletion = {
       id: this.nextCompletionId++,
@@ -377,12 +398,12 @@ export class MemoryManager {
     if (item.recurrence === "daily") {
       let nextDue: string | null = null;
       if (item.due_time) {
-        const dueDt = new Date(item.due_time);
-        if (!Number.isNaN(dueDt.getTime())) {
+        let dueDt = parseStoredTimestamp(item.due_time, tz);
+        if (dueDt) {
           while (dueDt <= nowDt) {
-            dueDt.setDate(dueDt.getDate() + 1);
+            dueDt = new Date(dueDt.getTime() + 24 * 3600_000);
           }
-          nextDue = toLocalIsoMinutes(dueDt);
+          nextDue = formatIsoWithOffset(dueDt, tz);
         }
       }
       item.due_time = nextDue;
@@ -410,16 +431,19 @@ export class MemoryManager {
   }
 
   getTaskReport(period: string = "daily"): Record<string, any> {
-    const now = localNow();
+    const tz = getActiveTimezone();
+    const now = new Date();
+    const zNow = getZonedParts(tz, now);
+    const startOfTodayStr = `${zNow.year}-${String(zNow.month).padStart(2, "0")}-${String(zNow.day).padStart(2, "0")}T00:00:00`;
     const cutoff =
       period === "daily"
-        ? new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0)
+        ? (parseWallTimeInZone(startOfTodayStr, tz) || new Date(now.getTime() - 24 * 3600_000))
         : new Date(now.getTime() - 7 * 24 * 3600_000);
 
     const pending = this.getTodos("pending");
     const completedPeriod = this.getCompletedHistory(200).filter((c) => {
-      const dt = new Date(c.completed_at);
-      return !Number.isNaN(dt.getTime()) && dt >= cutoff;
+      const dt = parseStoredTimestamp(c.completed_at, tz);
+      return Boolean(dt && dt >= cutoff);
     });
 
     const total = pending.length + completedPeriod.length;
@@ -427,6 +451,7 @@ export class MemoryManager {
 
     return {
       period,
+      timezone: tz,
       pending_count: pending.length,
       completed_count: completedPeriod.length,
       completion_rate: rate,
@@ -470,7 +495,7 @@ export class MemoryManager {
       twitter: pick(params.twitter, "twitter").replace(/^@+/, ""),
       linkedin: pick(params.linkedin, "linkedin"),
       notes: pick(params.notes, "notes"),
-      updated_at: toLocalIsoSeconds(localNow()),
+      updated_at: toUtcIsoSeconds(),
     };
 
     this.contactsMap.set(key, record);
@@ -574,7 +599,7 @@ export class MemoryManager {
       instructions: instructions.trim(),
       category: (category || prev?.category || "general").trim().toLowerCase(),
       usage_count: prev ? prev.usage_count : 0,
-      updated_at: toLocalIsoSeconds(localNow()),
+      updated_at: toUtcIsoSeconds(),
     };
     this.skillsMap.set(key, skill);
     this.syncMapArraysToDbState();
@@ -610,7 +635,7 @@ export class MemoryManager {
     const existing = this.skillsMap.get(key);
     if (existing) {
       existing.usage_count += 1;
-      existing.updated_at = toLocalIsoSeconds(localNow());
+      existing.updated_at = toUtcIsoSeconds();
       this.syncMapArraysToDbState();
       db.saveSkill(existing);
       this.invalidatePromptCache();
@@ -637,7 +662,7 @@ export class MemoryManager {
       local_path: params.local_path,
       saved_to_documents: params.saved_to_documents,
       summary: params.summary,
-      created_at: toLocalIsoSeconds(localNow()),
+      created_at: toUtcIsoSeconds(),
       buffer: params.buffer,
     };
     this.workspaceFiles.unshift(record);
@@ -668,7 +693,7 @@ export class MemoryManager {
       id: this.nextEpisodeId++,
       summary: summary.trim(),
       importance,
-      created_at: toLocalIsoSeconds(localNow()),
+      created_at: toUtcIsoSeconds(),
     };
     this.episodes.push(ep);
     if (this.episodes.length > 200) {
@@ -699,7 +724,7 @@ export class MemoryManager {
       details: (details || "").slice(0, 400),
       latency_ms: latencyMs,
       resolved: 0,
-      created_at: toLocalIsoSeconds(localNow()),
+      created_at: toUtcIsoSeconds(),
     };
     this.systemIssues.push(iss);
     if (this.systemIssues.length > 300) {
@@ -720,15 +745,16 @@ export class MemoryManager {
 
   getSystemReport(period: string = "weekly"): Record<string, any> {
     const days = period === "monthly" ? 30 : 7;
-    const cutoff = new Date(localNow().getTime() - days * 24 * 3600_000);
+    const cutoff = new Date(Date.now() - days * 24 * 3600_000);
+    const tz = getActiveTimezone();
     const allIssues = [...this.systemIssues].reverse().slice(0, 200);
 
     const recentIssues: SystemIssue[] = [];
     const byComponent: Record<string, number> = {};
 
     for (const iss of allIssues) {
-      const dt = new Date(iss.created_at);
-      if (!Number.isNaN(dt.getTime()) && dt >= cutoff) {
+      const dt = parseStoredTimestamp(iss.created_at, tz);
+      if (dt && dt >= cutoff) {
         recentIssues.push(iss);
         if (!iss.resolved) {
           byComponent[iss.component] = (byComponent[iss.component] || 0) + 1;
@@ -754,7 +780,7 @@ export class MemoryManager {
       key: cleanKey,
       value: value.trim(),
       category,
-      updated_at: toLocalIsoSeconds(localNow()),
+      updated_at: toUtcIsoSeconds(),
     };
     this.memoriesMap.set(cleanKey, fact);
     this.syncMapArraysToDbState();
@@ -776,6 +802,29 @@ export class MemoryManager {
     return Array.from(this.memoriesMap.values())
       .sort((a, b) => a.category.localeCompare(b.category) || a.key.localeCompare(b.key))
       .map((m) => ({ ...m }));
+  }
+
+  forgetMemory(key: string): boolean {
+    const cleanKey = decodeURIComponent(key || "").trim().toLowerCase();
+    if (!cleanKey) return false;
+    const deleted = this.memoriesMap.delete(cleanKey);
+    if (deleted) {
+      this.syncMapArraysToDbState();
+      db.removeMemoryFact(cleanKey);
+      this.invalidatePromptCache();
+    }
+    return deleted;
+  }
+
+  clearMemories(): number {
+    const count = this.memoriesMap.size;
+    if (count > 0) {
+      this.memoriesMap.clear();
+      this.syncMapArraysToDbState();
+      db.clearMemoryFacts();
+      this.invalidatePromptCache();
+    }
+    return count;
   }
 
   async searchSemanticMemory(query: string, topK: number = 5) {
@@ -845,7 +894,7 @@ export class MemoryManager {
       payload,
       summary,
       status: "pending",
-      created_at: toLocalIsoSeconds(localNow()),
+      created_at: toUtcIsoSeconds(),
     };
     this.pendingActions.push(act);
     this.syncMapArraysToDbState();
@@ -878,7 +927,7 @@ export class MemoryManager {
       role: role.trim(),
       content: content.trim(),
       action_url: actionUrl,
-      created_at: toLocalIsoSeconds(localNow()),
+      created_at: toUtcIsoSeconds(),
     };
     this.chatMessages.push(msg);
     if (this.chatMessages.length > 300) {
@@ -922,7 +971,7 @@ export class MemoryManager {
       last_value: null,
       last_digest: null,
       enabled: 1,
-      created_at: toLocalIsoSeconds(localNow()),
+      created_at: toUtcIsoSeconds(),
     };
     this.monitors.push(mon);
     this.syncMapArraysToDbState();
@@ -960,7 +1009,7 @@ export class MemoryManager {
 
   // ------------------ Multi-Step Agent Plan Runs ------------------
   createAgentPlanRun(goal: string, steps: AgentPlanRunRecord["steps"]): AgentPlanRunRecord {
-    const nowIso = toLocalIsoSeconds(localNow());
+    const nowIso = toUtcIsoSeconds();
     const run: AgentPlanRunRecord = {
       id: this.nextPlanId++,
       goal: goal.trim(),
@@ -982,7 +1031,7 @@ export class MemoryManager {
   updateAgentPlanRun(id: number, patch: Partial<AgentPlanRunRecord>): AgentPlanRunRecord | null {
     const run = this.agentPlanRuns.find((r) => r.id === Number(id));
     if (!run) return null;
-    Object.assign(run, patch, { updated_at: toLocalIsoSeconds(localNow()) });
+    Object.assign(run, patch, { updated_at: toUtcIsoSeconds() });
     this.syncMapArraysToDbState();
     db.saveAgentPlanRun(run);
     return JSON.parse(JSON.stringify(run));
@@ -1002,27 +1051,30 @@ export class MemoryManager {
     top_skills: string[];
     suggestions: Array<{ id: string; title: string; detail: string; suggested_prompt: string }>;
   } {
-    const now = localNow();
+    const now = new Date();
+    const tz = getActiveTimezone();
+    const zNow = getZonedParts(tz, now);
     const pending = this.getTodos("pending");
     const overdue = pending.filter((t) => {
       if (!t.due_time) return false;
-      const dt = new Date(t.due_time);
-      return !Number.isNaN(dt.getTime()) && dt.getTime() < now.getTime();
+      const dt = parseStoredTimestamp(t.due_time, tz);
+      return Boolean(dt && dt.getTime() < now.getTime());
     });
 
     const cutoff7d = now.getTime() - 7 * 24 * 3600_000;
     const recentCompletions = this.taskCompletions.filter((c) => {
-      const dt = new Date(c.completed_at);
-      return !Number.isNaN(dt.getTime()) && dt.getTime() >= cutoff7d;
+      const dt = parseStoredTimestamp(c.completed_at, tz);
+      return Boolean(dt && dt.getTime() >= cutoff7d);
     });
 
     const hourBuckets = new Map<number, number>();
     const normalizedCounts = new Map<string, { label: string; count: number; recurrence: string }>();
 
     for (const c of this.taskCompletions) {
-      const dt = new Date(c.completed_at);
-      if (!Number.isNaN(dt.getTime())) {
-        hourBuckets.set(dt.getHours(), (hourBuckets.get(dt.getHours()) || 0) + 1);
+      const dt = parseStoredTimestamp(c.completed_at, tz);
+      if (dt) {
+        const zC = getZonedParts(tz, dt);
+        hourBuckets.set(zC.hour, (hourBuckets.get(zC.hour) || 0) + 1);
       }
       const norm = c.task.toLowerCase().replace(/[^a-z0-9 ]/g, "").trim();
       if (norm) {
@@ -1078,7 +1130,7 @@ export class MemoryManager {
       suggestions.push({
         id: "peak_focus_window",
         title: `Peak Focus Window Detected (${hr12}:00 ${ampm})`,
-        detail: `You finish most tasks around ${hr12}:00 ${ampm} PKT. Protect this block on Google Calendar.`,
+        detail: `You finish most tasks around ${hr12}:00 ${ampm} ${zNow.tzAbbrev}. Protect this block on Google Calendar.`,
         suggested_prompt: `Run a plan to check my Google Calendar and schedule deep work around ${hr12} ${ampm}`,
       });
     }
