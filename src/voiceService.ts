@@ -100,6 +100,33 @@ export interface GeneratedTts {
   mimeType: string;
 }
 
+const SHORT_TTS_CACHE = new Map<string, { audio: Buffer; mimeType: string; expiresAt: number }>();
+const TTS_CACHE_TTL_MS = 30 * 60_000;
+const TTS_CACHE_MAX_CHARS = 85;
+const TTS_CACHE_MAX_ENTRIES = 40;
+
+function getCachedShortTts(cacheKey: string): GeneratedTts | null {
+  const hit = SHORT_TTS_CACHE.get(cacheKey);
+  if (!hit) return null;
+  if (Date.now() > hit.expiresAt) {
+    SHORT_TTS_CACHE.delete(cacheKey);
+    return null;
+  }
+  return { audio: hit.audio, mimeType: hit.mimeType };
+}
+
+function setCachedShortTts(cacheKey: string, val: GeneratedTts): void {
+  if (SHORT_TTS_CACHE.size >= TTS_CACHE_MAX_ENTRIES) {
+    const oldest = SHORT_TTS_CACHE.keys().next().value;
+    if (oldest) SHORT_TTS_CACHE.delete(oldest);
+  }
+  SHORT_TTS_CACHE.set(cacheKey, {
+    audio: val.audio,
+    mimeType: val.mimeType,
+    expiresAt: Date.now() + TTS_CACHE_TTL_MS,
+  });
+}
+
 function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const t = setTimeout(() => reject(new Error(`${label} timeout after ${ms}ms`)), ms);
@@ -138,6 +165,15 @@ export async function generateTtsAudio(text: string, language?: string | null): 
   const spoken = cleanForTts(cleanText, effectiveLang);
   if (!spoken) return null;
 
+  const cacheKey = spoken.length <= TTS_CACHE_MAX_CHARS ? `${effectiveLang}:${spoken}` : "";
+  if (cacheKey) {
+    const cached = getCachedShortTts(cacheKey);
+    if (cached) {
+      keyManager.recordSkippedFeature("tts", "cached", `Cached short phrase (${spoken.length}c)`, GEMINI_TTS_MODEL);
+      return cached;
+    }
+  }
+
   // 1. Primary: Gemini 3.8 Flash Lite TTS using ready Gemini keys with fast 7.5s timeout
   // Always lock to male 'Charon' voice so voice gender/persona never switches mid-session.
   const geminiSlots = keyManager
@@ -152,6 +188,7 @@ export async function generateTtsAudio(text: string, language?: string | null): 
   for (const slot of geminiSlots) {
     const ttsAi = getGeminiTtsClientForKey(slot.apiKey);
     if (!ttsAi) continue;
+    const started = performance.now();
     try {
       const response = await withTimeout(
         ttsAi.models.generateContent({
@@ -183,11 +220,37 @@ export async function generateTtsAudio(text: string, language?: string | null): 
       const base64Audio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
       if (base64Audio) {
         keyManager.markKeySuccess(slot.id);
-        return { audio: Buffer.from(base64Audio, "base64"), mimeType: "audio/wav" };
+        keyManager.recordApiCall({
+          feature: "tts",
+          slot,
+          model: GEMINI_TTS_MODEL,
+          outcome: "ok",
+          durationMs: performance.now() - started,
+        });
+        const generated = { audio: Buffer.from(base64Audio, "base64"), mimeType: "audio/wav" };
+        if (cacheKey) setCachedShortTts(cacheKey, generated);
+        return generated;
       }
+      keyManager.recordApiCall({
+        feature: "tts",
+        slot,
+        model: GEMINI_TTS_MODEL,
+        outcome: "error",
+        durationMs: performance.now() - started,
+        detail: "Empty TTS audio payload",
+      });
     } catch (err) {
       const es = String(err);
-      if (es.includes("RESOURCE_EXHAUSTED") || es.includes("429") || es.includes("401") || es.includes("403")) {
+      const isRl = es.includes("RESOURCE_EXHAUSTED") || es.includes("429");
+      keyManager.recordApiCall({
+        feature: "tts",
+        slot,
+        model: GEMINI_TTS_MODEL,
+        outcome: isRl ? "rate_limit" : "error",
+        durationMs: performance.now() - started,
+        detail: es,
+      });
+      if (isRl || es.includes("401") || es.includes("403")) {
         keyManager.markKeyFailure(slot.id, es);
         continue;
       }
@@ -201,8 +264,9 @@ export async function generateTtsAudio(text: string, language?: string | null): 
   const elevenKey = (process.env.ELEVENLABS_API_KEY || "").trim();
   const elevenVoice = (process.env.ELEVENLABS_VOICE_ID || "").trim();
   if (elevenKey && elevenVoice) {
+    const started = performance.now();
+    const modelId = (process.env.ELEVENLABS_MODEL_ID || "eleven_multilingual_v2").trim();
     try {
-      const modelId = (process.env.ELEVENLABS_MODEL_ID || "eleven_multilingual_v2").trim();
       const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(elevenVoice)}`, {
         method: "POST",
         headers: {
@@ -214,7 +278,17 @@ export async function generateTtsAudio(text: string, language?: string | null): 
         signal: AbortSignal.timeout(7_500),
       });
       if (res.ok) {
-        return { audio: Buffer.from(await res.arrayBuffer()), mimeType: "audio/mpeg" };
+        keyManager.recordApiCall({
+          feature: "tts",
+          provider: "local",
+          model: modelId,
+          outcome: "ok",
+          durationMs: performance.now() - started,
+          detail: "ElevenLabs fallback",
+        });
+        const generated = { audio: Buffer.from(await res.arrayBuffer()), mimeType: "audio/mpeg" };
+        if (cacheKey) setCachedShortTts(cacheKey, generated);
+        return generated;
       }
     } catch {
       // Fall back to browser SpeechSynthesis (male voice enforced in client)
@@ -259,6 +333,7 @@ export async function transcribeAudio(
   for (const slot of geminiSlots) {
     const ai = getGeminiClientForKey(slot.apiKey);
     if (!ai) continue;
+    const started = performance.now();
     try {
       const response = await withTimeout(
         ai.models.generateContent({
@@ -279,12 +354,29 @@ export async function transcribeAudio(
         "Gemini STT"
       );
       const transcript = (response.text || "").trim();
+      keyManager.markKeySuccess(slot.id);
+      keyManager.recordApiCall({
+        feature: "stt",
+        slot,
+        model: GEMINI_TRANSCRIBE_MODEL,
+        outcome: "ok",
+        durationMs: performance.now() - started,
+      });
       if (transcript && !WHISPER_HALLUCINATIONS.has(transcript.toLowerCase())) {
         return transcript;
       }
     } catch (err) {
       const es = String(err);
-      if (es.includes("RESOURCE_EXHAUSTED") || es.includes("429") || es.includes("401") || es.includes("403")) {
+      const isRl = es.includes("RESOURCE_EXHAUSTED") || es.includes("429");
+      keyManager.recordApiCall({
+        feature: "stt",
+        slot,
+        model: GEMINI_TRANSCRIBE_MODEL,
+        outcome: isRl ? "rate_limit" : "error",
+        durationMs: performance.now() - started,
+        detail: es,
+      });
+      if (isRl || es.includes("401") || es.includes("403")) {
         keyManager.markKeyFailure(slot.id, es);
       }
       console.error("Gemini transcribe failed:", err);
@@ -292,8 +384,13 @@ export async function transcribeAudio(
   }
 
   // 2. Optional Groq Whisper fallback
-  const groqKey = keyManager.getActiveGroqKey();
+  const groqSlots = keyManager
+    .getOrderedCandidates()
+    .filter((s) => s.provider === "groq" && s.status !== "invalid");
+  const groqSlot = groqSlots[0] || null;
+  const groqKey = groqSlot?.apiKey || keyManager.getActiveGroqKey();
   if (!groqKey) return "";
+  const startedGroq = performance.now();
   try {
     const form = new FormData();
     const ext = mimeType.includes("wav") ? "wav" : mimeType.includes("mp4") ? "mp4" : "webm";
@@ -313,11 +410,39 @@ export async function transcribeAudio(
       signal: AbortSignal.timeout(15_000),
     });
 
-    if (!res.ok) return "";
+    if (!res.ok) {
+      keyManager.recordApiCall({
+        feature: "stt",
+        slot: groqSlot,
+        provider: "groq",
+        model: "whisper-large-v3-turbo",
+        outcome: res.status === 429 ? "rate_limit" : "error",
+        durationMs: performance.now() - startedGroq,
+        detail: `HTTP ${res.status}`,
+      });
+      return "";
+    }
     const text = (await res.text()).trim();
+    keyManager.recordApiCall({
+      feature: "stt",
+      slot: groqSlot,
+      provider: "groq",
+      model: "whisper-large-v3-turbo",
+      outcome: "ok",
+      durationMs: performance.now() - startedGroq,
+    });
     if (!text || WHISPER_HALLUCINATIONS.has(text.toLowerCase())) return "";
     return text;
   } catch (err) {
+    keyManager.recordApiCall({
+      feature: "stt",
+      slot: groqSlot,
+      provider: "groq",
+      model: "whisper-large-v3-turbo",
+      outcome: "error",
+      durationMs: performance.now() - startedGroq,
+      detail: String(err),
+    });
     console.error("Groq Whisper STT failed:", err);
     return "";
   }

@@ -118,6 +118,15 @@
     body[data-hud-fx="lite"] { --blur-glass: 0px; }
     body[data-hud-fx="lite"] .aurora-orb,
     body[data-hud-fx="lite"] .hud-scanlines { display: none !important; }
+    body[data-hud-fx="lite"] #halo-ring,
+    body[data-hud-fx="lite"] #halo-ring::before,
+    body[data-hud-fx="lite"] #halo-ring::after,
+    body[data-hud-fx="lite"] .arc-ring-cw,
+    body[data-hud-fx="lite"] .arc-ring-ccw,
+    body[data-hud-fx="lite"] .arc-core-pulse {
+      animation: none !important;
+      transition: none !important;
+    }
     body[data-hud-fx="lite"] #top-bar,
     body[data-hud-fx="lite"] .hud-widget,
     body[data-hud-fx="lite"] #live-subtitle,
@@ -127,6 +136,7 @@
       backdrop-filter: none !important; -webkit-backdrop-filter: none !important;
       background: var(--surface-solid) !important;
     }
+    #halo-ring, .hud-widget { contain: layout style; }
 
     /* ======================== PIN AUTH OVERLAY ======================== */
     #auth-overlay {
@@ -217,6 +227,13 @@
     .key-badge.cooldown { background: rgba(245,194,107,0.18); color: #fcd34d; border: 1px solid rgba(245,194,107,0.4); }
     .key-badge.invalid { background: rgba(239,68,68,0.18); color: #fca5a5; border: 1px solid rgba(239,68,68,0.4); }
     .key-help { font-size: 11.5px; line-height: 1.5; color: var(--text-muted); background: rgba(255,255,255,0.04); padding: 9px 11px; border-radius: 10px; }
+    .setting-toggle-row {
+      display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 10px;
+      background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.1);
+      font-size: 11.5px; color: var(--text-primary); cursor: pointer; user-select: none;
+    }
+    .setting-toggle-row input[type="checkbox"] { accent-color: var(--accent-cyan); width: 15px; height: 15px; cursor: pointer; flex-shrink: 0; }
+    html[data-theme="light"] .setting-toggle-row { background: rgba(15,23,42,0.04); border-color: rgba(15,23,42,0.14); }
 
     /* ======================== ENTERPRISE COMMAND & EXCEL MODALS ======================== */
     .ent-modal {
@@ -311,8 +328,8 @@
 
     /* 3D Perspective Holographic Floor Platform */
     .holo-floor {
-      position: absolute; bottom: 82px; left: 50%; z-index: 5; pointer-events: none;
-      width: min(440px, 60vw); height: min(440px, 60vw);
+      position: absolute; bottom: 48px; left: 50%; z-index: 5; pointer-events: none;
+      width: min(410px, 56vw); height: min(410px, 56vw);
       transform: translateX(-50%) perspective(700px) rotateX(76deg);
       border-radius: 50%;
       background:
@@ -323,33 +340,38 @@
       opacity: 0.75;
     }
 
-    /* ======================== SLEEK SINGLE-ROW TOP COMMAND BAR ======================== */
+    /* ======================== SLEEK ZERO-OVERLAP TOP COMMAND BAR ======================== */
     #top-bar {
       position: relative; z-index: 100; margin: max(10px, env(safe-area-inset-top)) 14px 0;
-      height: 50px; padding: 0 12px; border-radius: 14px;
+      min-height: 46px; height: auto; padding: 6px 10px; border-radius: 14px;
       background: var(--surface-glass); backdrop-filter: blur(var(--blur-glass)); -webkit-backdrop-filter: blur(var(--blur-glass));
       border: 1px solid var(--border-glass); box-shadow: var(--shadow-hud);
-      display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: nowrap;
+      display: flex; align-items: center; justify-content: space-between; gap: 5px 8px; flex-wrap: wrap;
     }
-    .bar-left, .bar-center, .bar-right { display: flex; align-items: center; gap: 6px; min-width: 0; }
+    .bar-left, .bar-center, .bar-right {
+      display: flex; align-items: center; gap: 5px; flex-wrap: wrap; max-width: 100%;
+    }
+    .bar-right { margin-left: auto; }
     .brand-tag {
       font-family: var(--font-head); font-size: 12px; font-weight: 700; letter-spacing: 1.5px;
       color: var(--accent-cyan); padding-right: 6px; border-right: 1px solid var(--border-hairline); white-space: nowrap;
     }
     #status-pill {
-      display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; border-radius: var(--radius-pill);
+      display: inline-flex; align-items: center; gap: 5px; padding: 4px 8px; border-radius: var(--radius-pill);
       background: rgba(5, 9, 20, 0.55); border: 1px solid var(--border-hairline);
-      font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.8px; white-space: nowrap;
+      font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.8px; white-space: nowrap; flex-shrink: 0;
     }
+    html[data-theme="light"] #status-pill { background: rgba(15, 23, 42, 0.06); }
     #status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent-green); box-shadow: 0 0 8px var(--accent-green); }
 
     .hud-btn {
       background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.14);
-      color: var(--text-primary); padding: 5px 9px; border-radius: var(--radius-pill);
-      font-family: var(--font-body); font-size: 11.5px; font-weight: 600; cursor: pointer;
-      display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; height: 32px;
+      color: var(--text-primary); padding: 4px 8px; border-radius: var(--radius-pill);
+      font-family: var(--font-body); font-size: 11px; font-weight: 600; cursor: pointer;
+      display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; height: 30px; flex-shrink: 0;
       transition: transform 0.15s ease, border-color 0.2s, background 0.2s, box-shadow 0.2s;
     }
+    html[data-theme="light"] .hud-btn { background: rgba(15, 23, 42, 0.05); border-color: rgba(15, 23, 42, 0.16); }
     .hud-btn:hover { border-color: var(--accent-cyan); color: var(--accent-cyan); }
     .hud-btn:active { transform: scale(0.96); }
     .hud-btn.active { background: linear-gradient(135deg, #0284c7, var(--accent-violet)); border-color: var(--accent-cyan); color: #fff; box-shadow: 0 0 14px rgba(34,211,238,0.4); }
@@ -362,14 +384,14 @@
     .hud-btn.danger { background: rgba(239,68,68,0.15); border-color: rgba(239,68,68,0.4); color: #fca5a5; }
     .hud-btn.danger:hover { background: var(--accent-red); color: #fff; }
     .hud-btn.is-hidden { display: none !important; }
-    .icon-only { padding: 5px 8px; min-width: 32px; justify-content: center; }
+    .icon-only { padding: 4px 8px; min-width: 30px; justify-content: center; }
 
     select.lang-select {
       background: var(--surface-solid); color: var(--accent-cyan); border: 1px solid var(--border-glass);
-      border-radius: var(--radius-pill); padding: 4px 8px; font-size: 11px; font-weight: 700; cursor: pointer; height: 30px;
+      border-radius: var(--radius-pill); padding: 3px 8px; font-size: 10.5px; font-weight: 700; cursor: pointer; height: 30px; flex-shrink: 0;
     }
-    .vol-wrap { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
-    #volume-slider { width: 48px; height: 4px; accent-color: var(--accent-cyan); cursor: pointer; }
+    .vol-wrap { display: flex; align-items: center; gap: 8px; font-size: 12px; width: 100%; }
+    #volume-slider { flex: 1; min-width: 90px; height: 4px; accent-color: var(--accent-cyan); cursor: pointer; }
 
     /* ======================== 3D HUD TELEMETRY CORNER WIDGETS ======================== */
     .hud-widget {
@@ -378,8 +400,8 @@
       border: 1px solid var(--border-glass); border-radius: 14px; padding: 10px 13px;
       box-shadow: var(--shadow-hud); display: flex; flex-direction: column; gap: 6px;
     }
-    .hud-widget-left { top: 78px; left: 16px; min-width: 172px; border-left: 3px solid var(--accent-cyan); }
-    .hud-widget-right { top: 78px; right: 16px; min-width: 158px; border-right: 3px solid var(--accent-gold); align-items: flex-end; text-align: right; }
+    .hud-widget-left { top: calc(var(--topbar-h, 58px) + 14px); left: 16px; min-width: 184px; max-width: 244px; border-left: 3px solid var(--accent-cyan); }
+    .hud-widget-right { top: calc(var(--topbar-h, 58px) + 14px); right: 16px; min-width: 158px; border-right: 3px solid var(--accent-gold); align-items: flex-end; text-align: right; }
     .hud-clock { font-family: var(--font-head); font-size: 20px; font-weight: 700; letter-spacing: 1px; color: var(--text-primary); line-height: 1; font-variant-numeric: tabular-nums; }
     .hud-date { font-family: var(--font-mono); font-size: 10px; color: var(--text-muted); text-transform: uppercase; }
     .hud-label { font-family: var(--font-mono); font-size: 9.5px; color: var(--accent-gold); letter-spacing: 1px; text-transform: uppercase; }
@@ -399,6 +421,12 @@
       color: var(--accent-cyan); cursor: pointer; transition: 0.15s ease;
     }
     .loc-enable-btn:hover { background: rgba(34, 211, 238, 0.25); }
+    .loc-hint {
+      display: none; font-family: var(--font-mono); font-size: 9px; line-height: 1.35;
+      color: var(--accent-gold); background: rgba(245, 194, 107, 0.1);
+      border: 1px solid rgba(245, 194, 107, 0.28); border-radius: 6px; padding: 5px 7px;
+      word-break: break-word;
+    }
     .kbd-row { font-family: var(--font-mono); font-size: 10px; color: var(--text-muted); }
     .kbd-row kbd { background: rgba(255,255,255,0.09); border: 1px solid rgba(255,255,255,0.18); border-radius: 5px; padding: 1px 5px; color: var(--accent-cyan); font-size: 9.5px; }
 
@@ -413,7 +441,7 @@
     @media (max-width: 1220px) { .hud-widget { display: none; } }
 
     #sys-strip {
-      position: absolute; bottom: 12px; left: 16px; z-index: 80; display: flex; align-items: center; gap: 10px;
+      position: absolute; bottom: 14px; left: 16px; z-index: 80; display: flex; align-items: center; gap: 10px;
       background: var(--surface-glass); backdrop-filter: blur(12px); border: 1px solid var(--border-hairline);
       border-radius: var(--radius-pill); padding: 4px 12px; font-family: var(--font-mono); font-size: 10px; color: var(--text-muted);
     }
@@ -426,13 +454,30 @@
       padding: 6px; font-size: 12px; font-weight: 600;
     }
     #call-banner {
-      position: absolute; top: 72px; left: 50%; transform: translateX(-50%);
+      position: absolute; top: calc(var(--topbar-h, 58px) + 12px); left: 50%; transform: translateX(-50%);
       background: rgba(16,185,129,0.2); border: 1px solid var(--accent-green); color: #6ee7b7;
       padding: 5px 15px; border-radius: var(--radius-pill); font-family: var(--font-mono); font-size: 11px; font-weight: 600; display: none; gap: 8px; z-index: 95;
       font-variant-numeric: tabular-nums; white-space: nowrap;
     }
+    #hud-notice-chip {
+      position: absolute; top: calc(var(--topbar-h, 58px) + 12px); left: 50%; transform: translateX(-50%);
+      display: none; align-items: center; gap: 7px; z-index: 185; max-width: min(460px, calc(100% - 28px));
+      padding: 6px 11px; border-radius: var(--radius-pill); font-family: var(--font-mono); font-size: 11px; font-weight: 600;
+      background: var(--surface-solid); border: 1px solid var(--accent-cyan); color: var(--text-primary);
+      box-shadow: var(--shadow-hud); animation: fadeIn 0.18s ease;
+    }
+    #hud-notice-chip.open { display: inline-flex; }
+    #hud-notice-chip[data-severity="warn"] { border-color: var(--accent-gold); color: var(--accent-gold); }
+    #hud-notice-chip[data-severity="error"] { border-color: var(--accent-red); color: #fca5a5; }
+    html[data-theme="light"] #hud-notice-chip[data-severity="error"] { color: #b91c1c; }
+    #hud-notice-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #hud-notice-close {
+      background: transparent; border: none; color: inherit; opacity: 0.75; cursor: pointer;
+      font-size: 12px; line-height: 1; padding: 0 2px; flex-shrink: 0;
+    }
+    #hud-notice-close:hover { opacity: 1; }
     #audio-prompt {
-      position: absolute; top: 72px; left: 50%; transform: translateX(-50%);
+      position: absolute; top: calc(var(--topbar-h, 58px) + 12px); left: 50%; transform: translateX(-50%);
       background: linear-gradient(135deg, #0284c7, var(--accent-violet)); border: 1px solid var(--accent-cyan); color: #fff;
       padding: 8px 18px; border-radius: var(--radius-pill); font-size: 12px; font-weight: 700; cursor: pointer; display: none; z-index: 200;
       box-shadow: 0 0 24px rgba(34,211,238,0.55); white-space: nowrap; max-width: calc(100vw - 24px); overflow: hidden; text-overflow: ellipsis;
@@ -666,11 +711,14 @@
     }
     .social-tile:hover { transform: translateY(-2px); border-color: var(--brand, var(--accent-cyan)); box-shadow: 0 6px 20px color-mix(in srgb, var(--brand, #22D3EE) 25%, transparent); }
 
-    #toast-container { position: fixed; top: 72px; right: 20px; z-index: 950; display: flex; flex-direction: column; gap: 8px; pointer-events: none; max-width: calc(100vw - 24px); }
+    #toast-container { position: fixed; top: calc(var(--topbar-h, 58px) + 14px); right: 20px; z-index: 950; display: flex; flex-direction: column; gap: 8px; pointer-events: none; max-width: calc(100vw - 24px); }
     .toast {
       background: var(--surface-solid); border: 1px solid var(--accent-cyan); color: var(--text-primary);
       padding: 9px 14px; border-radius: 12px; font-size: 12px; box-shadow: var(--shadow-hud); animation: fadeIn 0.2s ease;
     }
+    .toast.warn { border-color: var(--accent-gold); color: var(--accent-gold); }
+    .toast.error { border-color: var(--accent-red); color: #fca5a5; }
+    html[data-theme="light"] .toast.error { color: #b91c1c; }
 
     /* ======================== JARVIS ARCHITECTURAL SMART VILLA & TECH OFFICE ======================== */
     .vw-stage {
@@ -794,10 +842,30 @@
     .vw-task-mini { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 11.5px; min-width: 0; }
     .vw-task-mini span { min-width: 0; overflow-wrap: anywhere; }
 
-    #mobile-nav, #mobile-fab-wrap, #mobile-more-btn, #more-popover, #mob-image-preview { display: none; }
+    #mobile-nav, #mobile-fab-wrap, #mob-image-preview { display: none; }
+    #mobile-more-btn { display: inline-flex; flex-shrink: 0; }
+    .mob-only-icon { display: none; }
+    .mobile-only-pop { display: none !important; }
+    .desktop-only-pop { display: flex; }
 
-    /* Compact Desktop Bar (< 1360px hide brand text to keep 1 row) */
-    @media (max-width: 1360px) { .brand-tag { display: none; } }
+    #more-popover {
+      display: none;
+      position: absolute; top: calc(var(--topbar-h, 58px) + 14px); right: 14px; z-index: 260;
+      width: min(296px, calc(100vw - 24px)); max-height: calc(100dvh - 84px); overflow-y: auto;
+      background: var(--surface-solid); border: 1px solid var(--border-glass); border-radius: 16px;
+      padding: 12px; box-shadow: var(--shadow-hud); flex-direction: column; gap: 9px;
+      animation: fadeIn 0.16s ease;
+    }
+    #more-popover.open { display: flex; }
+    #more-popover .hud-btn { min-height: 36px; }
+    .pop-hdr {
+      font-family: var(--font-mono); font-size: 9.5px; letter-spacing: 1px; color: var(--accent-gold);
+      text-transform: uppercase; border-bottom: 1px solid rgba(255,255,255,0.08); padding-bottom: 5px;
+    }
+    html[data-theme="light"] .pop-hdr { border-bottom-color: rgba(15,23,42,0.12); }
+
+    /* Compact Desktop Bar (< 1440px hide brand text to keep 1 row) */
+    @media (max-width: 1440px) { .brand-tag { display: none; } }
 
     @media (max-width: 1023px) {
       .app-shell { grid-template-columns: 1fr; }
@@ -806,18 +874,16 @@
       .holo-floor { bottom: 200px; width: 240px; height: 240px; }
       #sys-strip { display: none; }
 
-      #top-bar { margin: max(8px, env(safe-area-inset-top)) 10px 0; height: 48px; padding: 0 10px; gap: 6px; }
+      #top-bar { margin: max(8px, env(safe-area-inset-top)) 10px 0; min-height: 46px; padding: 5px 10px; gap: 6px; }
       .desktop-only { display: none !important; }
-      #mobile-more-btn { display: inline-flex; min-height: 36px; flex-shrink: 0; }
+      .desktop-only-pop { display: none !important; }
+      .mobile-only-pop { display: flex !important; }
+      .desk-only-icon { display: none; }
+      .mob-only-icon { display: inline; }
+      #mobile-more-btn { display: inline-flex; min-height: 34px; flex-shrink: 0; }
       .hud-btn { height: 34px; font-size: 11px; padding: 4px 9px; }
 
-      #more-popover {
-        position: absolute; top: calc(max(8px, env(safe-area-inset-top)) + 54px); right: 12px; z-index: 260;
-        width: min(272px, calc(100vw - 24px)); max-height: calc(100dvh - 84px); overflow-y: auto;
-        background: var(--surface-solid); border: 1px solid var(--border-glass); border-radius: 16px;
-        padding: 12px; box-shadow: var(--shadow-hud); flex-direction: column; gap: 10px;
-      }
-      #more-popover.open { display: flex; }
+      #more-popover { top: calc(var(--topbar-h, 52px) + 12px); right: 12px; width: min(276px, calc(100vw - 24px)); }
       #more-popover .hud-btn { min-height: 38px; }
 
       #live-subtitle {
@@ -952,10 +1018,10 @@
 
     /* Ultra-Compact Phones (<= 380px) */
     @media (max-width: 380px) {
-      #top-bar { margin: max(6px, env(safe-area-inset-top)) 6px 0; padding: 0 7px; gap: 4px; height: 44px; }
+      #top-bar { margin: max(6px, env(safe-area-inset-top)) 6px 0; padding: 5px 7px; gap: 4px; min-height: 44px; height: auto; }
       .bar-left { gap: 4px; }
       #status-pill { padding: 3px 7px; font-size: 9.5px; gap: 4px; }
-      #top-bar .hud-btn { height: 32px; padding: 4px 7px; font-size: 10.5px; }
+      #top-bar .hud-btn { height: 31px; padding: 4px 7px; font-size: 10.5px; }
       #mobile-fab-wrap { left: 6px; right: 6px; padding: 5px 6px; gap: 5px; }
       #mob-mic-btn { width: 40px; height: 40px; font-size: 16px; }
       .mob-btn { min-width: 36px; min-height: 38px; font-size: 14px; }
@@ -1069,7 +1135,7 @@
     .boot-step-row.ok { color: #34d399; }
 
     #hud-deck {
-      display: none; position: absolute; top: 68px; left: 16px; right: 16px; max-height: calc(100dvh - 150px);
+      display: none; position: absolute; top: calc(var(--topbar-h, 58px) + 14px); left: 16px; right: 16px; max-height: calc(100dvh - 150px);
       z-index: 170; overflow-y: auto; border-radius: 18px; padding: 14px;
       background: var(--surface-glass); backdrop-filter: blur(var(--blur-glass)); -webkit-backdrop-filter: blur(var(--blur-glass));
       border: 1px solid var(--border-glass); box-shadow: 0 22px 60px rgba(0, 0, 0, 0.65);
@@ -1118,7 +1184,7 @@
       background: rgba(34, 211, 238, 0.14); border: 1px solid rgba(34, 211, 238, 0.35); color: var(--accent-cyan);
     }
     @media (max-width: 1023px) {
-      #hud-deck { top: 62px; left: 8px; right: 8px; max-height: calc(100dvh - 190px); padding: 11px; }
+      #hud-deck { top: calc(var(--topbar-h, 52px) + 10px); left: 8px; right: 8px; max-height: calc(100dvh - 190px); padding: 11px; }
     }
   </style>
 
@@ -1197,8 +1263,12 @@
     </div>
     <button type="button" class="small-btn green" id="key-probe-btn" style="justify-content:center;padding:10px;font-size:12.5px;">🔍 Auto-Find Free Working Key</button>
     <div class="key-list" id="key-list"></div>
+    <label class="setting-toggle-row" title="Speak key failover notices aloud via voice (default OFF)">
+      <input type="checkbox" id="key-announce-toggle">
+      <span>🔊 Announce key switches by voice</span>
+    </label>
     <div class="key-help">
-      Add up to 5 free Google Gemini keys (<code>GOOGLE_AI_API_KEY_1</code> .. <code>GOOGLE_AI_API_KEY_5</code>) and Groq backup keys (<code>GROQ_API_KEY_1</code> .. <code>GROQ_API_KEY_3</code>) in <b>Settings &gt; Secrets</b>. Jarvis switches automatically when a key hits its limit and announces the switch!
+      Add up to 5 free Google Gemini keys (<code>GOOGLE_AI_API_KEY_1</code> .. <code>GOOGLE_AI_API_KEY_5</code>) and Groq backup keys (<code>GROQ_API_KEY_1</code> .. <code>GROQ_API_KEY_3</code>) in <b>Settings &gt; Secrets</b>. Jarvis switches automatically when a key hits its limit and shows a brief HUD status notice.
     </div>
   </div>
 </div>
@@ -1454,12 +1524,12 @@
 
 <div class="app-shell">
   <main class="stage">
-    <!-- Single-Row Sleek Top Command Header -->
+    <!-- Zero-Overlap Responsive Top Command Header -->
     <header id="top-bar">
       <div class="bar-left">
         <span class="brand-tag">J.A.R.V.I.S</span>
         <div id="status-pill"><div id="status-dot"></div><span id="status-text">IDLE</span></div>
-        <button id="btn-wake" class="hud-btn active" title="Always-on 'Hey Jarvis' wake word listener">🎙️ Wake: Always-On</button>
+        <button id="btn-wake" class="hud-btn active" title="Always-on 'Hey Jarvis' wake word listener">🎙️ Wake: ON</button>
         <button id="btn-live-voice" class="hud-btn live-btn active" title="Toggle Gemini Live Native Real-Time Voice + Barge-in (auto-falls back to Classic)">⚡ Live: ON</button>
         <button id="btn-quick-wa" class="hud-btn wa-quick" title="Quick WhatsApp (Alt+W)">💬 WA</button>
       </div>
@@ -1467,26 +1537,22 @@
         <button id="btn-audio-call" class="hud-btn" title="Real-time voice call (Gemini Live + VAD fallback)">📞 Audio</button>
         <button id="btn-video-call" class="hud-btn" title="Live camera vision call">📹 Video</button>
         <button id="btn-screen-share" class="hud-btn" title="Share screen/tab for live Gemini vision">🖥️ Share</button>
-        <button id="btn-test-voice" class="hud-btn" title="Test Jarvis voice output">🔊 Test</button>
         <button id="btn-proactive-hub" class="hud-btn" title="Proactive Intelligence, Google Workspace & Agent Planner">🧠 Intel</button>
         <button id="btn-hud-deck" class="hud-btn" title="Holographic HUD Telemetry, World Map & Stats (Alt+H)">📡 HUD</button>
-        <button id="btn-cmd-launcher" class="hud-btn" title="Enterprise Command Launcher (Ctrl+K)">⚡ Cmd</button>
         <button id="btn-interrupt" class="hud-btn danger is-hidden" title="Cancel or Stop Jarvis">⏹ Stop</button>
       </div>
-      <div class="bar-right desktop-only">
-        <button id="btn-pc-agent" class="hud-btn" title="Local PC Desktop Agent status & controls">🖥️ PC: OFF</button>
-        <button id="btn-key-select" class="hud-btn" title="Select active API key or auto-find a free working key">🔑 Auto</button>
-        <button id="btn-sfx-toggle" class="hud-btn icon-only" title="Toggle synthesized HUD UI sound effects" aria-label="Toggle UI Sound Effects">🔊</button>
-        <select id="lang-mode" class="lang-select" title="Language Mode" aria-label="Language Mode">
+      <div class="bar-right">
+        <button id="btn-key-select" class="hud-btn desktop-only" title="Select active API key or auto-find a free working key">🔑 Auto</button>
+        <select id="lang-mode" class="lang-select desktop-only" title="Language Mode" aria-label="Language Mode">
           <option value="auto">AUTO</option>
           <option value="en">EN</option>
           <option value="roman">Roman Urdu</option>
           <option value="ur">اردو</option>
         </select>
-        <span class="vol-wrap">🔊<input type="range" id="volume-slider" min="0" max="1" step="0.05" value="1" title="Voice Volume" aria-label="Volume"></span>
-        <button id="theme-toggle" class="hud-btn icon-only" title="Toggle Dark/Light Theme" aria-label="Toggle theme">☀️</button>
+        <button id="mobile-more-btn" class="hud-btn icon-only" title="Tools, PC Agent & Audio Settings" aria-label="Tools and settings">
+          <span class="desk-only-icon">⚙️</span><span class="mob-only-icon">⋯</span>
+        </button>
       </div>
-      <button id="mobile-more-btn" class="hud-btn icon-only" aria-label="More controls">⋯</button>
     </header>
 
     <!-- 3D Holographic Stage Elements -->
@@ -1644,12 +1710,13 @@
       </div>
       <div class="hud-clock" id="hud-clock">00:00</div>
       <div class="hud-date" id="hud-date">SYNCING TIMEZONE</div>
-      <div id="hud-mini-weather" style="font-family:var(--font-mono);font-size:9.5px;color:var(--accent-cyan);">❓ Unknown • --°C</div>
+      <div id="hud-mini-weather" style="font-family:var(--font-mono);font-size:9.5px;color:var(--accent-cyan);">❓ Locating...</div>
       <div id="hud-manual-loc-chip" class="loc-manual-chip">
         <span id="hud-manual-loc-text">Location: Auto</span>
         <button type="button" id="hud-manual-loc-clear" title="Clear manual location override" aria-label="Clear manual location">✕</button>
       </div>
-      <button type="button" id="hud-enable-loc-btn" class="loc-enable-btn">📍 Enable location</button>
+      <button type="button" id="hud-enable-loc-btn" class="loc-enable-loc loc-enable-btn">📍 Enable location</button>
+      <div id="hud-loc-hint" class="loc-hint"></div>
       <div class="spectrum-bars" id="spectrum-bars">
         <span></span><span></span><span></span><span></span><span></span><span></span><span></span>
         <span></span><span></span><span></span><span></span><span></span><span></span><span></span>
@@ -1662,37 +1729,52 @@
       <div class="kbd-row"><kbd>Ctrl</kbd>+<kbd>Space</kbd> Command</div>
       <div class="kbd-row"><kbd>Alt</kbd>+<kbd>H</kbd> HUD Deck</div>
       <div class="kbd-row"><kbd>Alt</kbd>+<kbd>W</kbd> WhatsApp</div>
-      <div id="hud-perf-readout" style="font-family:var(--font-mono);font-size:9px;color:var(--accent-green);">60 FPS • FULL FX</div>
+      <button type="button" id="hud-perf-readout" title="Click to cycle HUD FX mode (Auto / Full / Lite)" style="background:none;border:none;padding:0;text-align:left;cursor:pointer;font-family:var(--font-mono);font-size:9px;color:var(--accent-green);">60 FPS • FULL FX</button>
+      <div id="hud-latency-readout" style="font-family:var(--font-mono);font-size:8.5px;color:var(--text-muted);">LATENCY: --</div>
     </aside>
 
-    <div id="more-popover" role="dialog" aria-label="Call and Audio Settings">
-      <div class="card-row">
+    <div id="more-popover" role="dialog" aria-label="Tools, Call and Audio Settings">
+      <div class="pop-hdr desktop-only-pop">System &amp; Audio Controls</div>
+      <div class="card-row desktop-only-pop">
+        <button id="btn-pc-agent" class="hud-btn" style="flex:1;justify-content:center;" title="Local PC Desktop Agent status & controls">🖥️ PC: OFF</button>
+        <button id="btn-cmd-launcher" class="hud-btn" style="flex:1;justify-content:center;" title="Enterprise Command Launcher (Ctrl+K)">⚡ Cmd</button>
+      </div>
+      <div class="card-row desktop-only-pop">
+        <button id="btn-test-voice" class="hud-btn" style="flex:1;justify-content:center;" title="Test Jarvis voice output">🔊 Test Voice</button>
+        <button id="btn-sfx-toggle" class="hud-btn" style="flex:1;justify-content:center;" title="Toggle synthesized HUD UI sound effects">🔊 SFX: ON</button>
+      </div>
+      <div class="card-row desktop-only-pop">
+        <span class="vol-wrap"><span>🔊</span><input type="range" id="volume-slider" min="0" max="1" step="0.05" value="1" title="Voice Volume" aria-label="Volume"></span>
+        <button id="theme-toggle" class="hud-btn icon-only" title="Toggle Dark/Light Theme" aria-label="Toggle theme">☀️</button>
+      </div>
+
+      <div class="card-row mobile-only-pop">
         <button class="hud-btn" id="mob-audio-call" style="flex:1;justify-content:center;">📞 Audio Call</button>
         <button class="hud-btn" id="mob-video-call" style="flex:1;justify-content:center;">📹 Video Call</button>
       </div>
-      <div class="card-row">
+      <div class="card-row mobile-only-pop">
         <button class="hud-btn live-btn active" id="mob-live-voice" style="flex:1;justify-content:center;">⚡ Live Voice: ON</button>
-        <button class="hud-btn active" id="mob-wake-btn" style="flex:1;justify-content:center;">🎙️ Wake: Always-On</button>
+        <button class="hud-btn active" id="mob-wake-btn" style="flex:1;justify-content:center;">🎙️ Wake: ON</button>
       </div>
-      <div class="card-row">
+      <div class="card-row mobile-only-pop">
         <button class="hud-btn" id="mob-test-voice" style="flex:1;justify-content:center;">🔊 Test Voice</button>
         <button class="hud-btn danger is-hidden" id="mob-stop-btn" style="flex:1;justify-content:center;">⏹ Stop</button>
       </div>
-      <div class="card-row">
+      <div class="card-row mobile-only-pop">
         <button class="hud-btn" id="mob-screen-share" style="flex:1;justify-content:center;">🖥️ Share Screen</button>
         <button class="hud-btn" id="mob-vision-btn" style="flex:1;justify-content:center;">👁️ Vision</button>
       </div>
-      <div class="card-row">
+      <div class="card-row mobile-only-pop">
         <button class="hud-btn" id="mob-hud-deck" style="flex:1;justify-content:center;">📡 HUD Deck</button>
         <button class="hud-btn" id="mob-sfx-toggle" style="flex:1;justify-content:center;">🔊 SFX: ON</button>
       </div>
-      <div class="card-row">
+      <div class="card-row mobile-only-pop">
         <button class="hud-btn" id="mob-key-select" style="flex:1;justify-content:center;">🔑 API Key: Auto</button>
         <button class="hud-btn" id="mob-proactive-hub" style="justify-content:center;">🧠 Intel</button>
         <button class="hud-btn" id="mob-pc-agent" style="justify-content:center;">🖥️ PC</button>
         <button class="hud-btn" id="mob-cmd-launcher" style="justify-content:center;">⚡ Tools</button>
       </div>
-      <div class="card-row">
+      <div class="card-row mobile-only-pop">
         <select id="mob-lang-mode" class="lang-select" style="flex:1;" aria-label="Mobile Language Mode">
           <option value="auto">Lang: Auto</option>
           <option value="en">English</option>
@@ -1701,11 +1783,20 @@
         </select>
         <button id="mob-theme-toggle" class="hud-btn icon-only" aria-label="Toggle theme">☀️</button>
       </div>
-      <div class="card-row"><span>🔊 Volume</span><input type="range" id="mob-volume-slider" min="0" max="1" step="0.05" value="1" style="flex:1;accent-color:var(--accent-cyan);"></div>
+      <div class="card-row mobile-only-pop"><span>🔊 Volume</span><input type="range" id="mob-volume-slider" min="0" max="1" step="0.05" value="1" style="flex:1;accent-color:var(--accent-cyan);"></div>
+      <label class="setting-toggle-row" title="Speak key switch notices aloud (default OFF)">
+        <input type="checkbox" id="pop-announce-toggle">
+        <span>🔊 Announce key switches</span>
+      </label>
     </div>
 
     <div id="audio-prompt">🔊 Tap here to enable Jarvis voice</div>
     <div id="call-banner"><span id="call-type-label">CALL</span><span id="call-timer">00:00</span></div>
+    <div id="hud-notice-chip" role="status" aria-live="polite">
+      <span id="hud-notice-icon">ℹ️</span>
+      <span id="hud-notice-text"></span>
+      <button type="button" id="hud-notice-close" aria-label="Dismiss notice">✕</button>
+    </div>
     <div id="action-banner">
       <a id="action-banner-link" href="#" target="_blank" rel="noopener">💬 Open Link ↗</a>
       <span class="banner-sep" id="action-banner-sep"></span>
@@ -2002,6 +2093,35 @@
   const waModal = document.getElementById('wa-modal');
   const actionBanner = document.getElementById('action-banner');
   const spectrumBars = Array.from(document.querySelectorAll('#spectrum-bars span'));
+  const hudNoticeChip = document.getElementById('hud-notice-chip');
+  const hudNoticeIcon = document.getElementById('hud-notice-icon');
+  const hudNoticeText = document.getElementById('hud-notice-text');
+  const keyAnnounceToggle = document.getElementById('key-announce-toggle');
+  const popAnnounceToggle = document.getElementById('pop-announce-toggle');
+  let announceKeySwitches = localStorage.getItem('jarvis_announce_key_switches') === 'true';
+  let hudNoticeTimer = null;
+
+  function syncAnnounceKeySwitchToggles(sendWs = false) {
+    if (keyAnnounceToggle) keyAnnounceToggle.checked = announceKeySwitches;
+    if (popAnnounceToggle) popAnnounceToggle.checked = announceKeySwitches;
+    if (sendWs && ws?.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'set_announce_key_switches', enabled: announceKeySwitches }));
+    }
+  }
+  syncAnnounceKeySwitchToggles(false);
+  [keyAnnounceToggle, popAnnounceToggle].forEach((el) => {
+    if (!el) return;
+    el.onchange = () => {
+      announceKeySwitches = Boolean(el.checked);
+      localStorage.setItem('jarvis_announce_key_switches', announceKeySwitches ? 'true' : 'false');
+      syncAnnounceKeySwitchToggles(true);
+      showToast(`Announce key switches: ${announceKeySwitches ? 'ON' : 'OFF'}`);
+    };
+  });
+  document.getElementById('hud-notice-close')?.addEventListener('click', () => {
+    clearTimeout(hudNoticeTimer);
+    hudNoticeChip?.classList.remove('open');
+  });
 
   // Ground-truth audio & mic state helper so HUD pill ALWAYS matches reality
   function isActuallyAudioActive() {
@@ -2055,6 +2175,7 @@
   let browserGeoCoords = null;
   let geoPermissionDenied = false;
   let geoPermissionState = 'unknown';
+  let lastGeoError = '';
   let geoWatchId = null;
   let lastBrowserTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
   const liveTranscriptLog = [];
@@ -2064,31 +2185,123 @@
   let fpsFrames = 0;
   let fpsLastTs = performance.now();
   let currentFps = 60;
+  let avgFrameMs = 16.7;
+  let avgRenderMs = 2.0;
+  let lowFpsStreakSec = 0;
+  let adaptivePixelRatioOverride = null;
   let alertResetTimer = null;
+  const fxDiagnostics = {
+    reason: 'Desktop GPU (Auto)',
+    gpuRenderer: 'Detecting...',
+    isSoftwareWebGL: false,
+    cores: Number(navigator.hardwareConcurrency || 0),
+    memGb: Number(navigator.deviceMemory || 0),
+    dpr: Number((window.devicePixelRatio || 1).toFixed(2)),
+    targetPixelRatio: 1,
+  };
+
+  let lastVoiceRmsCss = '';
+  let lastBarsIdle = false;
+  const lastSpectrumHeights = new Array(spectrumBars.length).fill('');
+  const lastVrmExpr = { happy: -1, sad: -1, blink: -1, aa: -1, oh: -1 };
+  let clientTurnTiming = null;
+  const clientLatencyHistory = [];
+  let dashRefreshDebounceTimer = null;
+
+  function scheduleDashboardRefresh(delayMs = 700) {
+    if (dashRefreshDebounceTimer) clearTimeout(dashRefreshDebounceTimer);
+    dashRefreshDebounceTimer = setTimeout(() => {
+      dashRefreshDebounceTimer = null;
+      void refreshDashboard();
+    }, delayMs);
+  }
+
+  function updateHudLatencyReadout() {
+    const el = document.getElementById('hud-latency-readout');
+    if (!el) return;
+    const latest = clientLatencyHistory[0] || latestDash?.latency_telemetry?.summary?.lastTurn || null;
+    if (!latest) {
+      el.textContent = 'LATENCY: --';
+      return;
+    }
+    const ttft = Math.round(latest.clientTtftMs ?? latest.llmTtftMs ?? 0);
+    const e2e = Math.round(latest.clientE2eMs ?? latest.serverTotalMs ?? 0);
+    el.textContent = `TTFT ${ttft}ms • E2E ${e2e}ms`;
+  }
+
+  function markClientFirstAudio() {
+    if (!clientTurnTiming || clientTurnTiming.ttfaMs !== null) return;
+    clientTurnTiming.ttfaMs = Math.round(performance.now() - clientTurnTiming.sentAt);
+    updateHudLatencyReadout();
+  }
 
   function detectHardwareFxMode() {
     try {
-      if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return 'lite';
-      if ((navigator.deviceMemory && navigator.deviceMemory <= 2) || (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4)) return 'lite';
+      const cores = Number(navigator.hardwareConcurrency || 0);
+      const memGb = Number(navigator.deviceMemory || 0);
+      fxDiagnostics.cores = cores;
+      fxDiagnostics.memGb = memGb;
+      fxDiagnostics.dpr = Number((window.devicePixelRatio || 1).toFixed(2));
+
+      if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        fxDiagnostics.reason = 'OS prefers-reduced-motion';
+        return 'lite';
+      }
       const canvas = document.createElement('canvas');
       const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
-      if (!gl) return 'lite';
-      const ext = gl.getExtension('WEBGL_debug_renderer_info');
-      if (ext) {
-        const rendererStr = String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || '');
-        if (/SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(rendererStr)) return 'lite';
+      if (!gl) {
+        fxDiagnostics.gpuRenderer = 'Unavailable';
+        fxDiagnostics.isSoftwareWebGL = true;
+        fxDiagnostics.reason = 'WebGL context unavailable';
+        return 'lite';
       }
-    } catch {}
+      const ext = gl.getExtension('WEBGL_debug_renderer_info');
+      let rendererStr = '';
+      if (ext) {
+        rendererStr = String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || '');
+      } else {
+        rendererStr = String(gl.getParameter(gl.RENDERER) || '');
+      }
+      fxDiagnostics.gpuRenderer = rendererStr || 'Hardware WebGL';
+      if (/SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(rendererStr)) {
+        fxDiagnostics.isSoftwareWebGL = true;
+        fxDiagnostics.reason = `Software WebGL (${rendererStr.slice(0, 42)})`;
+        return 'lite';
+      }
+      fxDiagnostics.isSoftwareWebGL = false;
+      if (IS_MOBILE && ((memGb && memGb <= 2) || (cores && cores <= 2))) {
+        fxDiagnostics.reason = `Mobile low-spec (${cores || '?'}c / ${memGb || '?'}GB)`;
+        return 'lite';
+      }
+      if (cores && cores < 2) {
+        fxDiagnostics.reason = `Single-core CPU (${cores}c)`;
+        return 'lite';
+      }
+      fxDiagnostics.reason = `Hardware GPU (${cores || '?'}c, DPR ${fxDiagnostics.dpr})`;
+    } catch {
+      fxDiagnostics.reason = 'Hardware GPU (default)';
+    }
     return 'full';
   }
 
   function applyHudFxMode(pref = hudFxPref) {
     hudFxPref = (pref === 'full' || pref === 'lite' || pref === 'auto') ? pref : 'auto';
     localStorage.setItem('jarvis_hud_fx', hudFxPref);
-    hudFxEffective = hudFxPref === 'auto' ? detectHardwareFxMode() : hudFxPref;
+    adaptivePixelRatioOverride = null;
+    lowFpsStreakSec = 0;
+    if (hudFxPref === 'auto') {
+      hudFxEffective = detectHardwareFxMode();
+    } else {
+      detectHardwareFxMode();
+      hudFxEffective = hudFxPref;
+      fxDiagnostics.reason = `Manual ${hudFxPref.toUpperCase()} override`;
+    }
+    const targetPr = hudFxEffective === 'lite' ? 1 : Math.min(window.devicePixelRatio || 1, 1.75);
+    fxDiagnostics.targetPixelRatio = Number(targetPr.toFixed(2));
     document.body.dataset.hudFx = hudFxEffective;
     if (renderer) {
-      renderer.setPixelRatio(hudFxEffective === 'lite' ? 1 : Math.min(window.devicePixelRatio, 2));
+      renderer.setPixelRatio(targetPr);
+      renderer.toneMapping = hudFxEffective === 'lite' ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
     }
     if (particleField) {
       particleField.visible = true;
@@ -2142,7 +2355,7 @@
     const b1 = document.getElementById('btn-sfx-toggle');
     const b2 = document.getElementById('mob-sfx-toggle');
     const b3 = document.getElementById('hud-sfx-btn');
-    if (b1) { b1.textContent = sfxEnabled ? '🔊' : '🔇'; b1.classList.toggle('active', sfxEnabled); }
+    if (b1) { b1.textContent = sfxEnabled ? '🔊 SFX: ON' : '🔇 SFX: OFF'; b1.classList.toggle('active', sfxEnabled); }
     if (b2) { b2.textContent = sfxEnabled ? '🔊 SFX: ON' : '🔇 SFX: OFF'; b2.classList.toggle('active', sfxEnabled); }
     if (b3) { b3.textContent = sfxEnabled ? '🔊 SFX: ON' : '🔇 SFX: OFF'; b3.classList.toggle('active', sfxEnabled); }
   }
@@ -2199,34 +2412,63 @@
     return resolvedLocationCtx?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
   }
 
-  function getTzDisplayMeta(tz) {
-    const safeTz = tz || 'UTC';
-    const now = new Date();
-    let abbrev = resolvedLocationCtx?.tzAbbrev || '';
-    if (!abbrev) {
-      try {
-        const parts = new Intl.DateTimeFormat('en-US', { timeZone: safeTz, timeZoneName: 'short' }).formatToParts(now);
-        const found = parts.find(p => p.type === 'timeZoneName')?.value || '';
-        abbrev = /^GMT[+-]/.test(found) && safeTz === 'Asia/Karachi' ? 'PKT' : found;
-      } catch {}
+  function isValidGeoCoords(lat, lon) {
+    if (lat === null || lat === undefined || lon === null || lon === undefined) return false;
+    if (typeof lat === 'boolean' || typeof lon === 'boolean') return false;
+    if (typeof lat === 'string' && !lat.trim()) return false;
+    if (typeof lon === 'string' && !lon.trim()) return false;
+    const latNum = typeof lat === 'number' ? lat : Number(String(lat).trim());
+    const lonNum = typeof lon === 'number' ? lon : Number(String(lon).trim());
+    if (!Number.isFinite(latNum) || !Number.isFinite(lonNum)) return false;
+    if (Math.abs(latNum) > 90 || Math.abs(lonNum) > 180) return false;
+    if (Math.abs(latNum) < 0.0001 && Math.abs(lonNum) < 0.0001) return false;
+    return true;
+  }
+
+  function isKnownLocCity(city) {
+    const clean = String(city || '').trim();
+    if (!clean) return false;
+    const lower = clean.toLowerCase();
+    if (
+      lower === 'unknown' ||
+      lower === 'location unavailable' ||
+      lower === 'unavailable' ||
+      lower === 'n/a' ||
+      lower === 'null' ||
+      lower === 'undefined'
+    ) {
+      return false;
     }
-    let offsetLabel = resolvedLocationCtx?.utcOffsetLabel || '';
-    if (!offsetLabel) {
-      try {
-        const parts = new Intl.DateTimeFormat('en-CA', {
-          timeZone: safeTz, year: 'numeric', month: '2-digit', day: '2-digit',
-          hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
-        }).formatToParts(now);
-        const get = (t) => Number(parts.find(p => p.type === t)?.value || 0);
-        const h = get('hour') === 24 ? 0 : get('hour');
-        const zonedMs = Date.UTC(get('year'), get('month') - 1, get('day'), h, get('minute'), get('second'));
-        const offsetMins = Math.round((zonedMs - Math.floor(now.getTime() / 1000) * 1000) / 60000);
-        const sign = offsetMins >= 0 ? '+' : '-';
-        const abs = Math.abs(offsetMins);
-        offsetLabel = `UTC${sign}${String(Math.floor(abs / 60)).padStart(2, '0')}:${String(abs % 60).padStart(2, '0')}`;
-      } catch {
-        offsetLabel = 'UTC';
+    if (/^-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?$/.test(clean)) return false;
+    return true;
+  }
+
+  function getTzDisplayMeta(tz, dateInput = new Date()) {
+    const safeTz = tz || 'UTC';
+    const d = dateInput instanceof Date && !Number.isNaN(dateInput.getTime()) ? dateInput : new Date();
+    let abbrev = '';
+    try {
+      const parts = new Intl.DateTimeFormat('en-US', { timeZone: safeTz, timeZoneName: 'short' }).formatToParts(d);
+      const found = parts.find(p => p.type === 'timeZoneName')?.value?.trim() || '';
+      if (found && !/^GMT(?:[+-]|$)/i.test(found)) {
+        abbrev = found;
       }
+    } catch {}
+    let offsetLabel = '';
+    try {
+      const parts = new Intl.DateTimeFormat('en-CA', {
+        timeZone: safeTz, year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
+      }).formatToParts(d);
+      const get = (t) => Number(parts.find(p => p.type === t)?.value || 0);
+      const h = get('hour') === 24 ? 0 : get('hour');
+      const zonedMs = Date.UTC(get('year'), get('month') - 1, get('day'), h, get('minute'), get('second'));
+      const offsetMins = Math.round((zonedMs - Math.floor(d.getTime() / 1000) * 1000) / 60000);
+      const sign = offsetMins >= 0 ? '+' : '-';
+      const abs = Math.abs(offsetMins);
+      offsetLabel = `UTC${sign}${String(Math.floor(abs / 60)).padStart(2, '0')}:${String(abs % 60).padStart(2, '0')}`;
+    } catch {
+      offsetLabel = 'UTC';
     }
     return { abbrev: abbrev || offsetLabel, offsetLabel };
   }
@@ -2242,6 +2484,8 @@
     }
   }
 
+  const autoWeatherFetchedCities = new Set();
+
   function applyResolvedContext(loc, debug = null, virtualLifeSnap = null) {
     if (loc) {
       resolvedLocationCtx = loc;
@@ -2256,6 +2500,10 @@
     if (loc) {
       renderLocationTelemetry(loc);
       updateHudClock();
+      if (isAuthed && isKnownLocCity(loc.city) && typeof loc.temperatureC !== 'number' && !activeHudCity && !autoWeatherFetchedCities.has(loc.city)) {
+        autoWeatherFetchedCities.add(loc.city);
+        void fetchHudWeather('');
+      }
     }
     if (activeTabName === 'memory' && activeMindSubtab === 'issues') {
       renderMindPane();
@@ -2268,11 +2516,22 @@
     const chip = document.getElementById('hud-manual-loc-chip');
     const chipTxt = document.getElementById('hud-manual-loc-text');
     const enableBtn = document.getElementById('hud-enable-loc-btn');
+    const hintEl = document.getElementById('hud-loc-hint');
     const icon = getSourceBadgeIcon(loc.source);
-    const city = loc.city || 'Unknown';
-    const tempTxt = typeof loc.temperatureC === 'number' ? `${loc.temperatureC}°C` : '--°C';
+    const knownCity = isKnownLocCity(loc.city);
+    const validCoords = isValidGeoCoords(loc.lat, loc.lon);
+    const cityLabel = knownCity
+      ? loc.city
+      : (validCoords ? `${Number(loc.lat).toFixed(2)}, ${Number(loc.lon).toFixed(2)}` : 'Location unavailable');
+
     if (mini) {
-      mini.textContent = `${icon} ${city} • ${tempTxt}`;
+      if (!knownCity && !validCoords) {
+        mini.textContent = `${icon} Location unavailable`;
+      } else if (typeof loc.temperatureC === 'number') {
+        mini.textContent = `${icon} ${cityLabel} • ${loc.temperatureC}°C`;
+      } else {
+        mini.textContent = `${icon} ${cityLabel}`;
+      }
       mini.title = `Source: ${String(loc.source || 'unknown').toUpperCase()} (${loc.timezone})`;
     }
     if (chip && chipTxt) {
@@ -2284,30 +2543,46 @@
       }
     }
     if (enableBtn) {
-      const showEnable = (geoPermissionDenied || loc.permissionDenied) && loc.source !== 'manual';
+      const showEnable = (loc.source !== 'gps' && loc.source !== 'manual') || geoPermissionDenied || Boolean(loc.permissionDenied) || (!knownCity && !validCoords);
       enableBtn.style.display = showEnable ? 'inline-flex' : 'none';
     }
+    if (hintEl) {
+      const isDenied = (geoPermissionDenied || Boolean(loc.permissionDenied)) && loc.source !== 'gps';
+      if (isDenied) {
+        hintEl.textContent = 'Click the lock icon in the address bar -> Location -> Allow';
+        hintEl.style.display = 'block';
+      } else {
+        hintEl.style.display = 'none';
+        hintEl.textContent = '';
+      }
+    }
     const coordEl = document.getElementById('hud-map-coords');
-    if (coordEl && !activeHudCity && loc.city && loc.city !== 'Unknown') {
-      const latTxt = typeof loc.lat === 'number' ? `${loc.lat.toFixed(2)}°` : '';
-      const lonTxt = typeof loc.lon === 'number' ? `${loc.lon.toFixed(2)}°` : '';
-      coordEl.textContent = latTxt && lonTxt ? `${loc.city.toUpperCase()} ${latTxt} ${lonTxt}` : loc.city.toUpperCase();
+    if (coordEl && !activeHudCity) {
+      if (knownCity && validCoords) {
+        coordEl.textContent = `${loc.city.toUpperCase()} ${Number(loc.lat).toFixed(2)}° ${Number(loc.lon).toFixed(2)}°`;
+      } else if (knownCity) {
+        coordEl.textContent = loc.city.toUpperCase();
+      } else {
+        coordEl.textContent = 'LOCATION UNAVAILABLE';
+      }
     }
   }
 
   function buildClientContextPayload() {
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    const hasCoords = isValidGeoCoords(browserGeoCoords?.lat, browserGeoCoords?.lon);
     return {
       timezone: tz,
       utcOffsetMinutes: -new Date().getTimezoneOffset(),
       locale: navigator.language || 'en-US',
-      lat: browserGeoCoords?.lat ?? null,
-      lon: browserGeoCoords?.lon ?? null,
-      accuracy: browserGeoCoords?.accuracy ?? null,
-      city: browserGeoCoords?.city ?? null,
-      country: browserGeoCoords?.country ?? null,
+      lat: hasCoords ? Number(browserGeoCoords.lat) : null,
+      lon: hasCoords ? Number(browserGeoCoords.lon) : null,
+      accuracy: hasCoords && Number.isFinite(Number(browserGeoCoords?.accuracy)) ? Number(browserGeoCoords.accuracy) : null,
+      city: hasCoords && isKnownLocCity(browserGeoCoords?.city) ? browserGeoCoords.city : null,
+      country: hasCoords && browserGeoCoords?.country ? browserGeoCoords.country : null,
       permissionDenied: geoPermissionDenied,
       permissionState: geoPermissionState,
+      geoError: lastGeoError || null,
     };
   }
 
@@ -2346,49 +2621,108 @@
     const lat = pos?.coords?.latitude;
     const lon = pos?.coords?.longitude;
     const accuracy = pos?.coords?.accuracy ?? null;
-    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
-    const prev = browserGeoCoords;
-    if (prev && distanceKmBetween(prev.lat, prev.lon, lat, lon) < 1.5 && Date.now() - (prev.ts || 0) < 15 * 60_000) {
+    if (!isValidGeoCoords(lat, lon)) {
+      lastGeoError = 'Invalid (0,0) coordinates ignored';
       return;
     }
-    browserGeoCoords = { lat, lon, accuracy, ts: Date.now() };
+    const prev = browserGeoCoords;
+    if (prev && isValidGeoCoords(prev.lat, prev.lon) && distanceKmBetween(prev.lat, prev.lon, lat, lon) < 1.5 && Date.now() - (prev.ts || 0) < 15 * 60_000) {
+      geoPermissionDenied = false;
+      geoPermissionState = 'granted';
+      lastGeoError = '';
+      if (resolvedLocationCtx) renderLocationTelemetry(resolvedLocationCtx);
+      return;
+    }
+    browserGeoCoords = { lat: Number(lat), lon: Number(lon), accuracy, ts: Date.now() };
     geoPermissionDenied = false;
     geoPermissionState = 'granted';
+    lastGeoError = '';
     try { localStorage.setItem('jarvis_geo_cache', JSON.stringify(browserGeoCoords)); } catch {}
+    if (resolvedLocationCtx) renderLocationTelemetry(resolvedLocationCtx);
     void sendClientContext(true).then(() => {
       if (!activeHudCity) void fetchHudWeather('');
     });
   }
 
+  function handleGeolocationFailure(err, interactive = false) {
+    const code = Number(err?.code || 0);
+    if (code === 1) {
+      geoPermissionDenied = true;
+      geoPermissionState = 'denied';
+      lastGeoError = 'PERMISSION_DENIED: Location access blocked';
+      browserGeoCoords = null;
+      try { localStorage.removeItem('jarvis_geo_cache'); } catch {}
+      const hintEl = document.getElementById('hud-loc-hint');
+      if (hintEl) {
+        hintEl.textContent = 'Click the lock icon in the address bar -> Location -> Allow';
+        hintEl.style.display = 'block';
+      }
+      if (interactive) {
+        showToast('Location denied. Click the lock icon in the address bar -> Location -> Allow');
+      }
+    } else if (code === 2) {
+      geoPermissionDenied = false;
+      lastGeoError = 'POSITION_UNAVAILABLE: Device location unavailable';
+      if (interactive) showToast('Device GPS position unavailable — using fallback.');
+    } else if (code === 3) {
+      lastGeoError = 'TIMEOUT: GPS lookup timed out';
+      if (interactive) showToast('GPS request timed out — please try again.');
+    } else {
+      lastGeoError = String(err?.message || 'Geolocation failed');
+      if (interactive) showToast('Could not detect GPS location.');
+    }
+    if (resolvedLocationCtx) renderLocationTelemetry(resolvedLocationCtx);
+    if (activeTabName === 'memory' && activeMindSubtab === 'issues') renderMindPane();
+    void sendClientContext(true);
+  }
+
+  function startGeoWatchIfNeeded() {
+    if (!geoWatchId && ('geolocation' in navigator)) {
+      geoWatchId = navigator.geolocation.watchPosition(acceptBrowserCoords, () => {}, {
+        enableHighAccuracy: false, maximumAge: 10 * 60_000, timeout: 15000,
+      });
+    }
+  }
+
   function requestBrowserLocation(interactive = false) {
     try {
       const cachedRaw = localStorage.getItem('jarvis_geo_cache');
-      if (cachedRaw && !interactive) {
+      if (cachedRaw) {
         const cached = JSON.parse(cachedRaw);
-        if (cached && Number.isFinite(cached.lat) && Number.isFinite(cached.lon) && Date.now() - Number(cached.ts || 0) < 15 * 60_000) {
-          browserGeoCoords = cached;
+        if (cached && isValidGeoCoords(cached.lat, cached.lon) && Date.now() - Number(cached.ts || 0) < 15 * 60_000) {
+          if (!interactive) browserGeoCoords = cached;
+        } else {
+          localStorage.removeItem('jarvis_geo_cache');
         }
       }
-    } catch {}
+    } catch {
+      try { localStorage.removeItem('jarvis_geo_cache'); } catch {}
+    }
 
     if (!('geolocation' in navigator)) {
       geoPermissionDenied = false;
       geoPermissionState = 'unknown';
+      lastGeoError = 'Geolocation unsupported by browser';
+      if (interactive) showToast('Geolocation is not supported in this browser.');
       void sendClientContext(true);
       return;
     }
 
     const askedBefore = localStorage.getItem('jarvis_geo_asked') === '1';
     if (!interactive && askedBefore && !browserGeoCoords) {
-      // Check permission silently via Permissions API before falling back to IP
       if (navigator.permissions?.query) {
         navigator.permissions.query({ name: 'geolocation' }).then((status) => {
           geoPermissionState = status.state;
           geoPermissionDenied = status.state === 'denied';
+          if (status.state === 'denied') {
+            lastGeoError = 'PERMISSION_DENIED: Location access blocked';
+          }
           if (status.state === 'granted') {
-            navigator.geolocation.getCurrentPosition(acceptBrowserCoords, () => void sendClientContext(true), {
-              enableHighAccuracy: false, maximumAge: 10 * 60_000, timeout: 8000,
-            });
+            navigator.geolocation.getCurrentPosition(
+              acceptBrowserCoords,
+              (err) => handleGeolocationFailure(err, false),
+              { enableHighAccuracy: false, maximumAge: 10 * 60_000, timeout: 8000 }
+            );
           } else {
             void sendClientContext(true);
           }
@@ -2401,21 +2735,10 @@
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         acceptBrowserCoords(pos);
-        if (!geoWatchId) {
-          geoWatchId = navigator.geolocation.watchPosition(acceptBrowserCoords, () => {}, {
-            enableHighAccuracy: false, maximumAge: 10 * 60_000, timeout: 15000,
-          });
-        }
+        startGeoWatchIfNeeded();
       },
-      (err) => {
-        if (err && err.code === 1) {
-          geoPermissionDenied = true;
-          geoPermissionState = 'denied';
-          if (interactive) showToast('Location permission denied — using IP fallback.');
-        }
-        void sendClientContext(true);
-      },
-      { enableHighAccuracy: false, maximumAge: 10 * 60_000, timeout: 8000 }
+      (err) => handleGeolocationFailure(err, interactive),
+      { enableHighAccuracy: Boolean(interactive), maximumAge: interactive ? 0 : 10 * 60_000, timeout: 10000 }
     );
   }
 
@@ -2466,11 +2789,62 @@
     }
   }, 15 * 60_000);
 
-  function showToast(msg) {
+  function showToast(msg, variant = 'info') {
     const box = document.getElementById('toast-container');
     const t = document.createElement('div');
-    t.className = 'toast'; t.textContent = msg; box.appendChild(t);
-    setTimeout(() => t.remove(), 3200);
+    t.className = variant === 'warn' ? 'toast warn' : variant === 'error' ? 'toast error' : 'toast';
+    t.textContent = msg;
+    box.appendChild(t);
+    setTimeout(() => t.remove(), 3400);
+  }
+
+  function showHudNoticeChip(text, severity = 'info', kind = 'info') {
+    const clean = String(text || '').trim();
+    if (!clean) return;
+    const icon = kind === 'key_switch' ? '🔑' : kind === 'rate_limit' ? '⏳' : kind === 'fallback' ? '🔄' : severity === 'error' ? '⚠️' : 'ℹ️';
+    if (hudNoticeChip && hudNoticeText && hudNoticeIcon) {
+      hudNoticeIcon.textContent = icon;
+      hudNoticeText.textContent = clean;
+      hudNoticeChip.dataset.severity = severity;
+      hudNoticeChip.classList.add('open');
+      clearTimeout(hudNoticeTimer);
+      hudNoticeTimer = setTimeout(() => { hudNoticeChip.classList.remove('open'); }, 6500);
+    }
+    showToast(`${icon} ${clean}`, severity);
+  }
+
+  function handleSystemNotice(msg) {
+    if (!msg) return;
+    if (msg.active_key) updateActiveKeyBadge(msg.active_key);
+    const kind = msg.kind || 'info';
+    const severity = msg.severity || (kind === 'error' ? 'error' : (kind === 'rate_limit' || kind === 'fallback') ? 'warn' : 'info');
+    const noticeText = String(msg.text || 'System notice').trim();
+
+    showHudNoticeChip(noticeText, severity, kind);
+    if (kind === 'key_switch') refreshDashboard();
+
+    // Only announce key switch by voice if the user explicitly enabled it (default OFF)
+    if (kind === 'key_switch' && announceKeySwitches) {
+      if (msg.audio_base64) {
+        playAudioBase64(msg.audio_base64, '', false, msg.audio_mime || 'audio/mpeg');
+      } else if (msg.announcement || noticeText) {
+        speakBrowserFallback(msg.announcement || noticeText, false);
+      }
+    }
+
+    // If a terminal notice ends the active thinking request, exit thinking cleanly without adding to chat or TTS
+    const matchesCurrent = !msg.request_id || msg.request_id === latestReqId;
+    if (msg.done && matchesCurrent && currentState === 'thinking') {
+      clearThinkingTimers();
+      clearErrorTimer();
+      latestReqId = `notice-${++requestSeq}`;
+      if (severity === 'error') {
+        setState('error', null, { message: noticeText, keepSubtitle: true });
+        playHudSfx('alert');
+      } else {
+        setState(activeCallType ? 'listening' : 'idle', null, { keepSubtitle: true });
+      }
+    }
   }
 
   function labelForActionUrl(url) {
@@ -2782,6 +3156,10 @@
   function markFirstTokenArrived() {
     hasFirstTokenForTurn = true;
     typingIndicator.style.display = 'none';
+    if (clientTurnTiming && clientTurnTiming.ttftMs === null) {
+      clientTurnTiming.ttftMs = Math.round(performance.now() - clientTurnTiming.sentAt);
+      updateHudLatencyReadout();
+    }
   }
 
   function transitionError(errMsg) {
@@ -2789,19 +3167,23 @@
     latestReqId = `err-${++requestSeq}`;
     stopActiveAudioSource();
     audioQueue = [];
-    setState('error', null, { message: cleanErr });
-    addChatBubble('system', `⚠️ ${cleanErr}`);
-    showToast(cleanErr);
+    setState('error', null, { message: cleanErr, keepSubtitle: true });
+    showHudNoticeChip(cleanErr, 'error', 'error');
     playHudSfx('alert');
   }
 
-  function formatTimeNow() {
+  function formatTimeNow(dateInput = null) {
     const tz = getActiveBrowserOrResolvedTz();
-    const { abbrev } = getTzDisplayMeta(tz);
+    let d = new Date();
+    if (dateInput) {
+      const parsed = dateInput instanceof Date ? dateInput : new Date(dateInput);
+      if (!Number.isNaN(parsed.getTime())) d = parsed;
+    }
+    const { abbrev } = getTzDisplayMeta(tz, d);
     try {
-      return `${new Date().toLocaleTimeString('en-US', { timeZone: tz, hour: '2-digit', minute: '2-digit' })} ${abbrev}`;
+      return `${d.toLocaleTimeString('en-US', { timeZone: tz, hour: '2-digit', minute: '2-digit' })} ${abbrev}`;
     } catch {
-      return `${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} ${abbrev}`;
+      return `${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} ${abbrev}`;
     }
   }
 
@@ -2849,7 +3231,7 @@
     scrollDown(chatMessages);
   }
 
-  function addChatBubble(role, text, actionUrl = null, thumbUrl = null, fileObj = null, extractedText = null, visionMode = null, promptForRegen = null) {
+  function addChatBubble(role, text, actionUrl = null, thumbUrl = null, fileObj = null, extractedText = null, visionMode = null, promptForRegen = null, msgTimestamp = null) {
     if (!text && !thumbUrl && !fileObj && !extractedText) return null;
     if (role === 'user' && text) lastUserPromptText = text;
     const div = document.createElement('div');
@@ -2882,7 +3264,7 @@
       const footer = document.createElement('div');
       footer.className = 'msg-footer';
       const meta = document.createElement('span'); meta.className = 'msg-meta';
-      meta.textContent = `${role === 'user' ? 'You' : 'JARVIS'} • ${formatTimeNow()}`;
+      meta.textContent = `${role === 'user' ? 'You' : 'JARVIS'} • ${formatTimeNow(msgTimestamp)}`;
       footer.appendChild(meta);
 
       if (role === 'jarvis') {
@@ -3168,10 +3550,10 @@
 
     let spineX = breathe * 0.45, spineY = weightShift * 0.4, spineZ = weightShift * 0.35;
     let chestX = breathe, neckX = breathe * 0.4, neckY = Math.sin(time * 0.45) * 0.04, neckZ = 0;
-    let lUpX = 0.04, lUpY = 0.02, lUpZ = 1.39 + breathe * 0.1;
-    let rUpX = 0.04, rUpY = -0.02, rUpZ = -1.39 - breathe * 0.1;
-    let lLowX = 0.0, lLowY = -0.14, lLowZ = 0.06;
-    let rLowX = 0.0, rLowY = 0.14, rLowZ = -0.06;
+    let lUpX = 0.06, lUpY = 0.04, lUpZ = 1.43 + breathe * 0.1;
+    let rUpX = 0.06, rUpY = -0.04, rUpZ = -1.43 - breathe * 0.1;
+    let lLowX = 0.0, lLowY = -0.22, lLowZ = 0.08;
+    let rLowX = 0.0, rLowY = 0.22, rLowZ = -0.08;
 
     const idleFoldCycle = Math.sin(time * 0.22);
     if (!isPlayingAudio && currentState === 'idle' && idleFoldCycle > 0.4) {
@@ -3227,7 +3609,14 @@
         if (currentSentiment === 'joy' || currentSentiment === 'fun') happy = isPlayingAudio ? 0.42 : 0.18;
         else if (currentSentiment === 'sorrow') sad = isPlayingAudio ? 0.35 : 0.12;
       }
-      try { em.setValue('happy', happy); em.setValue('joy', happy); em.setValue('sad', sad); em.setValue('sorrow', sad); } catch {}
+      if (Math.abs(happy - lastVrmExpr.happy) >= 0.004) {
+        lastVrmExpr.happy = happy;
+        try { em.setValue('happy', happy); em.setValue('joy', happy); } catch {}
+      }
+      if (Math.abs(sad - lastVrmExpr.sad) >= 0.004) {
+        lastVrmExpr.sad = sad;
+        try { em.setValue('sad', sad); em.setValue('sorrow', sad); } catch {}
+      }
     }
   }
 
@@ -3237,9 +3626,9 @@
     camera.aspect = container.clientWidth / container.clientHeight;
     camera.updateProjectionMatrix();
     renderer.setSize(container.clientWidth, container.clientHeight);
-    // Lower target slightly & pull camera back cleanly so full head stays well below #top-bar
-    if (isPortrait) { camera.position.set(0.0, 1.32, 2.75); controls.target.set(0.0, 1.05, 0.0); }
-    else { camera.position.set(0.0, 1.35, 2.48); controls.target.set(0.0, 1.18, 0.0); }
+    // Frame full upper body down to boots on holo-floor with generous clearance below #top-bar
+    if (isPortrait) { camera.position.set(0.0, 1.18, 3.12); controls.target.set(0.0, 0.94, 0.0); }
+    else { camera.position.set(0.0, 1.24, 2.86); controls.target.set(0.0, 1.00, 0.0); }
     controls.update();
   }
 
@@ -3287,8 +3676,9 @@
     clock = new THREE.Clock(); scene = new THREE.Scene();
     camera = new THREE.PerspectiveCamera(34, container.clientWidth / container.clientHeight, 0.1, 25);
     renderer = new THREE.WebGLRenderer({ antialias: hudFxEffective !== 'lite', alpha: true, powerPreference: 'high-performance' });
-    renderer.setPixelRatio(hudFxEffective === 'lite' ? 1 : Math.min(window.devicePixelRatio, 2));
-    renderer.outputEncoding = THREE.sRGBEncoding; renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.setPixelRatio(fxDiagnostics.targetPixelRatio || 1);
+    renderer.outputEncoding = THREE.sRGBEncoding;
+    renderer.toneMapping = hudFxEffective === 'lite' ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
     container.appendChild(renderer.domElement);
 
     renderer.domElement.addEventListener('webglcontextlost', (e) => {
@@ -3349,9 +3739,14 @@
   }
 
   let lastBlink = 0, nextBlink = 3.0;
+  let audioSampleBuf = null, audioFreqBuf = null;
   function animate() {
     requestAnimationFrame(animate);
-    const delta = clock.getDelta(), time = clock.getElapsedTime();
+    if (document.hidden) {
+      clock?.getDelta();
+      return;
+    }
+    const delta = Math.min(clock.getDelta(), 0.05), time = clock.getElapsedTime();
     if (controls) controls.update();
 
     if (currentVrm && avatarPivot) {
@@ -3381,34 +3776,70 @@
         }
       } else {
         if (isPlayingAudio && analyser && (audioSourceNode || liveScheduledSources.size > 0)) {
-          const samples = new Uint8Array(analyser.fftSize); analyser.getByteTimeDomainData(samples);
+          if (!audioSampleBuf || audioSampleBuf.length !== analyser.fftSize) audioSampleBuf = new Uint8Array(analyser.fftSize);
+          analyser.getByteTimeDomainData(audioSampleBuf);
           let sum = 0;
-          for (let i = 0; i < samples.length; i++) { const n = (samples[i] - 128) / 128; sum += n * n; }
-          currentVoiceRms = Math.sqrt(sum / samples.length);
-          document.body.style.setProperty('--voice-rms', Math.min(1, currentVoiceRms * 5).toFixed(2));
+          for (let i = 0; i < audioSampleBuf.length; i++) { const n = (audioSampleBuf[i] - 128) / 128; sum += n * n; }
+          currentVoiceRms = Math.sqrt(sum / audioSampleBuf.length);
+          const rmsCss = Math.min(1, currentVoiceRms * 5).toFixed(2);
+          if (rmsCss !== lastVoiceRmsCss) {
+            lastVoiceRmsCss = rmsCss;
+            document.body.style.setProperty('--voice-rms', rmsCss);
+          }
           mouthTarget = currentVoiceRms > 0.015 ? Math.min(0.25, currentVoiceRms * 1.85) : 0;
 
           if (spectrumBars.length) {
-            const freqs = new Uint8Array(analyser.frequencyBinCount);
-            analyser.getByteFrequencyData(freqs);
-            spectrumBars.forEach((bar, i) => {
-              const v = freqs[Math.min(freqs.length - 1, i * 3 + 2)] || 0;
-              bar.style.height = `${Math.max(4, Math.round((v / 255) * 22))}px`;
-            });
+            lastBarsIdle = false;
+            if (!audioFreqBuf || audioFreqBuf.length !== analyser.frequencyBinCount) audioFreqBuf = new Uint8Array(analyser.frequencyBinCount);
+            analyser.getByteFrequencyData(audioFreqBuf);
+            for (let i = 0; i < spectrumBars.length; i++) {
+              const v = audioFreqBuf[Math.min(audioFreqBuf.length - 1, i * 3 + 2)] || 0;
+              const h = `${Math.max(4, Math.round((v / 255) * 22))}px`;
+              if (lastSpectrumHeights[i] !== h) {
+                lastSpectrumHeights[i] = h;
+                spectrumBars[i].style.height = h;
+              }
+            }
           }
         } else if (isPlayingAudio) {
           currentVoiceRms = 0.06;
+          if (lastVoiceRmsCss !== '0.30') {
+            lastVoiceRmsCss = '0.30';
+            document.body.style.setProperty('--voice-rms', '0.30');
+          }
           mouthTarget = 0.08 + Math.abs(Math.sin(time * 11)) * 0.1;
-          spectrumBars.forEach((bar, i) => {
-            bar.style.height = `${Math.round(6 + Math.abs(Math.sin(time * 10 + i)) * 14)}px`;
-          });
+          lastBarsIdle = false;
+          for (let i = 0; i < spectrumBars.length; i++) {
+            const h = `${Math.round(6 + Math.abs(Math.sin(time * 10 + i)) * 14)}px`;
+            if (lastSpectrumHeights[i] !== h) {
+              lastSpectrumHeights[i] = h;
+              spectrumBars[i].style.height = h;
+            }
+          }
         } else {
-          currentVoiceRms = 0; mouthTarget = 0; document.body.style.setProperty('--voice-rms', '0');
-          spectrumBars.forEach((bar, i) => {
-            bar.style.height = currentState === 'listening'
-              ? `${Math.round(4 + Math.abs(Math.sin(time * 4 + i * 0.5)) * 8)}px`
-              : '4px';
-          });
+          currentVoiceRms = 0; mouthTarget = 0;
+          if (lastVoiceRmsCss !== '0') {
+            lastVoiceRmsCss = '0';
+            document.body.style.setProperty('--voice-rms', '0');
+          }
+          if (currentState === 'listening') {
+            lastBarsIdle = false;
+            for (let i = 0; i < spectrumBars.length; i++) {
+              const h = `${Math.round(4 + Math.abs(Math.sin(time * 4 + i * 0.5)) * 8)}px`;
+              if (lastSpectrumHeights[i] !== h) {
+                lastSpectrumHeights[i] = h;
+                spectrumBars[i].style.height = h;
+              }
+            }
+          } else if (!lastBarsIdle) {
+            lastBarsIdle = true;
+            for (let i = 0; i < spectrumBars.length; i++) {
+              if (lastSpectrumHeights[i] !== '4px') {
+                lastSpectrumHeights[i] = '4px';
+                spectrumBars[i].style.height = '4px';
+              }
+            }
+          }
         }
 
         applyExpressiveBodyLanguage(time, delta);
@@ -3416,12 +3847,28 @@
         if (em) {
           if (time - lastBlink > nextBlink) {
             const bp = (time - lastBlink - nextBlink) / 0.14;
-            if (bp <= 1) { try { em.setValue('blink', Math.sin(bp * Math.PI)); } catch {} }
-            else { try { em.setValue('blink', 0); } catch {} lastBlink = time; nextBlink = 2.2 + Math.random() * 3.0; }
+            if (bp <= 1) {
+              const bVal = Math.sin(bp * Math.PI);
+              if (Math.abs(bVal - lastVrmExpr.blink) >= 0.01) {
+                lastVrmExpr.blink = bVal;
+                try { em.setValue('blink', bVal); } catch {}
+              }
+            } else {
+              if (lastVrmExpr.blink !== 0) {
+                lastVrmExpr.blink = 0;
+                try { em.setValue('blink', 0); } catch {}
+              }
+              lastBlink = time; nextBlink = 2.2 + Math.random() * 3.0;
+            }
           }
           const speed = mouthTarget > mouthLevel ? 0.55 : 0.35;
           mouthLevel += (mouthTarget - mouthLevel) * speed;
-          try { em.setValue('aa', mouthLevel); em.setValue('oh', mouthLevel * 0.16); } catch {}
+          if (mouthLevel < 0.002 && mouthTarget === 0) mouthLevel = 0;
+          if (Math.abs(mouthLevel - lastVrmExpr.aa) >= 0.004) {
+            lastVrmExpr.aa = mouthLevel;
+            lastVrmExpr.oh = mouthLevel * 0.16;
+            try { em.setValue('aa', mouthLevel); em.setValue('oh', lastVrmExpr.oh); } catch {}
+          }
         }
       }
       currentVrm.update(delta);
@@ -3433,23 +3880,57 @@
       particleField.position.y = Math.sin(time * 0.45) * 0.06;
       const mat = particleField.material;
       if (mat) {
-        mat.opacity = currentState === 'alert' ? 0.55 + Math.abs(Math.sin(time * 7)) * 0.38 : isPlayingAudio ? Math.min(0.95, 0.62 + currentVoiceRms * 2.2) : 0.68;
+        const nextOpacity = currentState === 'alert' ? 0.55 + Math.abs(Math.sin(time * 7)) * 0.38 : isPlayingAudio ? Math.min(0.95, 0.62 + currentVoiceRms * 2.2) : 0.68;
+        if (Math.abs(mat.opacity - nextOpacity) >= 0.01) mat.opacity = nextOpacity;
       }
     }
+
+    const rStart = performance.now();
+    renderer.render(scene, camera);
+    const rCost = performance.now() - rStart;
+    avgRenderMs = avgRenderMs * 0.9 + rCost * 0.1;
 
     fpsFrames++;
     const nowPerf = performance.now();
     if (nowPerf - fpsLastTs >= 1000) {
-      currentFps = Math.max(1, Math.round((fpsFrames * 1000) / (nowPerf - fpsLastTs)));
+      const elapsedMs = nowPerf - fpsLastTs;
+      currentFps = Math.max(1, Math.round((fpsFrames * 1000) / elapsedMs));
+      avgFrameMs = Number((elapsedMs / Math.max(1, fpsFrames)).toFixed(1));
       fpsFrames = 0;
       fpsLastTs = nowPerf;
+
+      // Adaptive performance guard in AUTO mode: if real FPS stays low for several seconds,
+      // step down pixelRatio first, then LITE FX only if still bogged down.
+      if (hudFxPref === 'auto') {
+        if (currentFps < 26) {
+          lowFpsStreakSec++;
+          if (lowFpsStreakSec === 4 && renderer && renderer.getPixelRatio() > 1) {
+            adaptivePixelRatioOverride = 1;
+            fxDiagnostics.targetPixelRatio = 1;
+            renderer.setPixelRatio(1);
+            fxDiagnostics.reason = `Auto DPR->1 (FPS ${currentFps})`;
+          } else if (lowFpsStreakSec >= 8 && hudFxEffective === 'full' && currentFps < 22) {
+            hudFxEffective = 'lite';
+            document.body.dataset.hudFx = 'lite';
+            renderer.toneMapping = THREE.NoToneMapping;
+            fxDiagnostics.reason = `Auto LITE (sustained ${currentFps} FPS)`;
+          }
+        } else {
+          lowFpsStreakSec = Math.max(0, lowFpsStreakSec - 1);
+        }
+      }
+
       const fpsPill = document.getElementById('hud-fps-pill');
       const perfEl = document.getElementById('hud-perf-readout');
-      if (fpsPill) fpsPill.textContent = `${currentFps} FPS`;
-      if (perfEl) perfEl.textContent = `${currentFps} FPS • ${hudFxEffective.toUpperCase()} FX`;
+      if (fpsPill) {
+        fpsPill.textContent = `${currentFps} FPS`;
+        fpsPill.style.color = currentFps >= 45 ? 'var(--accent-green)' : currentFps >= 28 ? 'var(--accent-gold)' : '#f87171';
+      }
+      if (perfEl) {
+        perfEl.textContent = `${currentFps} FPS • ${hudFxEffective.toUpperCase()} FX`;
+        perfEl.style.color = currentFps >= 45 ? 'var(--accent-green)' : currentFps >= 28 ? 'var(--accent-gold)' : '#f87171';
+      }
     }
-
-    renderer.render(scene, camera);
   }
 
   // =========================================================================
@@ -3512,6 +3993,7 @@
           resolve();
         };
         audio.onplay = () => {
+          markClientFirstAudio();
           isPlayingAudio = true;
           setState('speaking', null, captionText ? { caption: captionText } : {});
         };
@@ -3601,6 +4083,7 @@
 
       utter.onstart = () => {
         if (myGen !== speechFallbackGen) return;
+        markClientFirstAudio();
         isPlayingAudio = true;
         setState('speaking', null, { caption: text });
       };
@@ -3691,6 +4174,7 @@
       };
       isPreparingAudio = false;
       isPlayingAudio = true;
+      markClientFirstAudio();
       setState('speaking', null, { caption: item.text || '' });
       audioSourceNode.start(0);
     } catch (err) {
@@ -3776,7 +4260,11 @@
       const isSelected = statusObj.selectedId === k.id || (statusObj.selectedId === 'auto' && statusObj.activeId === k.id);
       btn.className = `key-slot-btn ${isSelected ? 'active' : ''}`;
       const statusText = k.status === 'cooldown' ? `WAIT ${k.cooldownRemainingSec}s` : k.status.toUpperCase();
-      btn.innerHTML = `<div><strong>${k.label}</strong><div style="font-size:10.5px;color:var(--text-muted);">${k.provider === 'gemini' ? 'Google Gemini Free Tier' : 'Groq Free Backup'}${statusObj.activeId === k.id ? ' • ACTIVE' : ''}</div></div><span class="key-badge ${k.status}">${statusText}</span>`;
+      const u = k.usage || {};
+      const callsCount = Number(u.totalCalls || 0);
+      const rlCount = Number(u.rateLimitHits || 0);
+      const roleNote = k.backgroundOnly ? 'Background Key' : (k.provider === 'gemini' ? 'Google Gemini Free Tier' : 'Groq Free Backup');
+      btn.innerHTML = `<div><strong>${escapeHtml(k.label)}</strong><div style="font-size:10.5px;color:var(--text-muted);">${roleNote}${statusObj.activeId === k.id ? ' • ACTIVE' : ''} • ${callsCount} calls${rlCount ? ` • ${rlCount} rate-limits` : ''}</div></div><span class="key-badge ${k.status}">${statusText}</span>`;
       btn.onclick = () => selectKeySlot(k.id);
       list.appendChild(btn);
     });
@@ -3949,6 +4437,7 @@
       document.getElementById('sys-online-dot').classList.remove('off');
       document.getElementById('sys-online-lbl').innerText = 'ONLINE';
       ws.send(JSON.stringify({ type: 'set_language', language: langMode.value || 'auto' }));
+      ws.send(JSON.stringify({ type: 'set_announce_key_switches', enabled: announceKeySwitches }));
       if (googleAccessToken) ws.send(JSON.stringify({ type: 'set_workspace_token', token: googleAccessToken }));
       void sendClientContext(false);
       if (avatarLoaded && !entranceActive && !introSent) { introSent = true; ws.send(JSON.stringify({ type: 'intro_greeting' })); }
@@ -3958,6 +4447,10 @@
       let msg;
       try { msg = JSON.parse(ev.data); } catch { return; }
       if (msg.active_key) updateActiveKeyBadge(msg.active_key);
+      if (msg.type === 'system_notice') {
+        handleSystemNotice(msg);
+        return;
+      }
       if (msg.type === 'context_update' && msg.location) {
         applyResolvedContext(msg.location, msg.debug || null, msg.virtual_life || null);
         return;
@@ -4015,7 +4508,14 @@
       if (msg.request_id && msg.request_id !== latestReqId) return;
 
       if (msg.type === 'error' || msg.action === 'error') {
-        transitionError(msg.text || 'Something went wrong, Sir.');
+        handleSystemNotice({
+          kind: 'error',
+          severity: 'error',
+          text: msg.text || 'Something went wrong, Sir.',
+          done: true,
+          request_id: msg.request_id,
+          active_key: msg.active_key,
+        });
         return;
       }
 
@@ -4024,6 +4524,9 @@
 
       if (msg.type === 'text_preview' && (sentenceText || msg.file_created || msg.extracted_text)) {
         markFirstTokenArrived();
+        if (msg.latency && clientTurnTiming) {
+          clientTurnTiming.serverMeta = { ...(clientTurnTiming.serverMeta || {}), ...msg.latency };
+        }
         if (sentenceText) lastPreviewSentence = sentenceText;
         appendJarvisLine(sentenceText, isFirst, msg.open_url || null, msg.file_created || null, msg.extracted_text || null, msg.vision_mode || null);
         if (msg.file_created) handleCreatedFile(msg.file_created, true);
@@ -4035,14 +4538,33 @@
       if (sentenceText || msg.file_created || msg.extracted_text) {
         if (msg.type === 'audio_sentence' || msg.type === 'response' || msg.type === 'call_status') {
           markFirstTokenArrived();
+          if (msg.latency && clientTurnTiming) {
+            clientTurnTiming.serverMeta = { ...(clientTurnTiming.serverMeta || {}), ...msg.latency };
+          }
           if (sentenceText) lastPreviewSentence = sentenceText;
           if (!msg.text_already_shown) {
             appendJarvisLine(sentenceText, isFirst, msg.open_url || null, msg.file_created || null, msg.extracted_text || null, msg.vision_mode || null);
           }
         }
       }
-      if (msg.done || msg.type === 'stream_done' || msg.type === 'audio_sentence' || msg.type === 'response') {
-        refreshDashboard();
+      if (msg.type === 'stream_done' && msg.latency && clientTurnTiming) {
+        const e2eMs = Math.round(performance.now() - clientTurnTiming.sentAt);
+        const mergedLat = {
+          ...msg.latency,
+          clientTtftMs: clientTurnTiming.ttftMs ?? msg.latency.llmTtftMs ?? e2eMs,
+          clientTtfaMs: clientTurnTiming.ttfaMs ?? msg.latency.serverTtfaMs ?? e2eMs,
+          clientE2eMs: e2eMs,
+        };
+        clientLatencyHistory.unshift(mergedLat);
+        if (clientLatencyHistory.length > 25) clientLatencyHistory.length = 25;
+        if (!latestDash) latestDash = {};
+        if (!latestDash.latency_telemetry) latestDash.latency_telemetry = { summary: {}, recentTurns: [] };
+        latestDash.latency_telemetry.summary.lastTurn = mergedLat;
+        updateHudLatencyReadout();
+        clientTurnTiming = null;
+      }
+      if (msg.done || msg.type === 'stream_done') {
+        scheduleDashboardRefresh(850);
       }
       if ((msg.done || msg.type === 'stream_done') && !isActuallyAudioActive() && !isPreparingAudio && audioQueue.length === 0) {
         setState(activeCallType ? 'listening' : 'idle');
@@ -4109,6 +4631,7 @@
     addChatBubble('user', clean, null, userThumb);
     playHudSfx('send');
     latestReqId = `req-${++requestSeq}`;
+    clientTurnTiming = { reqId: latestReqId, sentAt: performance.now(), ttftMs: null, ttfaMs: null, serverMeta: null };
     beginThinkingState();
 
     if (liveReady && liveWs?.readyState === WebSocket.OPEN && !imgToSend) {
@@ -4448,8 +4971,13 @@
         return;
       }
 
+      if (msg.type === 'system_notice') {
+        handleSystemNotice(msg);
+        return;
+      }
+
       if (msg.type === 'live_fallback') {
-        fallbackLiveCallToClassic(stream, myCallGen, msg.reason || 'Switched to Classic voice pipeline.');
+        fallbackLiveCallToClassic(stream, myCallGen, msg.quiet ? '' : (msg.reason || 'Switched to Classic voice pipeline.'));
       }
     };
 
@@ -4609,8 +5137,8 @@
     }
     btnWake.classList.add('active');
     if (mobWakeBtn) mobWakeBtn.classList.add('active');
-    btnWake.innerText = isConvActive() ? '🎙️ Active' : '🎙️ Wake: Always-On';
-    if (mobWakeBtn) mobWakeBtn.innerText = isConvActive() ? '🎙️ Active' : '🎙️ Wake: Always-On';
+    btnWake.innerText = isConvActive() ? '🎙️ Active' : '🎙️ Wake: ON';
+    if (mobWakeBtn) mobWakeBtn.innerText = isConvActive() ? '🎙️ Active' : '🎙️ Wake: ON';
     document.getElementById('sys-mic-lbl').innerText = isConvActive() ? 'ACTIVE' : 'ALWAYS-ON';
   }
   function activateConvWindow() { activeConvUntil = Date.now() + ACTIVE_CONV_TTL_MS; updateWakeBadge(); }
@@ -5687,20 +6215,39 @@
       const dbgTitle = document.createElement('strong');
       dbgTitle.textContent = '🧭 Time & Location Debug';
       const dbgLine = document.createElement('span');
-      dbgLine.style.cssText = 'font-family:var(--font-mono);font-size:10.5px;color:var(--accent-cyan);line-height:1.5;word-break:break-word;';
+      dbgLine.style.cssText = 'font-family:var(--font-mono);font-size:10.5px;color:var(--accent-cyan);line-height:1.55;word-break:break-word;white-space:pre-line;';
+      const locSource = dbg.source || loc.source || 'unknown';
+      const latVal = dbg.lat ?? loc.lat;
+      const lonVal = dbg.lon ?? loc.lon;
+      const coordsTxt = isValidGeoCoords(latVal, lonVal)
+        ? `${Number(latVal).toFixed(4)}, ${Number(lonVal).toFixed(4)}`
+        : 'unavailable';
+      const errTxt = lastGeoError || dbg.lastError || loc.lastError || 'None';
       dbgLine.textContent =
-        `Client TZ: ${dbg.clientTimezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'unknown'} | ` +
-        `Server Time: ${dbg.serverTime || '--'} | ` +
-        `UTC: ${dbg.utcTime || new Date().toISOString()} | ` +
-        `Resolved City: ${dbg.resolvedCity || loc.city || 'Unknown'} | ` +
-        `Source: ${dbg.source || loc.source || 'unknown'}`;
+        `Location Source: ${getSourceBadgeIcon(locSource)} ${String(locSource).toUpperCase()}\n` +
+        `Lat / Lon: ${coordsTxt}\n` +
+        `City: ${dbg.resolvedCity || loc.city || 'Location unavailable'}\n` +
+        `Last Error: ${errTxt}\n` +
+        `Client TZ: ${dbg.clientTimezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'unknown'}\n` +
+        `Server Time: ${dbg.serverTime || '--'} | UTC: ${dbg.utcTime || new Date().toISOString()}`;
       const dbgActions = document.createElement('div');
       dbgActions.className = 'card-row';
       const geoRefreshBtn = document.createElement('button');
       geoRefreshBtn.type = 'button';
       geoRefreshBtn.className = 'small-btn';
       geoRefreshBtn.textContent = '📍 Detect GPS / Sync';
-      geoRefreshBtn.onclick = () => requestBrowserLocation(true);
+      geoRefreshBtn.onclick = () => {
+        if (!('geolocation' in navigator)) {
+          handleGeolocationFailure({ message: 'Geolocation unsupported by browser' }, true);
+          return;
+        }
+        try { localStorage.setItem('jarvis_geo_asked', '1'); } catch {}
+        navigator.geolocation.getCurrentPosition(
+          (pos) => { acceptBrowserCoords(pos); startGeoWatchIfNeeded(); },
+          (err) => handleGeolocationFailure(err, true),
+          { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 }
+        );
+      };
       dbgActions.appendChild(geoRefreshBtn);
       if (loc.source === 'manual' && loc.manualCity) {
         const clrManualBtn = document.createElement('button');
@@ -5712,6 +6259,235 @@
       }
       dbgCard.append(dbgTitle, dbgLine, dbgActions);
       mList.appendChild(dbgCard);
+
+      // FIX 13: Quota & Key Usage Telemetry Card in Diagnostics
+      const qt = latestDash.quota_telemetry || null;
+      const quotaCard = document.createElement('div');
+      quotaCard.className = 'card';
+      const qHdr = document.createElement('div');
+      qHdr.className = 'card-row';
+      const qTitle = document.createElement('strong');
+      qTitle.textContent = '📊 Quota & Key Usage';
+      const qBtns = document.createElement('div');
+      qBtns.style.cssText = 'display:flex;gap:6px;';
+      const qFlushBtn = document.createElement('button');
+      qFlushBtn.type = 'button';
+      qFlushBtn.className = 'small-btn';
+      qFlushBtn.textContent = '🧠 Flush Learn';
+      qFlushBtn.onclick = async () => {
+        try {
+          const r = await apiFetch('/api/quota/flush-learn', { method: 'POST' });
+          const d = await r.json();
+          if (d?.quota_telemetry) latestDash.quota_telemetry = d.quota_telemetry;
+          showToast(`Flushed learn batch (${Number(d?.saved_facts || 0)} facts saved)`);
+          renderMindPane();
+        } catch {
+          showToast('Could not flush learn queue');
+        }
+      };
+      const qRefreshBtn = document.createElement('button');
+      qRefreshBtn.type = 'button';
+      qRefreshBtn.className = 'small-btn';
+      qRefreshBtn.textContent = '↻ Refresh';
+      qRefreshBtn.onclick = async () => {
+        try {
+          const r = await apiFetch('/api/quota');
+          if (r.ok) {
+            latestDash.quota_telemetry = await r.json();
+            renderMindPane();
+          }
+        } catch {}
+      };
+      qBtns.append(qFlushBtn, qRefreshBtn);
+      qHdr.append(qTitle, qBtns);
+      quotaCard.appendChild(qHdr);
+
+      if (qt && qt.summary) {
+        const s = qt.summary;
+        const qStatGrid = document.createElement('div');
+        qStatGrid.className = 'stat-grid';
+        qStatGrid.style.marginTop = '6px';
+        qStatGrid.innerHTML = `
+          <div class="stat-box"><div class="num">${Number(s.totalApiCalls || 0)}</div><div class="lbl">API Calls</div></div>
+          <div class="stat-box"><div class="num" style="color:var(--accent-green);">${Number(s.totalSavedCalls || 0)}</div><div class="lbl">Quota Saved</div></div>
+          <div class="stat-box"><div class="num" style="color:${Number(s.totalRateLimits || 0) > 0 ? '#f87171' : 'var(--accent-cyan)'};">${Number(s.totalRateLimits || 0)}</div><div class="lbl">429 Limits</div></div>
+          <div class="stat-box"><div class="num">${Number(s.batchedLearnPending || 0)}</div><div class="lbl">Learn Queue</div></div>`;
+        quotaCard.appendChild(qStatGrid);
+
+        const qStrat = document.createElement('div');
+        qStrat.style.cssText = 'font-family:var(--font-mono);font-size:10.5px;color:var(--text-muted);margin-top:6px;line-height:1.45;';
+        qStrat.textContent = `Primary Chat Key: ${s.primaryKeyLabel || 'None'}\nBackground Route: ${s.backgroundStrategy || 'Auto'}`;
+        quotaCard.appendChild(qStrat);
+
+        const coreFeatures = new Set(['chat', 'learn', 'mood', 'tts', 'stt', 'briefing']);
+        const featRows = (qt.featureTotals || []).filter(f => coreFeatures.has(f.feature) || f.apiCalls > 0 || f.savedCalls > 0);
+        if (featRows.length) {
+          const fTitle = document.createElement('div');
+          fTitle.style.cssText = 'font-size:10.5px;color:var(--accent-cyan);margin-top:8px;font-weight:700;letter-spacing:0.04em;';
+          fTitle.textContent = 'CALLS BY FEATURE (API / SAVED)';
+          const fWrap = document.createElement('div');
+          fWrap.style.cssText = 'display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin-top:4px;';
+          featRows.forEach(f => {
+            const label = f.feature === 'learn' ? 'learn()' : f.feature;
+            const cell = document.createElement('div');
+            cell.style.cssText = 'padding:5px 7px;border-radius:7px;background:rgba(15,23,42,0.45);border:1px solid rgba(56,189,248,0.16);font-family:var(--font-mono);font-size:10.5px;display:flex;justify-content:space-between;';
+            const nm = document.createElement('span');
+            nm.textContent = label;
+            const cnt = document.createElement('span');
+            cnt.style.color = f.rateLimits > 0 ? '#fca5a5' : 'var(--accent-cyan)';
+            cnt.textContent = `${f.apiCalls} api • ${f.savedCalls} free`;
+            cell.append(nm, cnt);
+            fWrap.appendChild(cell);
+          });
+          quotaCard.append(fTitle, fWrap);
+        }
+
+        const keyRows = qt.keys || [];
+        if (keyRows.length) {
+          const kTitle = document.createElement('div');
+          kTitle.style.cssText = 'font-size:10.5px;color:var(--accent-cyan);margin-top:8px;font-weight:700;letter-spacing:0.04em;';
+          kTitle.textContent = 'PER-KEY COUNTERS';
+          const kList = document.createElement('div');
+          kList.style.cssText = 'display:flex;flex-direction:column;gap:4px;margin-top:4px;';
+          keyRows.forEach(k => {
+            const u = k.usage || {};
+            const featTags = Object.entries(u.byFeature || {})
+              .filter(([, v]) => Number(v) > 0)
+              .map(([fn, v]) => `${fn === 'learn' ? 'learn()' : fn}:${v}`)
+              .join(', ');
+            const row = document.createElement('div');
+            row.style.cssText = 'padding:5px 7px;border-radius:7px;background:rgba(15,23,42,0.45);border:1px solid rgba(148,163,184,0.18);font-family:var(--font-mono);font-size:10.5px;';
+            const top = document.createElement('div');
+            top.style.cssText = 'display:flex;justify-content:space-between;gap:6px;';
+            const kName = document.createElement('strong');
+            kName.textContent = `${k.label}${s.primaryKeyId === k.id ? ' ★' : ''}`;
+            const kStats = document.createElement('span');
+            kStats.style.color = k.status === 'invalid' ? '#f87171' : k.status === 'cooldown' ? '#fbbf24' : 'var(--accent-green)';
+            kStats.textContent = `${k.status.toUpperCase()} • ${u.totalCalls || 0} calls • ${u.rateLimitHits || 0}×429`;
+            top.append(kName, kStats);
+            row.appendChild(top);
+            if (featTags) {
+              const sub = document.createElement('div');
+              sub.style.cssText = 'color:var(--text-muted);font-size:10px;margin-top:2px;';
+              sub.textContent = featTags;
+              row.appendChild(sub);
+            }
+            kList.appendChild(row);
+          });
+          quotaCard.append(kTitle, kList);
+        }
+
+        const recentCalls = (qt.recentCalls || []).slice(0, 15);
+        if (recentCalls.length) {
+          const lTitle = document.createElement('div');
+          lTitle.style.cssText = 'font-size:10.5px;color:var(--accent-cyan);margin-top:8px;font-weight:700;letter-spacing:0.04em;';
+          lTitle.textContent = 'RECENT API / LOCAL CALL LOG';
+          const lBox = document.createElement('div');
+          lBox.style.cssText = 'max-height:140px;overflow-y:auto;margin-top:4px;padding:6px;border-radius:7px;background:rgba(2,6,23,0.65);border:1px solid rgba(56,189,248,0.14);font-family:var(--font-mono);font-size:10px;line-height:1.5;';
+          recentCalls.forEach(entry => {
+            const line = document.createElement('div');
+            const tStr = (entry.timestamp || '').slice(11, 19);
+            const fStr = entry.feature === 'learn' ? 'learn()' : entry.feature;
+            const okColor = entry.outcome === 'ok' ? 'var(--accent-green)' : (entry.outcome === 'local' || entry.outcome === 'cached' || entry.outcome === 'skipped') ? 'var(--accent-cyan)' : '#f87171';
+            line.innerHTML = `<span style="color:var(--text-muted);">[${escapeHtml(tStr)}]</span> <b>${escapeHtml(fStr)}</b> • ${escapeHtml(entry.keyLabel)} • ${escapeHtml(entry.model)} • <span style="color:${okColor};">${escapeHtml(entry.outcome)}</span>${entry.durationMs ? ` (${entry.durationMs}ms)` : ''}`;
+            lBox.appendChild(line);
+          });
+          quotaCard.append(lTitle, lBox);
+        }
+      } else {
+        const emptyQ = document.createElement('span');
+        emptyQ.style.color = 'var(--text-muted)';
+        emptyQ.textContent = 'No API telemetry recorded yet.';
+        quotaCard.appendChild(emptyQ);
+      }
+      mList.appendChild(quotaCard);
+
+      // FIX 3: Latency & FPS / FX Telemetry Card in Diagnostics
+      const lt = latestDash.latency_telemetry || null;
+      const ls = lt?.summary || {};
+      const lastLat = clientLatencyHistory[0] || ls.lastTurn || null;
+      const latCard = document.createElement('div');
+      latCard.className = 'card';
+      const lHdr = document.createElement('div');
+      lHdr.className = 'card-row';
+      const lTitle = document.createElement('strong');
+      lTitle.textContent = '⚡ Latency & FPS Telemetry';
+      const lBtns = document.createElement('div');
+      lBtns.style.cssText = 'display:flex;gap:6px;';
+      const lFxBtn = document.createElement('button');
+      lFxBtn.type = 'button';
+      lFxBtn.className = 'small-btn';
+      lFxBtn.textContent = `FX: ${hudFxPref.toUpperCase()} (${hudFxEffective.toUpperCase()})`;
+      lFxBtn.onclick = () => {
+        const order = ['auto', 'full', 'lite'];
+        const next = order[(order.indexOf(hudFxPref) + 1) % order.length];
+        applyHudFxMode(next);
+        buildHoloParticles();
+        renderMindPane();
+      };
+      const lRefreshBtn = document.createElement('button');
+      lRefreshBtn.type = 'button';
+      lRefreshBtn.className = 'small-btn';
+      lRefreshBtn.textContent = '↻ Refresh';
+      lRefreshBtn.onclick = async () => {
+        try {
+          const r = await apiFetch('/api/latency');
+          if (r.ok) {
+            latestDash.latency_telemetry = await r.json();
+            renderMindPane();
+          }
+        } catch {}
+      };
+      lBtns.append(lFxBtn, lRefreshBtn);
+      lHdr.append(lTitle, lBtns);
+      latCard.appendChild(lHdr);
+
+      const lStatGrid = document.createElement('div');
+      lStatGrid.className = 'stat-grid';
+      lStatGrid.style.marginTop = '6px';
+      lStatGrid.innerHTML = `
+        <div class="stat-box"><div class="num">${Math.round(ls.avgLlmTtftMs || 0)}ms</div><div class="lbl">Avg TTFT</div></div>
+        <div class="stat-box"><div class="num">${Math.round(ls.avgTtsFirstMs || 0)}ms</div><div class="lbl">Avg TTS 1st</div></div>
+        <div class="stat-box"><div class="num">${Math.round(ls.avgServerTotalMs || 0)}ms</div><div class="lbl">Avg E2E</div></div>
+        <div class="stat-box"><div class="num" style="color:${currentFps >= 45 ? 'var(--accent-green)' : currentFps >= 28 ? 'var(--accent-gold)' : '#f87171'};">${currentFps} FPS</div><div class="lbl">${avgFrameMs}ms / frame</div></div>`;
+      latCard.appendChild(lStatGrid);
+
+      const fxInfo = document.createElement('div');
+      fxInfo.style.cssText = 'font-family:var(--font-mono);font-size:10px;color:var(--text-muted);margin-top:6px;line-height:1.5;white-space:pre-line;';
+      fxInfo.textContent =
+        `FX Mode: ${hudFxEffective.toUpperCase()} (pref: ${hudFxPref.toUpperCase()}) • ${fxDiagnostics.reason}\n` +
+        `GPU Renderer: ${fxDiagnostics.gpuRenderer}\n` +
+        `Pixel Ratio: ${fxDiagnostics.targetPixelRatio} (DPR ${fxDiagnostics.dpr}) • WebGL Render: ${avgRenderMs.toFixed(1)}ms • ${fxDiagnostics.cores || '?'}c/${fxDiagnostics.memGb || '?'}GB`;
+      latCard.appendChild(fxInfo);
+
+      if (lastLat) {
+        const lastInfo = document.createElement('div');
+        lastInfo.style.cssText = 'margin-top:6px;padding:6px 8px;border-radius:7px;background:rgba(15,23,42,0.45);border:1px solid rgba(56,189,248,0.16);font-family:var(--font-mono);font-size:10px;line-height:1.5;color:var(--accent-cyan);';
+        lastInfo.textContent =
+          `Last Turn (${lastLat.route || 'chat'} • ${lastLat.model || '--'}): ` +
+          `Prompt ${Math.round(lastLat.promptMs || 0)}ms | LLM TTFT ${Math.round(lastLat.llmTtftMs || 0)}ms | ` +
+          `TTS 1st ${Math.round(lastLat.ttsFirstMs || 0)}ms${lastLat.cachedTts ? ' (cached)' : ''} | ` +
+          `Server E2E ${Math.round(lastLat.serverTotalMs || 0)}ms` +
+          (lastLat.clientE2eMs ? ` | Client E2E ${Math.round(lastLat.clientE2eMs)}ms` : '');
+        latCard.appendChild(lastInfo);
+      }
+
+      const recentLatTurns = (lt?.recentTurns || []).slice(0, 10);
+      if (recentLatTurns.length) {
+        const ltTitle = document.createElement('div');
+        ltTitle.style.cssText = 'font-size:10.5px;color:var(--accent-cyan);margin-top:8px;font-weight:700;letter-spacing:0.04em;';
+        ltTitle.textContent = 'RECENT TURN LATENCIES';
+        const ltBox = document.createElement('div');
+        ltBox.style.cssText = 'max-height:125px;overflow-y:auto;margin-top:4px;padding:6px;border-radius:7px;background:rgba(2,6,23,0.65);border:1px solid rgba(56,189,248,0.14);font-family:var(--font-mono);font-size:10px;line-height:1.5;';
+        recentLatTurns.forEach(t => {
+          const line = document.createElement('div');
+          const tStr = (t.timestamp || '').slice(11, 19);
+          line.innerHTML = `<span style="color:var(--text-muted);">[${escapeHtml(tStr)}]</span> <b>${escapeHtml(t.route)}</b> (${escapeHtml(t.model)}) • TTFT ${Math.round(t.llmTtftMs)}ms • TTS ${Math.round(t.ttsFirstMs)}ms • Total ${Math.round(t.serverTotalMs)}ms`;
+          ltBox.appendChild(line);
+        });
+        latCard.append(ltTitle, ltBox);
+      }
+      mList.appendChild(latCard);
 
       const w = latestDash.system_report_weekly || {}, m = latestDash.system_report_monthly || {};
       const hdr = document.createElement('div'); hdr.className = 'stat-grid';
@@ -5761,7 +6537,7 @@
 
       if (!historyLoaded && Array.isArray(latestDash.chat_history)) {
         historyLoaded = true;
-        latestDash.chat_history.forEach(m => addChatBubble(m.role === 'user' ? 'user' : 'jarvis', m.content, m.action_url || null));
+        latestDash.chat_history.forEach(m => addChatBubble(m.role === 'user' ? 'user' : 'jarvis', m.content, m.action_url || null, null, null, null, null, null, m.created_at || null));
       }
 
       const pCount = (latestDash.todos || []).length;
@@ -5925,6 +6701,11 @@
     });
     const box = document.getElementById('hud-weather-box');
     const mini = document.getElementById('hud-mini-weather');
+    if (!cleanCity && resolvedLocationCtx && !isKnownLocCity(resolvedLocationCtx.city) && !isValidGeoCoords(resolvedLocationCtx.lat, resolvedLocationCtx.lon)) {
+      if (box) box.textContent = 'Location unavailable — enable location or pick a city to check weather.';
+      if (mini) mini.textContent = `${getSourceBadgeIcon(resolvedLocationCtx.source)} Location unavailable`;
+      return;
+    }
     if (box) box.textContent = cleanCity ? `Fetching live telemetry for ${cleanCity}...` : 'Fetching local weather telemetry...';
     try {
       const qs = cleanCity ? `?city=${encodeURIComponent(cleanCity)}` : '';
@@ -5933,13 +6714,16 @@
       if (d.location_context) {
         applyResolvedContext(d.location_context);
       }
-      if (d.status === 'success') {
+      if (d.status === 'success' && (isKnownLocCity(d.city) || isKnownLocCity(cleanCity))) {
         if (box) box.textContent = d.message || `${d.city}: ${d.temperature_c}°C (${d.condition})`;
-        if (mini) {
-          const icon = getSourceBadgeIcon(d.location_context?.source || (cleanCity ? 'manual' : 'unknown'));
-          const lbl = d.city || cleanCity || 'Unknown';
-          mini.textContent = `${icon} ${lbl} • ${d.temperature_c ?? '--'}°C`;
+        if (mini && !cleanCity) {
+          const icon = getSourceBadgeIcon(d.location_context?.source || 'unknown');
+          const lbl = d.city || 'Location unavailable';
+          mini.textContent = typeof d.temperature_c === 'number' ? `${icon} ${lbl} • ${d.temperature_c}°C` : `${icon} ${lbl}`;
         }
+      } else if (d.status === 'unknown_location') {
+        if (box) box.textContent = d.message || 'Location unavailable — enable location or pick a city to view weather.';
+        if (mini && !cleanCity) mini.textContent = `${getSourceBadgeIcon(d.location_context?.source || 'unknown')} Location unavailable`;
       } else {
         if (box) box.textContent = d.message || `Weather unavailable${cleanCity ? ' for ' + cleanCity : ''}.`;
       }
@@ -6059,7 +6843,20 @@
   document.getElementById('theme-toggle').onclick = toggleTheme;
   document.getElementById('mob-theme-toggle').onclick = toggleTheme;
 
-  // Mobile More Popover
+  // Keep HUD widgets cleanly below #top-bar even if header wraps on narrow splits
+  function syncTopBarClearance() {
+    const tb = document.getElementById('top-bar');
+    if (tb) {
+      document.documentElement.style.setProperty('--topbar-h', `${tb.offsetTop + tb.offsetHeight}px`);
+    }
+  }
+  syncTopBarClearance();
+  if ('ResizeObserver' in window && document.getElementById('top-bar')) {
+    new ResizeObserver(syncTopBarClearance).observe(document.getElementById('top-bar'));
+  }
+  window.addEventListener('resize', syncTopBarClearance);
+
+  // Unified Tools & Settings Popover (Desktop + Mobile)
   const morePopover = document.getElementById('more-popover');
   document.getElementById('mobile-more-btn').onclick = (e) => { e.stopPropagation(); morePopover.classList.toggle('open'); };
   document.addEventListener('click', (e) => { if (!morePopover.contains(e.target)) morePopover.classList.remove('open'); });
@@ -6069,6 +6866,8 @@
   if (mobStopBtn) mobStopBtn.onclick = () => { morePopover.classList.remove('open'); stopAllExecution('manual'); };
   if (btnKeySelect) btnKeySelect.onclick = () => openKeyModal();
   if (mobKeySelect) mobKeySelect.onclick = () => { morePopover.classList.remove('open'); openKeyModal(); };
+  document.getElementById('btn-cmd-launcher')?.addEventListener('click', () => morePopover.classList.remove('open'));
+  document.getElementById('btn-pc-agent')?.addEventListener('click', () => morePopover.classList.remove('open'));
   const rawSavedLang = localStorage.getItem('jarvis_lang_mode') || 'auto';
   const savedLang = rawSavedLang === 'mix' ? 'roman' : (['auto', 'en', 'roman', 'ur'].includes(rawSavedLang) ? rawSavedLang : 'auto');
   langMode.value = savedLang;
@@ -6102,7 +6901,7 @@
     if (ok && audioQueue.length && !isPlayingAudio) processAudioQueue();
   };
 
-  document.getElementById('btn-test-voice').onclick = triggerTestAudio;
+  document.getElementById('btn-test-voice').onclick = () => { morePopover.classList.remove('open'); triggerTestAudio(); };
   document.getElementById('btn-quick-wa').onclick = () => openQuickWhatsAppModal();
   document.getElementById('mob-wa-btn').onclick = () => openQuickWhatsAppModal();
   document.getElementById('chip-quick-wa').onclick = () => openQuickWhatsAppModal();
@@ -7050,7 +7849,7 @@
   };
 
   document.getElementById('agent-preset-btn').onclick = () => {
-    const cityTxt = resolvedLocationCtx?.city && resolvedLocationCtx.city !== 'Unknown'
+    const cityTxt = isKnownLocCity(resolvedLocationCtx?.city)
       ? `${resolvedLocationCtx.city} weather`
       : 'local weather';
     document.getElementById('agent-goal-input').value =
@@ -7191,14 +7990,16 @@
     liveTranscriptLog.length = 0;
     renderHudTranscriptFeed();
   });
-  document.getElementById('hud-fx-cycle-btn')?.addEventListener('click', () => {
+  const cycleHudFxMode = () => {
     const order = ['auto', 'full', 'lite'];
     const next = order[(order.indexOf(hudFxPref) + 1) % order.length];
     applyHudFxMode(next);
     buildHoloParticles();
     playHudSfx('click');
     showToast(`HUD FX: ${next.toUpperCase()} (${hudFxEffective.toUpperCase()})`);
-  });
+  };
+  document.getElementById('hud-fx-cycle-btn')?.addEventListener('click', cycleHudFxMode);
+  document.getElementById('hud-perf-readout')?.addEventListener('click', cycleHudFxMode);
   document.getElementById('hud-alert-toggle-btn')?.addEventListener('click', () => {
     clearTimeout(alertResetTimer);
     if (currentState === 'alert') {
@@ -7235,8 +8036,23 @@
     void clearManualLocationOverride();
   });
   document.getElementById('hud-enable-loc-btn')?.addEventListener('click', () => {
-    playHudSfx('click');
-    requestBrowserLocation(true);
+    if (!('geolocation' in navigator)) {
+      handleGeolocationFailure({ message: 'Geolocation unsupported by browser' }, true);
+      return;
+    }
+    try { localStorage.setItem('jarvis_geo_asked', '1'); } catch {}
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        playHudSfx('click');
+        acceptBrowserCoords(pos);
+        startGeoWatchIfNeeded();
+      },
+      (err) => {
+        playHudSfx('click');
+        handleGeolocationFailure(err, true);
+      },
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 }
+    );
   });
 
   document.querySelectorAll('#hud-map-nodes .map-city-node').forEach(node => {

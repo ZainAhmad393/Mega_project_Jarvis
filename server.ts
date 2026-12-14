@@ -14,7 +14,8 @@ import { db } from "./src/db/database.js";
 import { logger } from "./src/core/logger.js";
 import { asyncHandler, globalErrorHandler, ValidationError } from "./src/core/errors.js";
 import { rateLimitMiddleware, SlidingWindowLimiter } from "./src/core/rateLimiter.js";
-import { contextManager } from "./src/core/contextManager.js";
+import { contextManager, isKnownLocationCity } from "./src/core/contextManager.js";
+import { latencyTracker } from "./src/core/latencyTracker.js";
 import { getActiveTimezone, getGreetingByHour, getZonedParts } from "./src/core/time.js";
 import { normalizeLanguagePreference } from "./src/core/language.js";
 import { memory } from "./src/memory.js";
@@ -62,7 +63,7 @@ function getTimeAwareGreeting(): string {
   const loc = contextManager.getResolvedLocation();
   const z = getZonedParts(loc.timezone);
   const g = getGreetingByHour(z.hour);
-  const placeClause = loc.city !== "Unknown" ? ` in ${loc.city}` : "";
+  const placeClause = isKnownLocationCity(loc.city) ? ` in ${loc.city}` : "";
   const variants = [
     `${g}, Sir. Jarvis is online and ready${placeClause}. How may I assist you?`,
     `${g}, Sir. It is ${z.localTime} ${z.tzAbbrev}${placeClause} — all systems are operational.`,
@@ -351,6 +352,8 @@ function buildDashboardPayload(): Record<string, any> {
     chat_history: memory.getRecentChatMessages(30),
     location_context: contextManager.getResolvedLocation(),
     time_debug: contextManager.getDebugInfo(),
+    quota_telemetry: keyManager.getQuotaTelemetry(),
+    latency_telemetry: latencyTracker.getTelemetry(),
   };
 }
 
@@ -385,6 +388,7 @@ app.post(
         body.permissionState === "granted" || body.permissionState === "denied" || body.permissionState === "prompt"
           ? body.permissionState
           : undefined,
+      geoError: typeof body.geoError === "string" ? body.geoError : null,
       clientIp,
     });
     res.json({
@@ -457,6 +461,8 @@ app.get("/api/hud/telemetry", requireAuth, (_req: Request, res: Response) => {
     active_key: keyStatus.activeLabel || "None",
     location_context: contextManager.getResolvedLocation(),
     time_debug: contextManager.getDebugInfo(),
+    quota_summary: keyManager.getQuotaTelemetry().summary,
+    latency_summary: latencyTracker.getSummary(),
   });
 });
 
@@ -517,10 +523,30 @@ app.get(
   })
 );
 
-// Multi-Key Selector & Auto-Discovery API (never exposes raw secrets)
+// Multi-Key Selector, Auto-Discovery & Quota Telemetry API (never exposes raw secrets)
 app.get("/api/keys", requireAuth, (_req: Request, res: Response) => {
-  res.json(keyManager.getPublicStatus());
+  res.json({
+    ...keyManager.getPublicStatus(),
+    quota_telemetry: keyManager.getQuotaTelemetry(),
+  });
 });
+
+app.get("/api/quota", requireAuth, (_req: Request, res: Response) => {
+  res.json(keyManager.getQuotaTelemetry());
+});
+
+app.get("/api/latency", requireAuth, (_req: Request, res: Response) => {
+  res.json(latencyTracker.getTelemetry());
+});
+
+app.post("/api/quota/flush-learn", requireAuth, asyncHandler(async (_req: Request, res: Response) => {
+  const savedCount = await jarvisAI.flushLearnBatch();
+  res.json({
+    status: "ok",
+    saved_facts: savedCount,
+    quota_telemetry: keyManager.getQuotaTelemetry(),
+  });
+}));
 
 app.post("/api/keys/select", requireAuth, (req: Request, res: Response) => {
   const id = String(req.body?.id || "auto").trim();
@@ -590,7 +616,7 @@ app.post("/api/files/excel", requireAuth, async (req: Request, res: Response) =>
     if (preset === "tasks") {
       const z = getZonedParts(getActiveTimezone());
       const loc = contextManager.getResolvedLocation();
-      const cityLabel = loc.city !== "Unknown" ? ` (${loc.city})` : "";
+      const cityLabel = isKnownLocationCity(loc.city) ? ` (${loc.city})` : "";
       filename = filename || "Jarvis_Schedule_Report";
       sheet_name = sheet_name || "Schedule";
       title = title || `J.A.R.V.I.S Schedule & Tasks Report${cityLabel}`;
@@ -1077,12 +1103,19 @@ app.post("/api/chat", requireAuth, aiRateLimiter, asyncHandler(async (req: Reque
   const wsTok = extractWorkspaceToken(req);
   manager.setState("thinking");
   const reqLang = req.body?.language ? normalizeLanguagePreference(req.body.language) : undefined;
-  const { reply, sentiment, language: replyLang } = await jarvisAI.process(userMsg, { isMobile, workspaceToken: wsTok }, reqLang);
-  manager.setState("speaking", sentiment, reply);
-  const tts = await voice.generateTtsAudio(reply, replyLang);
+  const { reply, sentiment, language: replyLang, system_notice } = await jarvisAI.process(userMsg, { isMobile, workspaceToken: wsTok }, reqLang);
+  if (!reply && system_notice) {
+    manager.setState("idle");
+    const statusCode = system_notice.kind === "rate_limit" ? 429 : 503;
+    res.status(statusCode).json({ reply: "", sentiment: "neutral", language: replyLang, system_notice, error: system_notice.text });
+    return;
+  }
+  const safeReply = reply || "Done, Sir.";
+  manager.setState("speaking", sentiment, safeReply);
+  const tts = await voice.generateTtsAudio(safeReply, replyLang);
   const audioBase64 = tts ? tts.audio.toString("base64") : null;
   manager.setState("idle");
-  res.json({ reply, sentiment, language: replyLang, audio_base64: audioBase64, audio_mime: tts?.mimeType || null });
+  res.json({ reply: safeReply, sentiment, language: replyLang, system_notice: system_notice || null, audio_base64: audioBase64, audio_mime: tts?.mimeType || null });
 }));
 
 app.use("/api", globalErrorHandler);
@@ -1133,25 +1166,89 @@ async function processUserMessage(
   imageBase64: string | null,
   signal: AbortSignal,
   isMobile: boolean,
-  workspaceToken?: string | null
+  workspaceToken?: string | null,
+  announceKeySwitches: boolean = false
 ): Promise<void> {
+  const turnStart = performance.now();
   manager.setState("thinking", null, userText);
   memory.saveChatMessage("user", userText || "[camera image]");
 
   const collectedReply: string[] = [];
   let lastOpenUrl: string | null = null;
   let firstChunkSent = false;
+  let firstAudioSent = false;
+  let promptMs = 0;
+  let llmTtftMs = 0;
+  let llmEndMs = turnStart;
+  let ttsFirstMs = 0;
+  let ttsTotalMs = 0;
+  let serverTtfaMs = 0;
+  let cachedTtsUsed = false;
+  let chunkCount = 0;
+  let turnRoute = "chat";
+  let turnModel = "unknown";
+  let turnKeyLabel = keyManager.getPublicStatus().activeLabel || "None";
+
+  // Ordered TTS pipeline: start TTS synthesis immediately per streamed sentence while
+  // continuing to read subsequent sentences from the LLM, emitting audio strictly in order.
+  let emitChain: Promise<void> = Promise.resolve();
 
   try {
     const stream = jarvisAI.processStream(userText, language, imageBase64, signal, { isMobile, workspaceToken });
     manager.sendJson(ws, { type: "mood_update", mood: jarvisAI.getLastUserMood() });
     for await (const chunk of stream) {
       if (signal.aborted) break;
+
+      if (chunk.system_notice || chunk.action === "error") {
+        const notice = chunk.system_notice || {
+          kind: "error" as const,
+          severity: "error" as const,
+          text: (chunk.sentence || "Something went wrong while processing that request.").trim(),
+          active_key: chunk.active_key || null,
+        };
+        const shouldSpeakSwitch =
+          notice.kind === "key_switch" && announceKeySwitches && Boolean(notice.announcement);
+        let switchTts: Awaited<ReturnType<typeof voice.generateTtsAudio>> = null;
+        if (shouldSpeakSwitch && notice.announcement) {
+          try {
+            switchTts = await voice.generateTtsAudio(notice.announcement, chunk.language || language);
+          } catch {
+            switchTts = null;
+          }
+        }
+        if (signal.aborted) break;
+        manager.sendJson(ws, {
+          type: "system_notice",
+          request_id: requestId,
+          kind: notice.kind,
+          severity: notice.severity,
+          text: notice.text,
+          announcement: shouldSpeakSwitch ? notice.announcement || null : null,
+          from_key: notice.from_key || null,
+          to_key: notice.to_key || null,
+          active_key: notice.active_key || chunk.active_key || null,
+          audio_base64: switchTts ? switchTts.audio.toString("base64") : null,
+          audio_mime: switchTts?.mimeType || null,
+          done: Boolean(chunk.done),
+        });
+        continue;
+      }
+
       const sent = (chunk.sentence || "").trim();
       if (!sent && !chunk.open_url && !chunk.native_url && !chunk.file_created) continue;
 
       const isFirst = !firstChunkSent;
       firstChunkSent = true;
+      chunkCount += 1;
+      if (typeof chunk.prompt_ms === "number" && chunk.prompt_ms >= 0) promptMs = chunk.prompt_ms;
+      if (chunk.model) turnModel = chunk.model;
+      if (chunk.route) turnRoute = chunk.route;
+      if (chunk.active_key) turnKeyLabel = chunk.active_key;
+      if (isFirst) {
+        llmTtftMs = Math.round((performance.now() - turnStart) * 10) / 10;
+      }
+      llmEndMs = performance.now();
+
       if (sent) collectedReply.push(sent);
       if (chunk.open_url) lastOpenUrl = chunk.open_url;
 
@@ -1174,61 +1271,117 @@ async function processUserMessage(
           open_url: chunk.open_url || null,
           native_url: chunk.native_url || null,
           file_created: chunk.file_created || null,
+          latency: isFirst ? { prompt_ms: promptMs, llm_ttft_ms: llmTtftMs, route: turnRoute, model: turnModel } : undefined,
         });
       }
 
-      const audioSegments = sent ? await voice.generateTtsSegments(sent, chunk.language) : [];
-      if (signal.aborted) break;
+      const ttsStarted = performance.now();
+      const ttsPromise = sent ? voice.generateTtsSegments(sent, chunk.language) : Promise.resolve([]);
 
-      if (audioSegments.length) {
-        audioSegments.forEach((seg, idx) => {
+      emitChain = emitChain.then(async () => {
+        const audioSegments = await ttsPromise;
+        const ttsElapsed = Math.round((performance.now() - ttsStarted) * 10) / 10;
+        if (sent) {
+          ttsTotalMs += ttsElapsed;
+          if (isFirst) {
+            ttsFirstMs = ttsElapsed;
+            if (ttsElapsed < 25 && audioSegments.length > 0) cachedTtsUsed = true;
+          }
+        }
+        if (signal.aborted) return;
+
+        if (!firstAudioSent) {
+          firstAudioSent = true;
+          serverTtfaMs = Math.round((performance.now() - turnStart) * 10) / 10;
+        }
+
+        const firstLat = isFirst
+          ? {
+              prompt_ms: promptMs,
+              llm_ttft_ms: llmTtftMs,
+              tts_first_ms: ttsFirstMs,
+              server_ttfa_ms: serverTtfaMs,
+              route: turnRoute,
+              model: turnModel,
+            }
+          : undefined;
+
+        if (audioSegments.length) {
+          audioSegments.forEach((seg, idx) => {
+            manager.sendJson(ws, {
+              type: "audio_sentence",
+              request_id: requestId,
+              text: idx === 0 ? sent : "",
+              text_already_shown: idx === 0,
+              is_first_sentence: isFirst && idx === 0,
+              spoken_segment: seg.text,
+              audio_base64: seg.audio.toString("base64"),
+              audio_mime: seg.mimeType,
+              sentiment,
+              action,
+              language: chunk.language || null,
+              active_key: chunk.active_key || null,
+              extracted_text: idx === 0 ? chunk.extracted_text || null : null,
+              vision_mode: idx === 0 ? chunk.vision_mode || null : null,
+              open_url: idx === 0 ? chunk.open_url || null : null,
+              native_url: idx === 0 ? chunk.native_url || null : null,
+              file_created: idx === 0 ? chunk.file_created || null : null,
+              latency: idx === 0 ? firstLat : undefined,
+            });
+          });
+        } else {
           manager.sendJson(ws, {
-            type: "audio_sentence",
+            type: "response",
             request_id: requestId,
-            text: idx === 0 ? sent : "",
-            text_already_shown: idx === 0,
-            is_first_sentence: isFirst && idx === 0,
-            spoken_segment: seg.text,
-            audio_base64: seg.audio.toString("base64"),
-            audio_mime: seg.mimeType,
+            text: sent,
+            text_already_shown: Boolean(sent),
+            is_first_sentence: isFirst,
             sentiment,
             action,
             language: chunk.language || null,
             active_key: chunk.active_key || null,
-            extracted_text: idx === 0 ? chunk.extracted_text || null : null,
-            vision_mode: idx === 0 ? chunk.vision_mode || null : null,
-            open_url: idx === 0 ? chunk.open_url || null : null,
-            native_url: idx === 0 ? chunk.native_url || null : null,
-            file_created: idx === 0 ? chunk.file_created || null : null,
+            extracted_text: chunk.extracted_text || null,
+            vision_mode: chunk.vision_mode || null,
+            open_url: chunk.open_url || null,
+            native_url: chunk.native_url || null,
+            file_created: chunk.file_created || null,
+            latency: firstLat,
           });
-        });
-      } else {
-        manager.sendJson(ws, {
-          type: "response",
-          request_id: requestId,
-          text: sent,
-          text_already_shown: Boolean(sent),
-          is_first_sentence: isFirst,
-          sentiment,
-          action,
-          language: chunk.language || null,
-          active_key: chunk.active_key || null,
-          extracted_text: chunk.extracted_text || null,
-          vision_mode: chunk.vision_mode || null,
-          open_url: chunk.open_url || null,
-          native_url: chunk.native_url || null,
-          file_created: chunk.file_created || null,
-        });
-      }
+        }
+      });
     }
 
+    await emitChain;
+
     if (!signal.aborted) {
+      const serverTotalMs = Math.round((performance.now() - turnStart) * 10) / 10;
+      const llmTotalMs = Math.round(Math.max(llmTtftMs, llmEndMs - turnStart) * 10) / 10;
+      const turnLatency = collectedReply.length
+        ? latencyTracker.recordTurn({
+            requestId,
+            route: turnRoute,
+            model: turnModel,
+            keyLabel: turnKeyLabel,
+            promptMs,
+            llmTtftMs,
+            llmTotalMs,
+            ttsFirstMs,
+            ttsTotalMs,
+            serverTtfaMs: serverTtfaMs || serverTotalMs,
+            serverTotalMs,
+            cachedTts: cachedTtsUsed,
+            chunkCount,
+          })
+        : null;
+
       manager.currentState = "idle";
       manager.sendJson(ws, {
         type: "stream_done",
         request_id: requestId,
         done: true,
+        has_reply: collectedReply.length > 0,
         active_key: keyManager.getPublicStatus().activeLabel,
+        latency: turnLatency,
       });
       if (collectedReply.length) {
         memory.saveChatMessage("assistant", collectedReply.join(" "), lastOpenUrl);
@@ -1238,13 +1391,16 @@ async function processUserMessage(
       }
     }
   } catch (err) {
+    await emitChain.catch(() => {});
     manager.currentState = "idle";
     if (!signal.aborted) {
       memory.logIssue("llm_stream_error", "server", String(err));
       manager.sendJson(ws, {
-        type: "error",
+        type: "system_notice",
         request_id: requestId,
-        text: "Sorry Sir, something went wrong while processing that request.",
+        kind: "error",
+        severity: "error",
+        text: "Something went wrong while processing that request.",
         done: true,
       });
     }
@@ -1268,6 +1424,7 @@ wss.on("connection", (ws: WebSocket, req: http.IncomingMessage) => {
   const clientIp = extractClientIp(req);
   let wsWorkspaceToken: string | null = null;
   let activeAbort: AbortController | null = null;
+  let announceKeySwitches = false;
 
   manager.sendJson(ws, {
     type: "context_update",
@@ -1285,6 +1442,11 @@ wss.on("connection", (ws: WebSocket, req: http.IncomingMessage) => {
     }
 
     const msgType = payload.type || "user_message";
+
+    if (msgType === "set_announce_key_switches") {
+      announceKeySwitches = Boolean(payload.enabled);
+      return;
+    }
 
     if (msgType === "set_workspace_token") {
       wsWorkspaceToken = typeof payload.token === "string" && payload.token.trim() ? payload.token.trim() : null;
@@ -1307,6 +1469,7 @@ wss.on("connection", (ws: WebSocket, req: http.IncomingMessage) => {
           payload.permissionState === "granted" || payload.permissionState === "denied" || payload.permissionState === "prompt"
             ? payload.permissionState
             : undefined,
+        geoError: typeof payload.geoError === "string" ? payload.geoError : null,
         clientIp,
       });
       manager.sendJson(ws, {
@@ -1322,10 +1485,10 @@ wss.on("connection", (ws: WebSocket, req: http.IncomingMessage) => {
       const rl = wsMessageLimiter.consume(wsKey);
       if (!rl.allowed) {
         manager.sendJson(ws, {
-          type: "response",
-          text: `Rate limit reached briefly, Sir. Please wait ${rl.retryAfterSec} seconds.`,
-          sentiment: "neutral",
-          action: "rate_limited",
+          type: "system_notice",
+          kind: "rate_limit",
+          severity: "warn",
+          text: `Rate limit reached briefly. Please wait ${rl.retryAfterSec} seconds.`,
         });
         return;
       }
@@ -1338,7 +1501,7 @@ wss.on("connection", (ws: WebSocket, req: http.IncomingMessage) => {
       const langVal = payload.language;
       const language = langVal !== undefined ? normalizeLanguagePreference(langVal) : null;
       const isMobile = typeof payload.is_mobile === "boolean" ? payload.is_mobile : uaMobile;
-      void processUserMessage(ws, userText, requestId, language, imageBase64, activeAbort.signal, isMobile, wsWorkspaceToken);
+      void processUserMessage(ws, userText, requestId, language, imageBase64, activeAbort.signal, isMobile, wsWorkspaceToken, announceKeySwitches);
     } else if (msgType === "start_call") {
       const callType = payload.call_type || "video";
       const announcement =
@@ -1548,6 +1711,7 @@ process.on("uncaughtException", (err) => {
 
 const shutdown = async () => {
   logger.info("server", "Shutting down gracefully...");
+  await jarvisAI.flushLearnBatch().catch(() => 0);
   await db.close();
   httpServer.close(() => process.exit(0));
 };

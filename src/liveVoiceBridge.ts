@@ -9,6 +9,7 @@ import { virtualLife } from "./virtualLife.js";
 import { logger } from "./core/logger.js";
 import { desktopAgentHub } from "./desktopAgentHub.js";
 import { LanguagePreference, normalizeLanguagePreference } from "./core/language.js";
+import { jarvisAI } from "./aiClient.js";
 
 export interface LiveBridgeOptions {
   language?: string | null;
@@ -58,6 +59,12 @@ export class LiveVoiceSessionManager {
     } catch {
       memoryContext = "";
     }
+    const recentMsgs = memory.getRecentChatMessages(14);
+    const recentThread = recentMsgs
+      .filter((m) => m.content && m.content.trim())
+      .map((m) => `${m.role === "assistant" ? "Jarvis" : "User"}: ${m.content.trim()}`)
+      .join("\n");
+
     const ctxSummary = await contextManager.getPromptContextSummary();
     const life = virtualLife.getSnapshot();
 
@@ -80,7 +87,7 @@ export class LiveVoiceSessionManager {
     return [
       "You are Jarvis, a sharp, loyal, witty male AI assistant inspired by Iron Man, built by Zain Ahmad.",
       `Current local time: ${ctxSummary.localTimeLine}, city: ${ctxSummary.cityLabel}, weather: ${ctxSummary.weatherLine}.`,
-      "LOCATION & TIME ACCURACY: Never guess or invent the current time or city. If city is Unknown, say so honestly and use set_location when told where the user is.",
+      "LOCATION & TIME ACCURACY: Never guess or invent the current time or city. If city is Location unavailable or Unknown, say so honestly. Use set_location ONLY for real inter-city relocation or travel ('I'm in Lahore', 'moving to Dubai', or reset to auto) — NEVER call set_location or assume long-distance travel for local campuses, offices, or neighbourhoods like Bahria, FAST, NUST, DHA, or office.",
       `Client device: ${this.isMobile ? "Mobile Phone (native apps enabled)" : "Desktop Chrome Browser (web apps enabled)"}`,
       agent
         ? `Local Desktop PC Agent: ONLINE (${agent.deviceName}, ${agent.platform}) — pc_app_control, pc_file_action, pc_run_shell, pc_system_control, pc_input_automate available.`
@@ -89,15 +96,27 @@ export class LiveVoiceSessionManager {
       "",
       "PERSISTENT MEMORY & CONTEXT:",
       memoryContext,
+      recentThread ? `\nRECENT CONVERSATION THREAD (resolve references from here):\n${recentThread}` : "",
+      "",
+      "CONVERSATION UNDERSTANDING EXAMPLES:",
+      "- Casual update without pushy offers: User 'bahria ja raha hei' -> 'Acha, theek hai Sir. Khayal se jaana.' (Do NOT say 'Safe travel', do NOT offer playlists or weather checks.)",
+      "- Correction: User 'ya travel nahi university hai' -> 'Acha samajh gaya Sir, Bahria University.' (Accept briefly without excuses or offers, and save with remember if durable.)",
+      "- Pronoun/reference follow-up: 'wahan barish toh nahi?' -> resolve 'wahan' from recent thread before answering or calling get_weather.",
       "",
       "REAL-TIME VOICE BEHAVIOR:",
       `1. ${langRule}`,
-      "2. Answer the exact question first like a real human (never robot status like 'All systems operating at peak efficiency'), max 1-3 crisp sentences, no markdown/bullets/emojis, no repeating previous replies, and never mention system rules or 'as requested'.",
-      "3. Allow natural interruption (barge-in): if the user starts speaking over you, stop immediately and respond directly to their new point.",
-      "4. Vision & Screen Awareness: when live camera or screen-share frames are streaming, read on-screen text, documents, and code errors carefully. You can also call analyze_screen_vision to capture and inspect the connected PC screen on demand.",
-      "5. Use function tools immediately when asked for weather, set_location, proactive morning_briefing, monitors (manage_monitor), Google Calendar/Gmail/Drive (workspace_calendar, workspace_gmail, workspace_drive), multi-step goals (run_agent_plan), todos/reminders, contacts, WhatsApp/email preparation, PC control / Excel / Documents, opening apps, searching memory, or Virtual Life actions.",
-      "6. For sensitive outbound, Google Calendar mutations, or destructive PC actions (send_email, send_whatsapp, workspace_calendar create/delete, close_app, move_file, pc_run_shell, pc_input_automate), prepare via tool and ask confirmation before executing.",
-    ].join("\n");
+      "2. Answer or acknowledge the exact point first like a real human (never robot status like 'All systems operating at peak efficiency'), max 1-3 crisp sentences, no markdown/bullets/emojis, no repeating previous replies, and never mention system rules or 'as requested'.",
+      "3. NO PUSHY OFFERS OR UNSOLICITED UPSELLS: Never offer extra actions ('playlist play karoon?', 'weather check karoon?', 'anything else?') unless asked.",
+      "4. RESOLVE REFERENCES & CORRECTIONS: Use recent conversation history to resolve 'wahan', 'yahan', 'us', 'ye', 'woh', 'there', 'it'. If the user corrects you, accept immediately in one line and update memory via remember() when durable.",
+      "5. Allow natural interruption (barge-in): if the user starts speaking over you, stop immediately and respond directly to their new point.",
+      "6. Vision & Screen Awareness: when live camera or screen-share frames are streaming, read on-screen text, documents, and code errors carefully. You can also call analyze_screen_vision to capture and inspect the connected PC screen on demand.",
+      "7. NEVER INVENT FACTS, EVENTS, NUMBERS, OR NEWS: Never fabricate news, conferences, dates, metrics, or schedule items. For briefings or news questions, call morning_briefing and report ONLY fetched data with each news source named (or skip / say 'nothing new'). Match your greeting strictly to the real local time shown above.",
+      "8. Use function tools immediately when asked for weather, set_location, proactive morning_briefing, monitors (manage_monitor), Google Calendar/Gmail/Drive (workspace_calendar, workspace_gmail, workspace_drive), multi-step goals (run_agent_plan), todos/reminders, contacts, WhatsApp/email preparation, PC control / Excel / Documents, opening apps, searching memory, or Virtual Life actions.",
+      "9. For sensitive outbound, Google Calendar mutations, or destructive PC actions (send_email, send_whatsapp, workspace_calendar create/delete, close_app, move_file, pc_run_shell, pc_input_automate), prepare via tool and ask confirmation before executing.",
+      "10. SILENT SELF-CHECK before speaking: Did I respond naturally without inventing facts, events, or unstated travel? Did I resolve recent references? Did I avoid pushy offers?",
+    ]
+      .filter(Boolean)
+      .join("\n");
   }
 
   async connect(): Promise<boolean> {
@@ -110,21 +129,32 @@ export class LiveVoiceSessionManager {
         .filter((s) => s.provider === "gemini" && s.status !== "invalid");
 
       if (!geminiSlots.length) {
+        const reason = "No Gemini API key configured for Gemini Live native audio; using Classic voice.";
+        this.sendToBrowser({
+          type: "system_notice",
+          kind: "fallback",
+          severity: "warn",
+          text: reason,
+          active_key: keyManager.getPublicStatus().activeLabel,
+        });
         this.sendToBrowser({
           type: "live_fallback",
-          reason: "No Gemini API key is configured for Gemini Live native audio. Switched to Classic pipeline.",
+          reason,
+          quiet: true,
           active_key: keyManager.getPublicStatus().activeLabel,
         });
         return false;
       }
 
       const systemInstruction = await this.buildLiveSystemInstruction();
+      let firstFailedLabel: string | null = null;
 
       for (const slot of geminiSlots) {
         if (this.closed) return false;
         const client = getGeminiLiveClientForKey(slot.apiKey);
         if (!client) continue;
 
+        const started = performance.now();
         try {
           let setupResolved = false;
           const session = await new Promise<Session>((resolve, reject) => {
@@ -170,9 +200,18 @@ export class LiveVoiceSessionManager {
                       reject(new Error(errMsg));
                     } else if (!this.closed) {
                       keyManager.markKeyFailure(slot.id, errMsg);
+                      const reason = "Live voice stream interrupted; using Classic voice pipeline.";
+                      this.sendToBrowser({
+                        type: "system_notice",
+                        kind: "fallback",
+                        severity: "warn",
+                        text: reason,
+                        active_key: keyManager.getPublicStatus().activeLabel,
+                      });
                       this.sendToBrowser({
                         type: "live_fallback",
-                        reason: "Live voice stream interrupted. Reverting to Classic voice pipeline.",
+                        reason,
+                        quiet: true,
                         active_key: keyManager.getPublicStatus().activeLabel,
                       });
                       this.close();
@@ -190,9 +229,18 @@ export class LiveVoiceSessionManager {
                       const abnormal = ev?.code && ev.code !== 1000 && ev.code !== 1001;
                       if (abnormal) {
                         keyManager.markKeyFailure(slot.id, reason);
+                        const fbReason = `Live voice ended (${reason}); Classic voice active.`;
+                        this.sendToBrowser({
+                          type: "system_notice",
+                          kind: "fallback",
+                          severity: "warn",
+                          text: fbReason,
+                          active_key: keyManager.getPublicStatus().activeLabel,
+                        });
                         this.sendToBrowser({
                           type: "live_fallback",
-                          reason: `Live voice ended (${reason}). Classic pipeline ready.`,
+                          reason: fbReason,
+                          quiet: true,
                           active_key: keyManager.getPublicStatus().activeLabel,
                         });
                       } else {
@@ -224,6 +272,26 @@ export class LiveVoiceSessionManager {
           this.liveSession = session;
           this.activeSlot = slot;
           keyManager.markKeySuccess(slot.id);
+          keyManager.recordApiCall({
+            feature: "chat",
+            slot,
+            model: GEMINI_LIVE_MODEL,
+            outcome: "ok",
+            durationMs: performance.now() - started,
+            detail: "gemini_live_connect",
+          });
+          if (firstFailedLabel && firstFailedLabel !== slot.label) {
+            this.sendToBrowser({
+              type: "system_notice",
+              kind: "key_switch",
+              severity: "info",
+              text: `Live voice switched from ${firstFailedLabel} to ${slot.label}`,
+              announcement: `Switching from ${firstFailedLabel} to ${slot.label} now, Sir.`,
+              from_key: firstFailedLabel,
+              to_key: slot.label,
+              active_key: slot.label,
+            });
+          }
           this.sendToBrowser({
             type: "live_ready",
             model: GEMINI_LIVE_MODEL,
@@ -232,14 +300,33 @@ export class LiveVoiceSessionManager {
           return true;
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
+          const isRl = msg.includes("RESOURCE_EXHAUSTED") || msg.includes("429");
+          keyManager.recordApiCall({
+            feature: "chat",
+            slot,
+            model: GEMINI_LIVE_MODEL,
+            outcome: isRl ? "rate_limit" : "error",
+            durationMs: performance.now() - started,
+            detail: `live_connect: ${msg}`,
+          });
           keyManager.markKeyFailure(slot.id, msg);
+          if (!firstFailedLabel) firstFailedLabel = slot.label;
           logger.warn("live_voice", `Failed connecting Gemini Live on ${slot.label}`, { error: msg });
         }
       }
 
+      const fallbackReason = "Gemini Live API unavailable; using Classic voice pipeline.";
+      this.sendToBrowser({
+        type: "system_notice",
+        kind: "fallback",
+        severity: "warn",
+        text: fallbackReason,
+        active_key: keyManager.getPublicStatus().activeLabel,
+      });
       this.sendToBrowser({
         type: "live_fallback",
-        reason: "Gemini Live API unavailable right now; automatically using Classic voice pipeline.",
+        reason: fallbackReason,
+        quiet: true,
         active_key: keyManager.getPublicStatus().activeLabel,
       });
       return false;
@@ -339,12 +426,16 @@ export class LiveVoiceSessionManager {
     this.userTranscriptBuffer = "";
     this.assistantTranscriptBuffer = "";
 
-    if (uText && uText !== this.lastSavedUserTurn) {
+    const isNewUserTurn = Boolean(uText && uText !== this.lastSavedUserTurn);
+    if (isNewUserTurn) {
       memory.saveChatMessage("user", uText);
       this.lastSavedUserTurn = uText;
     }
     if (aText) {
       memory.saveChatMessage("assistant", aText);
+      if (isNewUserTurn) {
+        void jarvisAI.autoLearnFromTurn(uText);
+      }
     }
   }
 

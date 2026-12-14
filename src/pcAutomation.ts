@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import ExcelJS from "exceljs";
 import { memory, getZonedParts, getActiveTimezone } from "./memory.js";
-import { contextManager } from "./core/contextManager.js";
+import { contextManager, isKnownLocationCity } from "./core/contextManager.js";
 import { desktopAgentHub } from "./desktopAgentHub.js";
 
 export interface ExcelColumnInput {
@@ -146,7 +146,7 @@ export async function createExcelWorkbook(input: CreateExcelInput): Promise<{
   }
 
   if (!headers.length && !rows.length) {
-    const locLabel = resolvedLoc.city && resolvedLoc.city !== "Unknown" ? `${resolvedLoc.city} ${z.tzAbbrev}` : z.tzAbbrev;
+    const locLabel = isKnownLocationCity(resolvedLoc.city) ? `${resolvedLoc.city} ${z.tzAbbrev}` : z.tzAbbrev;
     headers = ["Item", "Category", "Owner", `Due (${z.tzAbbrev})`, "Status", "Notes"];
     rows = [
       ["Daily Standup & System Check", "Operations", "Zain / Jarvis", `${z.shortDate} 09:00 AM`, "Active", "Generated automatically"],

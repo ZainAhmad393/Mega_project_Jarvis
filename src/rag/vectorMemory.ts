@@ -65,29 +65,53 @@ export async function generateEmbedding(
     return { vector: new Array<number>(EMBEDDING_DIM).fill(0), provider: "local" };
   }
 
-  const candidates = keyManager.getOrderedCandidates().filter((k) => k.provider === "gemini");
-  for (const slot of candidates.slice(0, 2)) {
-    const client = getGeminiClientForKey(slot.apiKey);
-    if (!client) continue;
-    for (const model of ["gemini-embedding-001", "text-embedding-004"]) {
-      try {
-        const res = await client.models.embedContent({
-          model,
-          contents: clean,
-          config: { outputDimensionality: EMBEDDING_DIM },
-        });
-        const values = res.embeddings?.[0]?.values;
-        if (Array.isArray(values) && values.length >= 64) {
-          const sized = values.slice(0, EMBEDDING_DIM);
-          while (sized.length < EMBEDDING_DIM) sized.push(0);
-          return { vector: normalizeVector(sized), provider: "gemini" };
+  // Free-tier quota protection: default to zero-cost local trigram embeddings (0 API calls).
+  // Set RAG_REMOTE_EMBEDDINGS=true only if using a dedicated background/paid key.
+  if (process.env.RAG_REMOTE_EMBEDDINGS === "true") {
+    const candidates = keyManager
+      .getBackgroundCandidates({ preferGroq: false, allowPrimaryFallback: false })
+      .filter((k) => k.provider === "gemini");
+    for (const slot of candidates.slice(0, 2)) {
+      const client = getGeminiClientForKey(slot.apiKey);
+      if (!client) continue;
+      for (const model of ["gemini-embedding-001", "text-embedding-004"]) {
+        const started = performance.now();
+        try {
+          const res = await client.models.embedContent({
+            model,
+            contents: clean,
+            config: { outputDimensionality: EMBEDDING_DIM },
+          });
+          const values = res.embeddings?.[0]?.values;
+          if (Array.isArray(values) && values.length >= 64) {
+            const sized = values.slice(0, EMBEDDING_DIM);
+            while (sized.length < EMBEDDING_DIM) sized.push(0);
+            keyManager.recordApiCall({
+              feature: "rag_embed",
+              slot,
+              model,
+              outcome: "ok",
+              durationMs: performance.now() - started,
+            });
+            return { vector: normalizeVector(sized), provider: "gemini" };
+          }
+        } catch (err) {
+          const es = String(err);
+          const isRl = es.includes("RESOURCE_EXHAUSTED") || es.includes("429");
+          keyManager.recordApiCall({
+            feature: "rag_embed",
+            slot,
+            model,
+            outcome: isRl ? "rate_limit" : "error",
+            durationMs: performance.now() - started,
+            detail: es,
+          });
         }
-      } catch {
-        // try next model or fall back cleanly
       }
     }
   }
 
+  keyManager.recordSkippedFeature("rag_embed", "local", "Zero-quota local trigram vector", "local-trigram-256d");
   return { vector: localEmbedText(clean), provider: "local" };
 }
 

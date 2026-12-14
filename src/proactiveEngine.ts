@@ -2,10 +2,11 @@ import crypto from "node:crypto";
 import { ThinkingLevel } from "@google/genai";
 import { memory, MonitorRuleRecord, parseStoredTimestamp } from "./memory.js";
 import { getActiveTimezone, getGreetingByHour, getZonedParts, toUtcIsoSeconds } from "./core/time.js";
-import { contextManager } from "./core/contextManager.js";
+import { contextManager, isKnownLocationCity } from "./core/contextManager.js";
 import { getWeather, formatDueReadable } from "./tools/helpers.js";
 import { workspaceService, getActiveWorkspaceToken } from "./workspaceService.js";
-import { getGeminiClient, GEMINI_LITE_MODEL } from "./geminiClient.js";
+import { getGeminiClientForKey, GEMINI_LITE_MODEL } from "./geminiClient.js";
+import { keyManager } from "./keyManager.js";
 import { logger } from "./core/logger.js";
 
 export interface ProactiveAlertEvent {
@@ -20,23 +21,92 @@ export interface ProactiveAlertEvent {
 
 type AlertListener = (alert: ProactiveAlertEvent) => void | Promise<void>;
 
-export async function fetchNewsHeadlines(topic: string = "world technology business", limit: number = 4): Promise<Array<{ title: string; link: string }>> {
+export interface GroundedHeadline {
+  title: string;
+  source: string;
+  link: string;
+  publishedAt?: string;
+}
+
+function decodeXmlEntities(input: string): string {
+  return String(input || "")
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+    .replace(/&amp;/g, "&")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;|&#x27;/gi, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+async function withBriefingTimeout<T>(promise: Promise<T>, timeoutMs: number, fallback: T): Promise<{ value: T; timedOut: boolean }> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
   try {
-    const q = encodeURIComponent(topic.trim() || "technology world");
+    const res = await Promise.race([
+      promise.then((value) => ({ value, timedOut: false })).catch(() => ({ value: fallback, timedOut: false })),
+      new Promise<{ value: T; timedOut: boolean }>((resolve) => {
+        timer = setTimeout(() => resolve({ value: fallback, timedOut: true }), timeoutMs);
+      }),
+    ]);
+    return res;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+export async function fetchNewsHeadlines(topic: string = "world technology business", limit: number = 4): Promise<GroundedHeadline[]> {
+  try {
+    const q = encodeURIComponent(topic.trim() || "world technology business");
     const rssUrl = `https://news.google.com/rss/search?q=${q}&hl=en-US&gl=US&ceid=US:en`;
-    const res = await fetch(rssUrl, { signal: AbortSignal.timeout(5000) });
+    const res = await fetch(rssUrl, { signal: AbortSignal.timeout(3000) });
     if (!res.ok) return [];
     const xml = await res.text();
-    const items: Array<{ title: string; link: string }> = [];
+    const items: GroundedHeadline[] = [];
     const itemRegex = /<item>([\s\S]*?)<\/item>/g;
+    const maxAgeMs = 72 * 3600_000;
+    const nowMs = Date.now();
     let match: RegExpExecArray | null;
+
     while ((match = itemRegex.exec(xml)) !== null && items.length < limit) {
       const block = match[1];
-      const titleMatch = block.match(/<title>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/title>/);
+      const titleMatch = block.match(/<title>([\s\S]*?)<\/title>/);
+      const sourceMatch = block.match(/<source(?:\s+[^>]*)?>([\s\S]*?)<\/source>/i);
       const linkMatch = block.match(/<link>([\s\S]*?)<\/link>/);
-      const title = (titleMatch?.[1] || "").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;/g, "'").trim();
-      const link = (linkMatch?.[1] || "").trim();
-      if (title) items.push({ title, link });
+      const pubDateMatch = block.match(/<pubDate>([\s\S]*?)<\/pubDate>/);
+
+      const rawTitle = decodeXmlEntities(titleMatch?.[1] || "");
+      let source = decodeXmlEntities(sourceMatch?.[1] || "");
+      const link = decodeXmlEntities(linkMatch?.[1] || "");
+      const pubDateStr = decodeXmlEntities(pubDateMatch?.[1] || "");
+
+      if (pubDateStr) {
+        const pubMs = Date.parse(pubDateStr);
+        if (Number.isFinite(pubMs) && nowMs - pubMs > maxAgeMs) {
+          continue;
+        }
+      }
+
+      let title = rawTitle;
+      const dashIdx = rawTitle.lastIndexOf(" - ");
+      if (dashIdx > 8) {
+        const candidateTitle = rawTitle.slice(0, dashIdx).trim();
+        const candidateSource = rawTitle.slice(dashIdx + 3).trim();
+        if (!source && candidateSource) source = candidateSource;
+        if (source && candidateSource.toLowerCase() === source.toLowerCase()) {
+          title = candidateTitle;
+        }
+      }
+
+      if (title && source) {
+        items.push({
+          title,
+          source,
+          link,
+          ...(pubDateStr ? { publishedAt: pubDateStr } : {}),
+        });
+      }
     }
     return items;
   } catch {
@@ -71,65 +141,95 @@ export class ProactiveEngine {
     newsTopic?: string;
     workspaceToken?: string | null;
   } = {}): Promise<Record<string, any>> {
+    const SECTION_TIMEOUT_MS = 3000;
     const loc = contextManager.getResolvedLocation();
     const z = getZonedParts(loc.timezone);
     const greeting = getGreetingByHour(z.hour);
-    const cityText = (opts.city || "").trim() || (loc.city !== "Unknown" ? loc.city : "");
+    const cityText = (opts.city || "").trim() || (isKnownLocationCity(loc.city) ? loc.city : "");
     const nowStr = cityText
       ? `${z.weekday}, ${z.localTime} ${z.tzAbbrev} in ${cityText}`
       : `${z.weekday}, ${z.localTime} ${z.tzAbbrev}`;
-    const newsTopic =
-      opts.newsTopic ||
-      (loc.country ? `${loc.country} technology global markets` : "world technology business");
+    const newsTopic = (opts.newsTopic || "").trim() || "world technology business";
+    const token = getActiveWorkspaceToken(opts.workspaceToken);
 
-    const [wx, headlines] = await Promise.all([
-      getWeather(opts.city || ""),
-      fetchNewsHeadlines(newsTopic, 3),
+    const [wxRes, todosRes, newsRes, calWrapped] = await Promise.all([
+      withBriefingTimeout(getWeather(opts.city || ""), SECTION_TIMEOUT_MS, { status: "timeout", message: "" }),
+      withBriefingTimeout(Promise.resolve().then(() => memory.getTodos("pending")), SECTION_TIMEOUT_MS, []),
+      withBriefingTimeout(fetchNewsHeadlines(newsTopic, 3), SECTION_TIMEOUT_MS, []),
+      token
+        ? withBriefingTimeout(
+            workspaceService.listCalendarEvents(token, { daysAhead: 2, maxResults: 5 }),
+            SECTION_TIMEOUT_MS,
+            { status: "timeout", count: 0, events: [] }
+          )
+        : Promise.resolve({ value: null as any, timedOut: false }),
     ]);
 
-    const token = getActiveWorkspaceToken(opts.workspaceToken);
-    const calRes = token ? await workspaceService.listCalendarEvents(token, { daysAhead: 2, maxResults: 5 }) : null;
-    const patterns = memory.analyzeUserPatterns();
-    const todos = memory.getTodos("pending");
+    const wx = wxRes.value;
+    const todos = Array.isArray(todosRes.value) ? todosRes.value : [];
+    const headlines = Array.isArray(newsRes.value) ? newsRes.value : [];
+    const calRes = calWrapped.value;
+
+    const weatherText =
+      wx?.status === "success" && wx.message
+        ? wx.message
+        : "";
 
     const tasksText = todos.length
       ? `You have ${todos.length} pending task${todos.length > 1 ? "s" : ""}: ${todos
           .slice(0, 4)
           .map((t, i) => `${i + 1}. ${t.task}${t.due_time ? ` (${formatDueReadable(t.due_time)})` : ""}`)
           .join(", ")}.`
-      : "Your local task list is clear.";
+      : "No pending tasks on your list.";
 
     const calText =
       calRes?.status === "success"
-        ? calRes.count > 0
+        ? calRes.count > 0 && Array.isArray(calRes.events) && calRes.events.length > 0
           ? `On Google Calendar: ${calRes.events
               .slice(0, 3)
-              .map((e: any) => e.summary)
+              .map((e: any) => (e.start ? `${e.summary} (${e.start})` : e.summary))
               .join(", ")}.`
-          : "Your Google Calendar has no upcoming events."
+          : "Nothing scheduled on your Google Calendar for the next two days."
         : "";
 
     const newsText = headlines.length
-      ? `Top headlines: ${headlines.map((h) => h.title.split(" - ")[0]).join("; ")}.`
-      : "";
+      ? `News updates: ${headlines.map((h) => `${h.title} (via ${h.source})`).join("; ")}.`
+      : "Nothing new in the fetched news feed right now.";
 
-    const insightText = patterns.suggestions.length
-      ? `Insight: ${patterns.suggestions[0].title}.`
-      : "";
-
-    const fullMsg = [`${greeting}, Sir. It is ${nowStr}.`, wx.message || "", tasksText, calText, newsText, insightText]
+    const fullMsg = [`${greeting}, Sir. It is ${nowStr}.`, weatherText, tasksText, calText, newsText]
       .filter(Boolean)
       .join(" ")
       .replace(/\s{2,}/g, " ")
       .trim();
 
+    const partial = wxRes.timedOut || todosRes.timedOut || newsRes.timedOut || calWrapped.timedOut;
+    keyManager.recordSkippedFeature(
+      "briefing",
+      "local",
+      `Compiled grounded briefing (${headlines.length} RSS news, ${todos.length} tasks${partial ? ", partial" : ""})`,
+      "rss+openmeteo"
+    );
+
     return {
       status: "success",
+      partial,
+      greeting,
+      local_time: nowStr,
+      timezone: loc.timezone,
       weather: wx,
       todos_count: todos.length,
+      tasks: todos.slice(0, 6).map((t) => ({ task: t.task, due_time: t.due_time || null })),
       calendar: calRes,
       headlines,
-      patterns,
+      news_sources: headlines.map((h) => h.source),
+      sections_fetched: {
+        weather: wx?.status === "success",
+        tasks: true,
+        calendar: calRes?.status === "success",
+        news: headlines.length > 0,
+      },
+      instruction:
+        "STRICT GROUNDING: Report ONLY the fetched weather, tasks, calendar events, and news headlines with their named sources returned here. NEVER invent facts, events, numbers, or additional news.",
       message: fullMsg,
     };
   }
@@ -167,11 +267,12 @@ export class ProactiveEngine {
               : `Checked ${mon.label}: HTTP ${res.status}, stable`;
       } else if (mon.kind === "news") {
         const items = await fetchNewsHeadlines(mon.target, 3);
-        const topTitle = items[0]?.title || "";
+        const topItem = items[0];
+        const topTitle = topItem ? `${topItem.title} (via ${topItem.source})` : "";
         currentValue = topTitle.slice(0, 120);
         changed = Boolean(topTitle && mon.last_value && mon.last_value !== currentValue);
         triggeredAlert = changed || Boolean(topTitle && !mon.last_value);
-        digest = topTitle ? `Latest on ${mon.label}: ${topTitle}` : `No headlines found for ${mon.label}`;
+        digest = topTitle ? `Latest on ${mon.label}: ${topTitle}` : `Nothing new for ${mon.label}`;
       } else if (mon.kind === "weather") {
         const wx = await getWeather(mon.target);
         currentValue = `${wx.temperature_c ?? "?"}C:${wx.condition || ""}`;
@@ -287,16 +388,63 @@ export class ProactiveEngine {
   }
 
   async draftProactiveSuggestionForMessage(text: string): Promise<string | null> {
-    const ai = getGeminiClient();
-    if (!ai) return null;
+    const candidates = keyManager.getBackgroundCandidates({ preferGroq: true, allowPrimaryFallback: false });
+    const slot = candidates[0];
+    if (!slot) return null;
+    const started = performance.now();
     try {
+      if (slot.provider === "groq") {
+        const fastModel = (process.env.GROQ_FAST_MODEL || "llama-3.1-8b-instant").trim();
+        const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${slot.apiKey}`, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            model: fastModel,
+            messages: [{ role: "user", content: `In 1 brief sentence, suggest one useful next action for: ${text}` }],
+            temperature: 0.3,
+            max_tokens: 60,
+          }),
+          signal: AbortSignal.timeout(6000),
+        });
+        if (!res.ok) throw new Error(`Groq ${res.status}`);
+        const data = (await res.json()) as any;
+        keyManager.recordApiCall({
+          feature: "briefing",
+          slot,
+          model: fastModel,
+          outcome: "ok",
+          durationMs: performance.now() - started,
+          detail: "Proactive suggestion",
+        });
+        return String(data?.choices?.[0]?.message?.content || "").trim() || null;
+      }
+
+      const ai = getGeminiClientForKey(slot.apiKey);
+      if (!ai) return null;
       const resp = await ai.models.generateContent({
         model: GEMINI_LITE_MODEL,
         contents: `In 1 brief sentence, suggest one useful next action for: ${text}`,
         config: { thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL } },
       });
+      keyManager.recordApiCall({
+        feature: "briefing",
+        slot,
+        model: GEMINI_LITE_MODEL,
+        outcome: "ok",
+        durationMs: performance.now() - started,
+        detail: "Proactive suggestion",
+      });
       return (resp.text || "").trim() || null;
-    } catch {
+    } catch (err) {
+      const es = String(err);
+      keyManager.recordApiCall({
+        feature: "briefing",
+        slot,
+        model: slot.provider === "groq" ? (process.env.GROQ_FAST_MODEL || "llama-3.1-8b-instant") : GEMINI_LITE_MODEL,
+        outcome: es.includes("RESOURCE_EXHAUSTED") || es.includes("429") ? "rate_limit" : "error",
+        durationMs: performance.now() - started,
+        detail: es,
+      });
       return null;
     }
   }

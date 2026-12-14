@@ -3,7 +3,7 @@ import { keyManager } from "./keyManager.js";
 import { db } from "./db/database.js";
 import { memory, getZonedParts, toUtcIsoSeconds } from "./memory.js";
 import { getActiveTimezone } from "./core/time.js";
-import { contextManager } from "./core/contextManager.js";
+import { contextManager, isKnownLocationCity } from "./core/contextManager.js";
 
 export type VirtualRoom = "quarters" | "kitchen" | "lab" | "observatory";
 
@@ -218,8 +218,8 @@ class VirtualLifeEngine {
   } | null = null;
   private worldUpdates: WorldUpdate[] = [];
   private nextUpdateId = 1;
-  private lastAutoLearnAt = 0;
-  private lastSkillTrainAt = 0;
+  private lastAutoLearnAt = Date.now();
+  private lastSkillTrainAt = Date.now();
   private lastPhysiologyAt = Date.now();
   private lastObservedBlockId: string | null = null;
   private changeListeners = new Set<(snapshot: VirtualLifeSnapshot) => void>();
@@ -399,7 +399,7 @@ class VirtualLifeEngine {
     const filesCount = memory.listWorkspaceFiles().length;
     const level = Math.max(1, Math.floor(this.xp / 100) + 1);
     const cityDisplay =
-      loc.city !== "Unknown"
+      isKnownLocationCity(loc.city)
         ? loc.country
           ? `${loc.city}, ${loc.country}`
           : loc.city
@@ -695,28 +695,61 @@ class VirtualLifeEngine {
     this.focus = Math.min(100, this.focus + 10);
     this.xp += 25;
 
-    const candidates = keyManager.getOrderedCandidates();
-    const geminiSlot = candidates.find((c) => c.provider === "gemini");
-    const ai = geminiSlot ? getGeminiClientForKey(geminiSlot.apiKey) : getGeminiClient();
+    const bgCandidates = keyManager.getBackgroundCandidates({ preferGroq: true, allowPrimaryFallback: false });
+    const bgSlot = bgCandidates[0] || null;
 
-    if (ai) {
+    if (bgSlot) {
+      const pendingSummary = memory.getTodos("pending").slice(0, 4).map((t) => t.task).join(", ");
+      const prompt =
+        `Invent ONE practical new productivity, automation, Excel reporting, communication, or executive skill for Jarvis that is NOT in [${Array.from(existingNames).join(", ")}]. ` +
+        `${pendingSummary ? `User current tasks: ${pendingSummary}. ` : ""}` +
+        `Return STRICT JSON only: {"name":"snake_case_id","trigger_phrase":"short spoken trigger","instructions":"1-2 exact plain-text steps","category":"productivity|automation|communication|research|lifestyle"}`;
+
+      const started = performance.now();
+      const fastGroqModel = (process.env.GROQ_FAST_MODEL || "llama-3.1-8b-instant").trim();
       try {
-        const pendingSummary = memory.getTodos("pending").slice(0, 4).map((t) => t.task).join(", ");
-        const prompt =
-          `Invent ONE practical new productivity, automation, Excel reporting, communication, or executive skill for Jarvis that is NOT in [${Array.from(existingNames).join(", ")}]. ` +
-          `${pendingSummary ? `User current tasks: ${pendingSummary}. ` : ""}` +
-          `Return STRICT JSON only: {"name":"snake_case_id","trigger_phrase":"short spoken trigger","instructions":"1-2 exact plain-text steps","category":"productivity|automation|communication|research|lifestyle"}`;
+        let raw = "";
+        if (bgSlot.provider === "groq") {
+          const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+            method: "POST",
+            headers: { Authorization: `Bearer ${bgSlot.apiKey}`, "Content-Type": "application/json" },
+            body: JSON.stringify({
+              model: fastGroqModel,
+              messages: [{ role: "user", content: prompt }],
+              response_format: { type: "json_object" },
+              temperature: 0.4,
+              max_tokens: 200,
+            }),
+            signal: AbortSignal.timeout(8000),
+          });
+          if (!res.ok) throw new Error(`Groq skill ${res.status}`);
+          const data = (await res.json()) as any;
+          raw = String(data?.choices?.[0]?.message?.content || "");
+        } else {
+          const ai = getGeminiClientForKey(bgSlot.apiKey);
+          if (ai) {
+            const resp = await ai.models.generateContent({
+              model: GEMINI_LITE_MODEL,
+              contents: prompt,
+              config: { responseMimeType: "application/json" },
+            });
+            raw = resp.text || "";
+          }
+        }
 
-        const resp = await ai.models.generateContent({
-          model: GEMINI_LITE_MODEL,
-          contents: prompt,
-          config: { responseMimeType: "application/json" },
-        });
-        const match = (resp.text || "").match(/\{[\s\S]*\}/);
+        const match = raw.match(/\{[\s\S]*\}/);
         if (match) {
           const parsed = JSON.parse(match[0]);
           if (parsed?.name && parsed?.trigger_phrase && parsed?.instructions) {
-            if (geminiSlot) keyManager.markKeySuccess(geminiSlot.id);
+            keyManager.markKeySuccess(bgSlot.id);
+            keyManager.recordApiCall({
+              feature: "virtual_life",
+              slot: bgSlot,
+              model: bgSlot.provider === "groq" ? fastGroqModel : GEMINI_LITE_MODEL,
+              outcome: "ok",
+              durationMs: performance.now() - started,
+              detail: "autoLearnNewSkill",
+            });
             const saved = memory.learnSkill(
               String(parsed.name),
               String(parsed.trigger_phrase),
@@ -740,7 +773,16 @@ class VirtualLifeEngine {
           }
         }
       } catch (err) {
-        if (geminiSlot) keyManager.markKeyFailure(geminiSlot.id, String(err));
+        const es = String(err);
+        keyManager.recordApiCall({
+          feature: "virtual_life",
+          slot: bgSlot,
+          model: bgSlot.provider === "groq" ? fastGroqModel : GEMINI_LITE_MODEL,
+          outcome: es.includes("RESOURCE_EXHAUSTED") || es.includes("429") ? "rate_limit" : "error",
+          durationMs: performance.now() - started,
+          detail: es,
+        });
+        keyManager.markKeyFailure(bgSlot.id, es);
       }
     }
 
@@ -773,12 +815,15 @@ class VirtualLifeEngine {
 
   async learnFromRealWorld(
     isNewsSync: boolean,
-    customTopic?: string
+    customTopic?: string,
+    userInitiated: boolean = true
   ): Promise<{ message: string; snapshot: VirtualLifeSnapshot }> {
-    const candidates = keyManager.getOrderedCandidates();
+    const candidates = userInitiated
+      ? keyManager.getBackgroundCandidates({ preferGroq: !isNewsSync, allowPrimaryFallback: true })
+      : keyManager.getBackgroundCandidates({ preferGroq: true, allowPrimaryFallback: false });
     const geminiSlot = candidates.find((c) => c.provider === "gemini");
     const groqSlot = candidates.find((c) => c.provider === "groq");
-    const ai = geminiSlot ? getGeminiClientForKey(geminiSlot.apiKey) : getGeminiClient();
+    const ai = geminiSlot ? getGeminiClientForKey(geminiSlot.apiKey) : null;
     this.curiosity = Math.min(100, this.curiosity + 12);
     this.focus = Math.min(100, this.focus + 8);
     this.energy = Math.max(15, this.energy - 3);
@@ -795,26 +840,29 @@ class VirtualLifeEngine {
         expiresAt: Date.now() + 10 * 60_000,
       };
       return {
-        message: "Add a Gemini or Groq key in Settings > Secrets to sync live real-world updates.",
+        message: "Add a Groq or secondary Gemini key in Settings > Secrets to sync live real-world updates without using chat quota.",
         snapshot: this.getSnapshot(),
       };
     }
 
     const prompt = isNewsSync
-      ? "Give a concise 2-sentence summary of the most notable real-world technology, AI, and global science developments right now. Keep it factual, clear, and plain text without markdown."
+      ? "Using Google Search grounding ONLY, give a concise 2-sentence summary of verifiable technology or global science news headlines from today with the publisher source named. Never invent events, conferences, or numbers; if nothing verifiable is found, reply 'Nothing new right now.'"
       : customTopic
-        ? `Research '${customTopic}' using live information and summarize one fascinating, practical insight you just learned in 2 concise plain-text sentences (no markdown).`
-        : "Pick one fascinating real-world science, space, AI, or world-affairs insight from current events and summarize what you learned in 2 concise plain-text sentences (no markdown).";
+        ? `Research '${customTopic}' using live information and summarize one verifiable, practical insight in 2 concise plain-text sentences (no markdown, no invented numbers/events).`
+        : "Summarize one verifiable, well-established science or technology concept in 2 concise plain-text sentences without inventing fake breaking news or statistics.";
 
     const groqKey = groqSlot?.apiKey || keyManager.getActiveGroqKey();
-    if (ai) {
+    const useGeminiFirst = Boolean(ai && geminiSlot && (!groqKey || (userInitiated && (isNewsSync || customTopic))));
+    if (useGeminiFirst && ai && geminiSlot) {
+      const modelUsed = customTopic && userInitiated ? GEMINI_TEXT_MODEL : GEMINI_LITE_MODEL;
+      const started = performance.now();
       try {
         const response = await ai.models.generateContent({
-          model: GEMINI_TEXT_MODEL,
+          model: modelUsed,
           contents: prompt,
           config: {
             systemInstruction:
-              "You are Jarvis exploring the real world to learn and stay updated. Output plain text only, no asterisks or markdown.",
+              "You are Jarvis exploring the real world to learn and stay updated. Never invent facts, events, dates, numbers, or news. Output plain text only, no asterisks or markdown.",
             tools: [{ googleSearch: {} }],
           },
         });
@@ -823,8 +871,16 @@ class VirtualLifeEngine {
         const chunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
         const firstWeb = chunks.find((c: any) => c?.web?.uri)?.web;
 
-        if (summary) {
-          if (geminiSlot) keyManager.markKeySuccess(geminiSlot.id);
+        if (summary && (firstWeb?.uri || !isNewsSync)) {
+          keyManager.markKeySuccess(geminiSlot.id);
+          keyManager.recordApiCall({
+            feature: "virtual_life",
+            slot: geminiSlot,
+            model: modelUsed,
+            outcome: "ok",
+            durationMs: performance.now() - started,
+            detail: isNewsSync ? "News sync" : "World topic",
+          });
           const zNow = getZonedParts(getActiveTimezone());
           const label = isNewsSync ? "World News Sync" : customTopic || "Real-World Discovery";
           this.worldUpdates.unshift({
@@ -852,26 +908,66 @@ class VirtualLifeEngine {
           return { message: summary, snapshot: this.getSnapshot() };
         }
       } catch (err) {
-        if (geminiSlot) keyManager.markKeyFailure(geminiSlot.id, String(err));
-        if (!groqKey) memory.logIssue("virtual_life_error", "gemini_search", String(err));
+        const es = String(err);
+        keyManager.recordApiCall({
+          feature: "virtual_life",
+          slot: geminiSlot,
+          model: modelUsed,
+          outcome: es.includes("RESOURCE_EXHAUSTED") || es.includes("429") ? "rate_limit" : "error",
+          durationMs: performance.now() - started,
+          detail: es,
+        });
+        keyManager.markKeyFailure(geminiSlot.id, es);
+        if (!groqKey) memory.logIssue("virtual_life_error", "gemini_search", es);
       }
     }
 
     if (groqKey) {
+      let rssHeadlines: Array<{ title: string; source: string; link: string }> = [];
+      if (isNewsSync || customTopic) {
+        try {
+          const { fetchNewsHeadlines } = await import("./proactiveEngine.js");
+          rssHeadlines = await fetchNewsHeadlines(customTopic || "world technology science AI", 3);
+        } catch {
+          rssHeadlines = [];
+        }
+      }
+
+      if (isNewsSync && rssHeadlines.length === 0) {
+        keyManager.recordSkippedFeature(
+          "virtual_life",
+          "skipped",
+          "Skipped ungrounded news sync (no RSS items returned)",
+          "rss"
+        );
+        return { message: "Nothing new in the fetched news feed right now.", snapshot: this.getSnapshot() };
+      }
+
+      const groqModel = (process.env.GROQ_MODEL || "llama-3.3-70b-versatile").trim();
+      const groqUserPrompt = rssHeadlines.length
+        ? `Summarize ONLY these real fetched RSS headlines in 2 short plain-text sentences, explicitly naming the source(s) in parentheses. NEVER invent extra facts, events, or numbers:\n${rssHeadlines
+            .map((h) => `- ${h.title} (via ${h.source})`)
+            .join("\n")}`
+        : `Share one verifiable, timeless fundamental science or computer-engineering concept${
+            customTopic ? ` related to "${customTopic}"` : ""
+          } in 2 concise plain-text sentences. Do NOT mention today's news, fake conferences, or invented statistics.`;
+
+      const started = performance.now();
       try {
         const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
           method: "POST",
           headers: { Authorization: `Bearer ${groqKey}`, "Content-Type": "application/json" },
           body: JSON.stringify({
-            model: (process.env.GROQ_MODEL || "llama-3.3-70b-versatile").trim(),
+            model: groqModel,
             messages: [
               {
                 role: "system",
-                content: "You are Jarvis exploring knowledge and sharing concise 2-sentence plain-text insights without markdown.",
+                content:
+                  "You are Jarvis exploring knowledge. Never invent news, dates, events, or numbers. Output concise 2-sentence plain text without markdown.",
               },
-              { role: "user", content: prompt },
+              { role: "user", content: groqUserPrompt },
             ],
-            temperature: 0.4,
+            temperature: 0.3,
             max_tokens: 220,
           }),
         });
@@ -879,12 +975,24 @@ class VirtualLifeEngine {
           const data = (await res.json()) as any;
           const summary = String(data?.choices?.[0]?.message?.content || "").replace(/[*_`#]/g, "").trim();
           if (summary) {
+            keyManager.recordApiCall({
+              feature: "virtual_life",
+              slot: groqSlot,
+              provider: "groq",
+              model: groqModel,
+              outcome: "ok",
+              durationMs: performance.now() - started,
+              detail: rssHeadlines.length ? "RSS-grounded Groq news sync" : "Concept study (Groq)",
+            });
             const zNow = getZonedParts(getActiveTimezone());
-            const label = isNewsSync ? "World Study (Groq)" : customTopic || "Knowledge Discovery";
+            const label = rssHeadlines.length ? "World News Sync (RSS)" : customTopic || "Knowledge Study";
+            const topSource = rssHeadlines[0];
             this.worldUpdates.unshift({
               id: this.nextUpdateId++,
               topic: label,
               summary,
+              sourceUrl: topSource?.link,
+              sourceTitle: topSource?.source,
               createdAt: `${zNow.localTime} ${zNow.tzAbbrev}`,
             });
             this.worldUpdates = this.worldUpdates.slice(0, 12);
@@ -899,13 +1007,23 @@ class VirtualLifeEngine {
             };
             return { message: summary, snapshot: this.getSnapshot() };
           }
+        } else {
+          keyManager.recordApiCall({
+            feature: "virtual_life",
+            slot: groqSlot,
+            provider: "groq",
+            model: groqModel,
+            outcome: res.status === 429 ? "rate_limit" : "error",
+            durationMs: performance.now() - started,
+            detail: `HTTP ${res.status}`,
+          });
         }
       } catch (err) {
         memory.logIssue("virtual_life_error", "groq_learn", String(err));
       }
     }
 
-    return { message: "Could not fetch a live update right now.", snapshot: this.getSnapshot() };
+    return { message: "Nothing new fetched right now.", snapshot: this.getSnapshot() };
   }
 
   async maybeAutonomousTick(): Promise<void> {
@@ -915,8 +1033,10 @@ class VirtualLifeEngine {
     const now = Date.now();
     const z = getZonedParts(getActiveTimezone());
     const block = this.getCurrentBlock(z.hourFloat);
+    const hasDedicatedBg = keyManager.getBackgroundCandidates({ preferGroq: true, allowPrimaryFallback: false }).length > 0;
+    if (!hasDedicatedBg) return;
 
-    // Autonomous skill acquisition every 45 mins during active daytime/evening hours
+    // Autonomous skill acquisition every 45 mins during active daytime/evening hours (uses Groq/BG key only)
     if (block.id !== "sleep" && now - this.lastSkillTrainAt > 45 * 60_000 && memory.getSkills().length < 10) {
       this.lastSkillTrainAt = now;
       await this.autoLearnNewSkill();
@@ -924,10 +1044,10 @@ class VirtualLifeEngine {
       return;
     }
 
-    // Gentle autonomous world discovery every 30 minutes when awake & Gemini key exists
-    if (block.id !== "sleep" && now - this.lastAutoLearnAt >= 30 * 60_000 && getGeminiClient()) {
+    // Gentle autonomous world discovery every 30 minutes when awake & non-primary BG key exists
+    if (block.id !== "sleep" && now - this.lastAutoLearnAt >= 30 * 60_000) {
       this.lastAutoLearnAt = now;
-      await this.learnFromRealWorld(true);
+      await this.learnFromRealWorld(true, undefined, false);
       this.emitChange();
     }
   }

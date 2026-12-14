@@ -102,12 +102,10 @@ export function getTimeZoneAbbrev(timeZone: string = getActiveTimezone(), dateIn
       timeZoneName: "short",
     }).formatToParts(dateInput);
     const tzName = parts.find((p) => p.type === "timeZoneName")?.value?.trim();
-    if (tzName && !/^GMT[+-]/.test(tzName)) {
+    if (tzName && !/^GMT(?:[+-]|$)/i.test(tzName)) {
       return tzName;
     }
-    if (safeTz === "Asia/Karachi") return "PKT";
-    if (safeTz === "Asia/Dubai") return "GST";
-    return tzName || formatUtcOffset(getUtcOffsetMinutes(safeTz, dateInput));
+    return formatUtcOffset(getUtcOffsetMinutes(safeTz, dateInput));
   } catch {
     return "UTC";
   }

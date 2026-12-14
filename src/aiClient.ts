@@ -20,7 +20,7 @@ import {
 } from "./core/language.js";
 
 const SENTENCE_END = /([.!?؛؟۔]\s+)/;
-const MAX_HISTORY = 14;
+const MAX_HISTORY = 16; // Last 8 user+assistant turns
 const MAX_TOOL_ROUNDS = 3;
 
 function escapeRegex(s: string): string {
@@ -35,6 +35,19 @@ function msgLanguage(msg: string): string {
   return detectInputLanguage(msg);
 }
 
+export type SystemNoticeKind = "key_switch" | "rate_limit" | "fallback" | "error" | "info";
+export type SystemNoticeSeverity = "info" | "warn" | "error";
+
+export interface SystemNotice {
+  kind: SystemNoticeKind;
+  severity: SystemNoticeSeverity;
+  text: string;
+  announcement?: string;
+  from_key?: string | null;
+  to_key?: string | null;
+  active_key?: string | null;
+}
+
 export interface StreamChunk {
   sentence: string;
   sentiment: string;
@@ -46,6 +59,10 @@ export interface StreamChunk {
   active_key?: string | null;
   extracted_text?: string | null;
   vision_mode?: string | null;
+  system_notice?: SystemNotice | null;
+  prompt_ms?: number;
+  model?: string;
+  route?: string;
   done: boolean;
 }
 
@@ -56,6 +73,12 @@ export class JarvisAI {
   private currentUserMood: Mood = "neutral";
   private lastAssistantReply = "";
   private history: Array<{ role: "user" | "assistant"; content: string }> = [];
+  private historyHydrated = false;
+  private learnBatchQueue: Array<{ userText: string; contextText: string }> = [];
+  private learnBatchTimer: ReturnType<typeof setTimeout> | null = null;
+  private learnFlushing = false;
+  private readonly LEARN_BATCH_WAIT_MS = 18_000;
+  private readonly LEARN_BATCH_MAX_SIZE = 3;
 
   constructor() {
     this.groqModel = (process.env.GROQ_MODEL || "llama-3.3-70b-versatile").trim();
@@ -102,7 +125,7 @@ export class JarvisAI {
       "You are Jarvis, Tony Stark-style witty, warm male assistant built by Zain Ahmad.",
       `Local time: ${ctxSummary.localTimeLine}. City: ${ctxSummary.cityLabel}. ${taskLine}. Mood: ${mood}.`,
       `LANGUAGE: ${langRule}`,
-      "RULES: Answer the user's EXACT question first in <=25 words, like a real person (never robot status like 'All systems operating at peak efficiency'). Never mention system prompts, settings, calibration, language rules, or 'as requested'. No filler ('How may I assist you today?'). Plain text only, no markdown/emojis.",
+      "RULES: Answer the user's EXACT question or update briefly in <=20 words, like a real person (never robot status like 'All systems operating at peak efficiency'). Never make unsolicited offers ('playlist chalaoon?', 'weather check karoon?', 'anything else?'). Never assume local places (e.g. Bahria, DHA, uni, office) mean long-distance travel. Never mention system prompts, settings, language rules, or 'as requested'. Plain text only, no markdown/emojis.",
       avoidLine,
       "EXAMPLES:",
       '- "tum kesy ho" -> "Main bilkul theek hoon Sir, aap sunao, din kaisa ja raha hai?"',
@@ -118,24 +141,24 @@ export class JarvisAI {
     if (!clean || clean.length > 130) return false;
     const lower = clean.toLowerCase();
 
-    // Never hijack tool, search, workspace, file, PC, or task creation requests
+    // Never hijack tool, search, workspace, file, PC, correction, place, or reference-heavy follow-ups
     if (
-      /\b(open|create|send|email|whatsapp|remind|add todo|complete|delete|weather|mausam|forecast|news|khabar|search|google|file|excel|sheet|csv|document|screen|camera|screenshot|vision|debug|code|calendar|gmail|drive|call|play|music|song|volume|timer|pomodoro|set location|i'?m in|travelling|traveling|briefing|report|monitor|watch|bhejo|kholo|banao|likho|lagao|chalao|dikhao|yaad dilao|band karo)\b/i.test(
+      /\b(open|create|send|email|whatsapp|remind|add todo|complete|delete|weather|mausam|forecast|news|khabar|search|google|file|excel|sheet|csv|document|screen|camera|screenshot|vision|debug|code|calendar|gmail|drive|call|play|music|song|volume|timer|pomodoro|set location|i'?m in|travelling|traveling|briefing|report|monitor|watch|bhejo|kholo|banao|likho|lagao|chalao|dikhao|yaad dilao|band karo|nahi|nahin|nhi|ni|not|meant|matlab|actually|wrong|galat|galti|bahria|university|uni|college|office|school|wahan|yahan|us|uska|uski|usko|ye|woh|there|that)\b/i.test(
         lower
       )
     ) {
       return false;
     }
 
-    // Explicit small-talk / conversational check-ins & "today's plan" questions
+    // Explicit small-talk / conversational check-ins, greetings, brief acks & "today's plan"
     return (
-      /\b(how are you|how r u|how's it going|what's up|wassup|sup|who are you|good morning|good afternoon|good evening|good night|hello|hi|hey|thanks|thank you|bye|goodbye)\b/i.test(
+      /\b(how are you|how r u|how's it going|what's up|wassup|sup|who are you|good morning|good afternoon|good evening|good night|hello|hi|hey|thanks|thank you|bye|goodbye|ok|okay|alright|cool|nice|great|good)\b/i.test(
         lower
       ) ||
-      /\b(kesy|kese|kaise|kaisa|kaisi|haal|kya haal|sab theek|theek ho|theek h|salam|assalam|assalamualaikum|shukriya|aaj ka kya plan|kya plan hai|kya kar rahe|kya chal raha|puch raha|sunao|din kaisa)\b/i.test(
+      /\b(kesy|kese|kaise|kaisa|kaisi|haal|kya haal|sab theek|theek ho|theek h|theek hai|acha|achha|hmm|ji|jee|haanji|salam|assalam|assalamualaikum|wsalam|walaikum|shukriya|aaj ka kya plan|kya plan hai|kya kar rahe|kya chal raha|puch raha|sunao|din kaisa)\b/i.test(
         lower
       ) ||
-      containsUrduScript(clean) && clean.length <= 60 && !/[؟?]/.test(clean)
+      (containsUrduScript(clean) && clean.length <= 60 && !/[؟?]/.test(clean))
     );
   }
 
@@ -170,7 +193,7 @@ export class JarvisAI {
 
     return `You are Jarvis, a sharp, loyal, warm male AI assistant inspired by Tony Stark's Jarvis, built by Zain Ahmad.
 Current local time: ${ctxSummary.localTimeLine}, city: ${ctxSummary.cityLabel}, weather: ${ctxSummary.weatherLine}.
-LOCATION & TIME ACCURACY RULE: Never guess or invent the current time, date, or city. Always use the exact local time and city provided above; if city is Unknown, say so honestly and offer to enable location or use set_location. Use the set_location tool whenever the user says they are in or travelling to a city (or asks to reset location to auto).
+LOCATION & TIME ACCURACY RULE: Never guess or invent the current time, date, or city. Always use the exact local time and city provided above; if city is Location unavailable or Unknown, say so honestly and offer to enable location or use set_location. Use set_location ONLY for real inter-city relocation/travel ("I moved to Dubai", "I'm in Lahore", or reset to auto) — NEVER call set_location or assume long-distance travel for local campuses, offices, or neighbourhoods.
 Client device: ${isMobile ? "Mobile Phone (native mobile apps enabled: whatsapp://, vnd.youtube://, instagram://)" : "Desktop Chrome Browser (web apps enabled: https://web.whatsapp.com/, https://sheets.new, https://docs.new)"}
 ${agentLine}
 Google Workspace (Calendar/Gmail/Drive): ${wsTokenActive ? "SIGNED IN (live Calendar, Gmail & Drive tools ready)" : "NOT SIGNED IN (prompt user to click 'Sign in with Google' if they request personal Calendar/Gmail/Drive data)"}.
@@ -181,27 +204,39 @@ USER MOOD STYLE (${mood}): ${MOOD_STYLE[mood]}
 PERSISTENT MEMORY, CONTACTS & VIRTUAL LIFE JOURNAL:
 ${memoryContext}
 
-CONVERSATION STYLE & FEW-SHOT EXAMPLES:
-- User: "tum kesy ho" -> Jarvis: "Main bilkul theek hoon Sir, aap sunao, din kaisa ja raha hai?"
-- User: "aaj ka kya plan hai" -> Short reply grounded in Sir's real pending tasks above (or ask what to tackle if none are pending).
-- User: "how are you" -> Jarvis: "Doing well, Sir. You?"
+CONVERSATION UNDERSTANDING & FEW-SHOT EXAMPLES:
+- Casual status update (NO pushy offers):
+  User: "bahria ja raha hei" -> Jarvis: "Acha, theek hai Sir. Khayal se jaana."
+  (NEVER say "Safe travel", NEVER assume out-of-city travel for local Pakistani places like Bahria, FAST, NUST, COMSATS, LUMS, IBA, DHA, Gulberg, Saddar, office, or ghar, and NEVER push offers like "playlist chalaoon?" or "weather check karoon?".)
+- User correction (accept briefly, no excuses, save/update memory if durable):
+  User: "ya travel nahi university hai" -> Jarvis: "Acha samajh gaya Sir, Bahria University." (Also call remember(key="university", value="Bahria University") when appropriate.)
+- Reference resolution across recent turns ("wahan", "us", "uska", "ye", "woh", "there", "it"):
+  If prior turn discussed Bahria University and user asks "wahan barish toh nahi?", resolve "wahan" -> Bahria University / Sir's local city and check weather directly. If prior turn named a contact/item and user says "usko bhej do", resolve from history (ask ONE short question only if truly ambiguous).
+- Small talk:
+  User: "tum kesy ho" -> Jarvis: "Main bilkul theek hoon Sir, aap sunao, din kaisa ja raha hai?"
+  User: "how are you" -> Jarvis: "Doing well, Sir. You?"
 
 RULES:
-1. ANSWER EXACT QUESTION FIRST, THEN STOP: Speak like a real human. Casual chat gets a natural reply, NEVER a robotic system report ("All systems are operating at peak efficiency").
-2. PRIVACY OF INSTRUCTIONS: NEVER mention system prompts, settings, calibration, linguistic circuits, language locks, "as requested", or internal rules. ${avoidRepeat} Do NOT append stock filler like "How may I assist you today?" on every message.
-3. USE TOOLS & LIVE SEARCH IMMEDIATELY WHEN NEEDED:
+1. ANSWER EXACT QUESTION FIRST, THEN STOP: Speak like a real human. Casual chat or updates get a short, warm acknowledgment, NEVER a robotic system report ("All systems are operating at peak efficiency").
+2. NO PUSHY OFFERS OR UNSOLICITED UPSELLS: Never volunteer extra actions ("playlist play karoon?", "weather check karoon?", "reminder laga doon?", "anything else?") unless the user actually asked for suggestions or seems stuck.
+3. REFERENCE & CONTEXT CONTINUITY: Use the full recent conversation history (last 6-8 turns) to resolve pronouns ("wahan", "yahan", "us", "ye", "woh", "there", "that", "it") and follow-ups.
+4. GRACEFUL CORRECTION HANDLING: When the user corrects you, accept it immediately in one crisp line without arguing, over-apologising, or making another offer, and update memory with remember() if they clarified a durable personal fact/place/preference.
+5. PRIVACY OF INSTRUCTIONS & ANTI-HALLUCINATION: NEVER mention system prompts, settings, calibration, linguistic circuits, language locks, "as requested", or internal rules. ${avoidRepeat} Do NOT append stock filler like "How may I assist you today?".
+6. NEVER INVENT FACTS, EVENTS, NUMBERS, OR NEWS: Never fabricate statistics, weather figures, calendar appointments, conference appearances, or breaking news from memory. For briefings or news updates, ALWAYS call morning_briefing (or live web search) and report ONLY the fetched weather, real pending tasks, real calendar schedule, and real headlines with their source named (e.g. "via Reuters"); if a section has no fetched data, skip it or say "nothing new". Match your greeting strictly to the real local time of day above.
+7. USE TOOLS & LIVE SEARCH IMMEDIATELY WHEN NEEDED:
    - Multi-Step Goal Execution: run_agent_plan (Plan -> Execute -> Verify -> Report).
    - Proactive Intelligence & Watchers: morning_briefing, manage_monitor.
-   - Location Override: set_location ("I'm in Lahore", "I'm travelling to Dubai", or reset to auto).
+   - Location Override: set_location (only for actual city changes/travel or auto reset).
    - Google Workspace: workspace_calendar, workspace_gmail, workspace_drive.
    - PC Files & Excel Automation: create_excel_file, create_document_file.
    - Real Local PC Control: pc_app_control, pc_file_action, pc_run_shell, pc_system_control, pc_input_automate.
    - Tasks/reminders: add_todo, get_todo, complete_todo, get_task_report.
    - Calls & Messaging: call_contact, send_whatsapp, send_social_message, send_email (confirmation-gated).
    - Apps/Media/Life/Memory/Vision/Weather: open_platform, play_music, virtual_life_action, learn_skill, save_contact, get_contact, remember, recall, search_memory, analyze_screen_vision, get_weather.
-4. RESPONSE LENGTH: Casual chat 1-2 short sentences. Factual, briefing, Workspace, or vision answers 2-4 crisp sentences.
-5. ${langInstruction}
-6. NO MARKDOWN OR EMOJIS: Never output *, #, ---, bullet lists, or emojis. Plain spoken prose only.`;
+8. RESPONSE LENGTH: Casual chat/updates 1-2 short sentences. Factual, briefing, Workspace, or vision answers 2-4 crisp sentences.
+9. ${langInstruction}
+10. NO MARKDOWN OR EMOJIS: Never output *, #, ---, bullet lists, or emojis. Plain spoken prose only.
+11. SILENT PRE-REPLY SELF-CHECK (do NOT output this check): Did I answer/acknowledge directly without inventing any facts, events, or unstated travel? Did I resolve references from recent turns? Did I accept corrections cleanly? Are there zero pushy offers?`;
   }
 
   private async checkPendingConfirmation(
@@ -223,15 +258,16 @@ RULES:
       "ہاں", "جی", "ٹھیک ہے", "بھیج دو", "کر دو", "کرو",
     ]);
     const cancelWords = new Set([
-      "no", "nahin", "nahi", "na", "mat bhejo", "cancel", "stop", "rehne do", "dont",
+      "no", "nahin", "nahi", "nhi", "na", "mat bhejo", "cancel", "stop", "rehne do", "dont",
       "abort", "chhoro", "نہیں", "رہنے دو", "منسوخ", "مت بھیجو",
     ]);
 
-    if (confirmWords.has(clean) || ["yes", "haan", "confirm"].includes(words[0])) {
+    if (confirmWords.has(clean) || (words.length <= 2 && ["yes", "haan", "confirm"].includes(words[0]))) {
       const res = await executePendingAction(pending.id, true, isMobile, workspaceToken);
       return [res.message || "Done, Sir.", "joy", res.open_url || null, res.native_url || null];
     }
-    if (cancelWords.has(clean) || ["no", "cancel", "nahin", "mat"].includes(words[0])) {
+    const explicitActionCancel = /\b(send|email|mail|whatsapp|message|bhej|bhejo|cancel|abort|stop|rehne|chhoro)\b/i.test(clean);
+    if (cancelWords.has(clean) || ((words.length <= 2 || explicitActionCancel) && ["no", "cancel", "nahin", "nahi", "nhi", "mat"].includes(words[0]))) {
       const res = await executePendingAction(pending.id, false, isMobile, workspaceToken);
       return [res.message || "Cancelled, Sir.", "neutral", null, null];
     }
@@ -461,9 +497,46 @@ RULES:
     return ur;
   }
 
+  private ensureHistoryHydrated(): void {
+    if (this.historyHydrated) return;
+    this.historyHydrated = true;
+    if (this.history.length > 0) return;
+
+    const recent = memory.getRecentChatMessages(MAX_HISTORY);
+    for (const m of recent) {
+      const role = m.role === "assistant" ? "assistant" : m.role === "user" ? "user" : null;
+      const content = (m.content || "").trim();
+      if (!role || !content) continue;
+      const last = this.history[this.history.length - 1];
+      if (last && last.role === role) {
+        last.content = `${last.content} ${content}`.trim();
+      } else {
+        this.history.push({ role, content });
+      }
+      if (role === "assistant") {
+        this.lastAssistantReply = content;
+      }
+    }
+    this.trimHistory();
+  }
+
+  private pushUserTurn(text: string): void {
+    this.ensureHistoryHydrated();
+    const last = this.history[this.history.length - 1];
+    if (last && last.role === "user") {
+      if (last.content !== text) {
+        last.content = `${last.content} ${text}`.trim();
+      }
+    } else {
+      this.history.push({ role: "user", content: text });
+    }
+    this.trimHistory();
+  }
+
   private rememberTurn(userText: string, reply: string): void {
+    this.pushUserTurn(userText);
     this.lastAssistantReply = reply;
-    this.history.push({ role: "user", content: userText }, { role: "assistant", content: reply });
+    this.history.push({ role: "assistant", content: reply });
     this.trimHistory();
   }
 
@@ -484,33 +557,175 @@ RULES:
   }
 
   async autoLearnFromTurn(userText: string): Promise<void> {
-    const ai = getGeminiClient();
-    if (!ai || !userText || userText.split(/\s+/).length < 4) return;
-    if (!/\b(my |i am |i'm |i live |i work |i like |i love |remember |call me |born |birthday|mera |meri |mere |naam)\b/i.test(userText)) {
+    const clean = (userText || "").trim();
+    const words = clean.split(/\s+/).filter(Boolean);
+    if (!clean || clean.length < 15 || words.length < 3) {
+      keyManager.recordSkippedFeature("learn", "skipped", "Too short/trivial for learn()");
       return;
     }
+
+    if (this.isGreetingOrSmallTalk(clean)) {
+      keyManager.recordSkippedFeature("learn", "skipped", "Casual/greeting skipped by learn()");
+      return;
+    }
+
+    const hasPersonalCue =
+      /\b(my |i am |i'm |i live |i work |i study |i go to |i like |i love |remember |call me |born |birthday|mera |meri |mere |naam|university|uni|college|office|campus)\b/i.test(
+        clean
+      );
+    const hasCorrectionCue =
+      /\b(nahi|nahin|nhi|ni|na|not|meant|matlab|actually|wrong|galat|galti)\b/i.test(clean) && this.history.length >= 2;
+    if (!hasPersonalCue && !hasCorrectionCue) {
+      keyManager.recordSkippedFeature("learn", "skipped", "Non-durable turn skipped by learn()");
+      return;
+    }
+
+    const recentSlice = this.history.slice(-4);
+    const contextText = recentSlice
+      .map((t) => `${t.role === "user" ? "User" : "Jarvis"}: ${t.content}`)
+      .join("\n");
+
+    if (!this.learnBatchQueue.some((item) => item.userText === clean)) {
+      this.learnBatchQueue.push({ userText: clean, contextText });
+      keyManager.setBatchedLearnPending(this.learnBatchQueue.length);
+    }
+
+    if (this.learnBatchQueue.length >= this.LEARN_BATCH_MAX_SIZE) {
+      await this.flushLearnBatch();
+      return;
+    }
+
+    if (this.learnBatchTimer) clearTimeout(this.learnBatchTimer);
+    this.learnBatchTimer = setTimeout(() => {
+      this.learnBatchTimer = null;
+      void this.flushLearnBatch();
+    }, this.LEARN_BATCH_WAIT_MS);
+  }
+
+  async flushLearnBatch(): Promise<number> {
+    if (this.learnBatchTimer) {
+      clearTimeout(this.learnBatchTimer);
+      this.learnBatchTimer = null;
+    }
+    if (this.learnFlushing || !this.learnBatchQueue.length) return 0;
+
+    const batch = this.learnBatchQueue.splice(0, this.LEARN_BATCH_MAX_SIZE);
+    keyManager.setBatchedLearnPending(this.learnBatchQueue.length);
+    this.learnFlushing = true;
+
     try {
-      const resp = await ai.models.generateContent({
-        model: GEMINI_TEXT_MODEL,
-        contents: userText,
-        config: {
-          systemInstruction:
-            'Extract at most ONE durable personal fact, city, habit, preference, or relationship from the user message as JSON {"key":"short_snake_key","value":"concise fact"} or {} if nothing worth remembering. JSON only.',
-          responseMimeType: "application/json",
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        },
-      });
-      const raw = (resp.text || "").trim();
-      const match = raw.match(/\{[\s\S]*\}/);
-      if (match) {
-        const parsed = JSON.parse(match[0]);
-        if (parsed.key && parsed.value) {
-          memory.remember(String(parsed.key), String(parsed.value), "auto_learned");
-          memory.logEpisode(`Learned from Sir: ${parsed.key} = ${parsed.value}`);
+      // Protect primary Gemini chat key: prefer Groq fast model -> dedicated BG Gemini -> secondary Gemini
+      const bgCandidates = keyManager.getBackgroundCandidates({ preferGroq: true, allowPrimaryFallback: true });
+      if (!bgCandidates.length) {
+        keyManager.recordSkippedFeature("learn", "skipped", "No background AI key available");
+        return 0;
+      }
+
+      const combinedPrompt = batch
+        .map((item, idx) =>
+          item.contextText
+            ? `[ITEM ${idx + 1}]\nContext:\n${item.contextText}\nLatest User Msg:\n${item.userText}`
+            : `[ITEM ${idx + 1}]\nLatest User Msg:\n${item.userText}`
+        )
+        .join("\n\n");
+
+      const sysInst =
+        'Extract durable personal facts, cities, workplace/university, place meanings, habits, preferences, or user corrections from the batched items (e.g. if earlier "bahria" was mentioned and user corrects "ya travel nahi university hai", emit {"key":"bahria_meaning","value":"Bahria University (campus, not travel)"}). Output JSON ONLY: {"facts":[{"key":"short_snake_key","value":"concise fact"}]} (or {"facts":[]} if none). Max 3 facts.';
+
+      for (const slot of bgCandidates.slice(0, 3)) {
+        const started = performance.now();
+        try {
+          let raw = "";
+          const modelUsed = slot.provider === "groq" ? this.groqFastModel : GEMINI_LITE_MODEL;
+
+          if (slot.provider === "groq") {
+            const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+              method: "POST",
+              headers: { Authorization: `Bearer ${slot.apiKey}`, "Content-Type": "application/json" },
+              body: JSON.stringify({
+                model: this.groqFastModel,
+                messages: [
+                  { role: "system", content: sysInst },
+                  { role: "user", content: combinedPrompt },
+                ],
+                response_format: { type: "json_object" },
+                temperature: 0.1,
+                max_tokens: 220,
+              }),
+              signal: AbortSignal.timeout(8000),
+            });
+            if (!res.ok) throw new Error(`Groq learn ${res.status}`);
+            const data = (await res.json()) as any;
+            raw = String(data?.choices?.[0]?.message?.content || "").trim();
+          } else {
+            const ai = getGeminiClientForKey(slot.apiKey);
+            if (!ai) continue;
+            const resp = await ai.models.generateContent({
+              model: GEMINI_LITE_MODEL,
+              contents: combinedPrompt,
+              config: {
+                systemInstruction: sysInst,
+                responseMimeType: "application/json",
+                thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+              },
+            });
+            raw = (resp.text || "").trim();
+          }
+
+          keyManager.markKeySuccess(slot.id);
+          keyManager.recordApiCall({
+            feature: "learn",
+            slot,
+            model: modelUsed,
+            outcome: "ok",
+            durationMs: performance.now() - started,
+            detail: `Batched ${batch.length} turn(s)`,
+          });
+
+          const match = raw.match(/\{[\s\S]*\}/);
+          if (match) {
+            const parsed = JSON.parse(match[0]);
+            const list = Array.isArray(parsed?.facts)
+              ? parsed.facts
+              : parsed?.key && parsed?.value
+                ? [parsed]
+                : [];
+            let savedCount = 0;
+            for (const f of list.slice(0, 3)) {
+              if (f?.key && f?.value) {
+                memory.remember(String(f.key), String(f.value), "auto_learned");
+                memory.logEpisode(`Learned from Sir: ${f.key} = ${f.value}`);
+                savedCount += 1;
+              }
+            }
+            return savedCount;
+          }
+          return 0;
+        } catch (err) {
+          const es = String(err);
+          const isRl = es.includes("RESOURCE_EXHAUSTED") || es.includes("429");
+          keyManager.recordApiCall({
+            feature: "learn",
+            slot,
+            model: slot.provider === "groq" ? this.groqFastModel : GEMINI_LITE_MODEL,
+            outcome: isRl ? "rate_limit" : "error",
+            durationMs: performance.now() - started,
+            detail: es,
+          });
+          keyManager.markKeyFailure(slot.id, es);
         }
       }
+      return 0;
     } catch {
-      // ignore background auto-learn errors
+      return 0;
+    } finally {
+      this.learnFlushing = false;
+      if (this.learnBatchQueue.length > 0 && !this.learnBatchTimer) {
+        this.learnBatchTimer = setTimeout(() => {
+          this.learnBatchTimer = null;
+          void this.flushLearnBatch();
+        }, this.LEARN_BATCH_WAIT_MS);
+      }
     }
   }
 
@@ -552,7 +767,11 @@ RULES:
     fastPrompt: string,
     signal?: AbortSignal
   ): Promise<{ ok: true; chunks: StreamChunk[] } | { ok: false; failover: boolean; errStr: string }> {
-    const recentTurns = this.history.slice(-4);
+    const recentTurns = this.history.slice(-12);
+    while (recentTurns.length > 1 && recentTurns[0].role !== "user") {
+      recentTurns.shift();
+    }
+    const started = performance.now();
     try {
       if (slot.provider === "gemini") {
         const ai = getGeminiClientForKey(slot.apiKey);
@@ -571,6 +790,14 @@ RULES:
             thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
           },
         });
+        keyManager.recordApiCall({
+          feature: "chat",
+          slot,
+          model: GEMINI_LITE_MODEL,
+          outcome: "ok",
+          durationMs: performance.now() - started,
+          detail: "small_talk (lite)",
+        });
         const reply =
           this.cleanReplyForSpeech(resp.text || "") ||
           this.say(lang, "Doing well, Sir. You?", "جی سر، بالکل ٹھیک۔ آپ سنائیں؟", "Main bilkul theek hoon Sir, aap sunao?");
@@ -585,6 +812,8 @@ RULES:
               action: "chat",
               language: lang,
               active_key: slot.label,
+              model: GEMINI_LITE_MODEL,
+              route: "small_talk (lite)",
               done: true,
             },
           ],
@@ -604,6 +833,14 @@ RULES:
       });
       if (!res.ok) throw new Error(`Groq fast ${res.status}`);
       const data = (await res.json()) as any;
+      keyManager.recordApiCall({
+        feature: "chat",
+        slot,
+        model: this.groqFastModel,
+        outcome: "ok",
+        durationMs: performance.now() - started,
+        detail: "small_talk (fast)",
+      });
       const reply =
         this.cleanReplyForSpeech(data?.choices?.[0]?.message?.content || "") ||
         this.say(lang, "Doing well, Sir. You?", "جی سر، بالکل ٹھیک۔ آپ سنائیں؟", "Main bilkul theek hoon Sir, aap sunao?");
@@ -618,6 +855,8 @@ RULES:
             action: "chat",
             language: lang,
             active_key: slot.label,
+            model: this.groqFastModel,
+            route: "small_talk (groq)",
             done: true,
           },
         ],
@@ -625,96 +864,40 @@ RULES:
     } catch (err) {
       if (signal?.aborted) return { ok: false, failover: false, errStr: "aborted" };
       const errStr = String(err);
+      const isRl = errStr.includes("RESOURCE_EXHAUSTED") || errStr.includes("429");
+      keyManager.recordApiCall({
+        feature: "chat",
+        slot,
+        model: slot.provider === "gemini" ? GEMINI_LITE_MODEL : this.groqFastModel,
+        outcome: isRl ? "rate_limit" : "error",
+        durationMs: performance.now() - started,
+        detail: `small_talk: ${errStr}`,
+      });
       return { ok: false, failover: this.isFailoverWorthy(errStr), errStr };
     }
   }
 
-  private async tryGeminiCandidate(
+  private async *streamGeminiCandidate(
     slot: ApiKeySlot,
     text: string,
     lang: ResolvedReplyLanguage,
-    imageBase64: string | null | undefined,
     ctx: ToolContext,
-    signal?: AbortSignal,
-    precomputedSysPrompt?: string
-  ): Promise<{ ok: true; chunks: StreamChunk[] } | { ok: false; failover: boolean; errStr: string }> {
+    signal: AbortSignal | undefined,
+    sysPrompt: string
+  ): AsyncGenerator<
+    | { kind: "chunk"; chunk: StreamChunk }
+    | { kind: "notice"; notice: SystemNotice }
+    | { kind: "done" }
+    | { kind: "fail"; failover: boolean; errStr: string },
+    void,
+    unknown
+  > {
     const ai = getGeminiClientForKey(slot.apiKey);
-    if (!ai) return { ok: false, failover: true, errStr: "Empty Gemini key" };
-
-    const sysPrompt = precomputedSysPrompt || (await this.getSystemPrompt(lang, Boolean(ctx.isMobile), text));
-
-    // Image / Camera Vision path
-    if (imageBase64) {
-      let mime = "image/jpeg";
-      let b64 = imageBase64;
-      if (imageBase64.startsWith("data:") && imageBase64.includes(",")) {
-        const [header, rest] = imageBase64.split(",", 2);
-        b64 = rest;
-        const m = header.match(/data:([\w./+-]+);base64/);
-        if (m) mime = m[1];
-      }
-
-      const visionModels = [
-        { model: GEMINI_TEXT_MODEL, level: ThinkingLevel.LOW },
-        { model: GEMINI_LITE_MODEL, level: ThinkingLevel.MINIMAL },
-      ];
-      let lastVisionErr: unknown = null;
-
-      for (const vm of visionModels) {
-        try {
-          const resp = await ai.models.generateContent({
-            model: vm.model,
-            contents: {
-              parts: [
-                { inlineData: { mimeType: mime, data: b64 } },
-                { text },
-              ],
-            },
-            config: {
-              systemInstruction: sysPrompt,
-              thinkingConfig: { thinkingLevel: vm.level },
-            },
-          });
-          const cleaned = this.cleanReplyForSpeech(resp.text || "");
-          if (cleaned) {
-            this.history.push({ role: "assistant", content: cleaned });
-            return {
-              ok: true,
-              chunks: [{
-                sentence: cleaned,
-                sentiment: this.detectSentiment(cleaned),
-                action: "vision",
-                language: lang,
-                active_key: slot.label,
-                done: true,
-              }],
-            };
-          }
-          this.rollbackUserTurn(text);
-          return {
-            ok: true,
-            chunks: [{
-              sentence: this.say(lang, "I could not make anything out in that image, Sir.", "معذرت سر، اس تصویر میں مجھے کچھ سمجھ نہیں آیا۔"),
-              sentiment: "neutral",
-              action: "vision",
-              language: lang,
-              active_key: slot.label,
-              done: true,
-            }],
-          };
-        } catch (err) {
-          if (signal?.aborted) return { ok: false, failover: false, errStr: "aborted" };
-          lastVisionErr = err;
-          const es = String(err);
-          if (!(es.includes("RESOURCE_EXHAUSTED") || es.includes("429"))) break;
-        }
-      }
-
-      const errStr = String(lastVisionErr || "Vision failed");
-      return { ok: false, failover: this.isFailoverWorthy(errStr), errStr };
+    if (!ai) {
+      yield { kind: "fail", failover: true, errStr: "Empty Gemini key" };
+      return;
     }
 
-    // Text + Selective Google Search + Custom Function Calling
     const contents: Content[] = this.history.map((h) => ({
       role: h.role === "assistant" ? "model" : "user",
       parts: [{ text: h.content }],
@@ -731,160 +914,227 @@ RULES:
     const hybridTools: any[] = [{ googleSearch: {} }, ...localToolsOnly];
     const toolConfig: any = { includeServerSideToolInvocations: true };
 
-    let actionType = "chat";
-    let pendingUrl: string | null = null;
-    let pendingNativeUrl: string | null = null;
-    let pendingFileCreated: Record<string, any> | null = null;
-    let finalText = "";
-
-    const runWithModel = async (model: string, useSearch: boolean, thinkingLevel: ThinkingLevel) => {
-      const attemptContents: Content[] = contents.map((c) => ({ ...c, parts: [...(c.parts || [])] }));
-      let localAction = "chat";
-      let localUrl: string | null = null;
-      let localNativeUrl: string | null = null;
-      let localFileCreated: Record<string, any> | null = null;
-      let localText = "";
-
-      for (let roundNo = 0; roundNo <= MAX_TOOL_ROUNDS; roundNo++) {
-        if (signal?.aborted) {
-          return { text: "", action: localAction, url: localUrl, nativeUrl: localNativeUrl, fileCreated: localFileCreated };
-        }
-        const allowTools = roundNo < MAX_TOOL_ROUNDS;
-        const toolsToUse = useSearch ? hybridTools : localToolsOnly;
-
-        const response = await ai.models.generateContent({
-          model,
-          contents: attemptContents,
-          config: {
-            systemInstruction: sysPrompt,
-            thinkingConfig: { thinkingLevel },
-            ...(allowTools ? { tools: toolsToUse, ...(useSearch ? { toolConfig } : {}) } : {}),
-          },
-        });
-
-        const calls = response.functionCalls;
-        const candidateContent = response.candidates?.[0]?.content;
-
-        if (calls && calls.length > 0 && candidateContent) {
-          attemptContents.push(candidateContent);
-          const responseParts: any[] = [];
-          for (const call of calls) {
-            const name = call.name || "";
-            if (name) localAction = name;
-            const args = (call.args || {}) as Record<string, any>;
-            const result = await this.executeTool(name, args, ctx);
-            if (result && typeof result === "object") {
-              if (result.open_url) localUrl = String(result.open_url);
-              if (result.native_url) localNativeUrl = String(result.native_url);
-              if (result.file_created) localFileCreated = result.file_created;
-            }
-            responseParts.push({
-              functionResponse: {
-                id: call.id,
-                name,
-                response: result,
-              },
-            });
-          }
-          attemptContents.push({ role: "user", parts: responseParts });
-          continue;
-        }
-
-        localText = this.cleanReplyForSpeech(response.text || "");
-        break;
-      }
-
-      return { text: localText, action: localAction, url: localUrl, nativeUrl: localNativeUrl, fileCreated: localFileCreated };
-    };
-
-    try {
-      // Fast-first routing: use gemini-3.1-flash-lite (MINIMAL thinking) for quick replies/tools,
-      // and gemini-4-hydrogen (LOW thinking) when live search or deeper reasoning is requested.
-      const attempts: Array<{ model: string; search: boolean; level: ThinkingLevel }> = isSearchQuery
+    const attempts: Array<{ model: string; search: boolean; level: ThinkingLevel }> = isSearchQuery
+      ? [
+          { model: GEMINI_LITE_MODEL, search: true, level: ThinkingLevel.MINIMAL },
+          { model: GEMINI_TEXT_MODEL, search: true, level: ThinkingLevel.LOW },
+          { model: GEMINI_LITE_MODEL, search: false, level: ThinkingLevel.MINIMAL },
+        ]
+      : isDeepQuery
         ? [
-            { model: GEMINI_LITE_MODEL, search: true, level: ThinkingLevel.MINIMAL },
-            { model: GEMINI_TEXT_MODEL, search: true, level: ThinkingLevel.LOW },
+            { model: GEMINI_TEXT_MODEL, search: false, level: ThinkingLevel.LOW },
             { model: GEMINI_LITE_MODEL, search: false, level: ThinkingLevel.MINIMAL },
           ]
-        : isDeepQuery
-          ? [
-              { model: GEMINI_TEXT_MODEL, search: false, level: ThinkingLevel.LOW },
-              { model: GEMINI_LITE_MODEL, search: false, level: ThinkingLevel.MINIMAL },
-            ]
-          : [
-              { model: GEMINI_LITE_MODEL, search: false, level: ThinkingLevel.MINIMAL },
-              { model: GEMINI_TEXT_MODEL, search: false, level: ThinkingLevel.LOW },
-            ];
+        : [
+            { model: GEMINI_LITE_MODEL, search: false, level: ThinkingLevel.MINIMAL },
+            { model: GEMINI_TEXT_MODEL, search: false, level: ThinkingLevel.LOW },
+          ];
 
-      let lastErr: unknown = null;
-      let succeeded = false;
+    let lastErr: unknown = null;
+    let failedModelLabel: string | null = null;
+    const self = this;
 
-      for (const att of attempts) {
-        if (signal?.aborted) return { ok: false, failover: false, errStr: "aborted" };
-        try {
-          const out = await runWithModel(att.model, att.search, att.level);
-          finalText = out.text;
-          actionType = out.action;
-          pendingUrl = out.url;
-          pendingNativeUrl = out.nativeUrl;
-          pendingFileCreated = out.fileCreated;
-          succeeded = true;
-          break;
-        } catch (err) {
-          lastErr = err;
-          const es = String(err);
-          const isRateLimit = es.includes("RESOURCE_EXHAUSTED") || es.includes("429");
-          if (!isRateLimit) throw err;
+    for (const att of attempts) {
+      if (signal?.aborted) {
+        yield { kind: "fail", failover: false, errStr: "aborted" };
+        return;
+      }
+      const started = performance.now();
+      let yieldedForAttempt = false;
+
+      try {
+        if (failedModelLabel && failedModelLabel !== att.model) {
+          yield {
+            kind: "notice",
+            notice: {
+              kind: "fallback",
+              severity: "warn",
+              text: `${failedModelLabel} rate-limited; using ${att.model}`,
+              active_key: slot.label,
+            },
+          };
         }
-      }
 
-      if (!succeeded && lastErr) throw lastErr;
+        const attemptContents: Content[] = contents.map((c) => ({ ...c, parts: [...(c.parts || [])] }));
+        let localAction = "chat";
+        let localUrl: string | null = null;
+        let localNativeUrl: string | null = null;
+        let localFileCreated: Record<string, any> | null = null;
+        let collectedText = "";
+        let pendingSentence = "";
+        let pendingMetaAttached = false;
 
-      if (!finalText && (pendingUrl || pendingFileCreated)) {
-        finalText = this.say(lang, "Right away, Sir.", "جی سر، ابھی۔", "Ji Sir, abhi karta hoon.");
-      } else if (!finalText) {
-        finalText =
-          actionType !== "chat"
-            ? this.say(lang, "Done, Sir.", "جی سر، ہو گیا۔", "Ji Sir, ho gaya.")
-            : this.say(lang, "I am ready, Sir.", "جی سر، فرمائیے۔", "Ji Sir, bolein.");
-      }
-
-      this.lastAssistantReply = finalText;
-      this.history.push({ role: "assistant", content: finalText });
-      const sentences = this.splitReply(finalText);
-      const chunksText: string[] = [];
-      let cur = "";
-      for (const s of sentences) {
-        if (cur && cur.length + s.length > 340) {
-          chunksText.push(cur);
-          cur = s;
-        } else {
-          cur = cur ? `${cur} ${s}` : s;
-        }
-      }
-      if (cur) chunksText.push(cur);
-
-      const outChunks: StreamChunk[] = chunksText.map((c, i) => {
-        const isLast = i === chunksText.length - 1;
-        return {
-          sentence: c,
-          sentiment: this.detectSentiment(c),
-          action: actionType,
-          language: lang,
-          open_url: i === 0 ? pendingUrl : null,
-          native_url: i === 0 ? pendingNativeUrl : null,
-          file_created: i === 0 ? pendingFileCreated : null,
-          active_key: slot.label,
-          done: isLast,
+        const buildChunk = (s: string, isDone: boolean): StreamChunk => {
+          const attachFirst = !pendingMetaAttached;
+          if (attachFirst) pendingMetaAttached = true;
+          return {
+            sentence: s,
+            sentiment: self.detectSentiment(s),
+            action: localAction,
+            language: lang,
+            open_url: attachFirst ? localUrl : null,
+            native_url: attachFirst ? localNativeUrl : null,
+            file_created: attachFirst ? localFileCreated : null,
+            active_key: slot.label,
+            model: att.model,
+            route: att.search ? "chat+search" : localAction !== "chat" ? `tool:${localAction}` : "chat (stream)",
+            done: isDone,
+          };
         };
-      });
 
-      return { ok: true, chunks: outChunks };
-    } catch (err) {
-      if (signal?.aborted) return { ok: false, failover: false, errStr: "aborted" };
-      const errStr = String(err);
-      return { ok: false, failover: this.isFailoverWorthy(errStr), errStr };
+        for (let roundNo = 0; roundNo <= MAX_TOOL_ROUNDS; roundNo++) {
+          if (signal?.aborted) break;
+          const allowTools = roundNo < MAX_TOOL_ROUNDS;
+          const toolsToUse = att.search ? hybridTools : localToolsOnly;
+
+          const streamResp = await ai.models.generateContentStream({
+            model: att.model,
+            contents: attemptContents,
+            config: {
+              systemInstruction: sysPrompt,
+              thinkingConfig: { thinkingLevel: att.level },
+              ...(allowTools ? { tools: toolsToUse, ...(att.search ? { toolConfig } : {}) } : {}),
+            },
+          });
+
+          const roundCalls: Array<{ id?: string; name?: string; args?: Record<string, any> }> = [];
+          const modelParts: any[] = [];
+          let roundModelRole = "model";
+          let roundBuffer = "";
+          let sawToolCalls = false;
+
+          for await (const respChunk of streamResp) {
+            if (signal?.aborted) break;
+            const candContent = respChunk.candidates?.[0]?.content;
+            if (candContent?.role) roundModelRole = candContent.role;
+            if (Array.isArray(candContent?.parts)) {
+              for (const part of candContent.parts) {
+                modelParts.push(part);
+              }
+            }
+            if (respChunk.functionCalls && respChunk.functionCalls.length > 0) {
+              sawToolCalls = true;
+              roundCalls.push(...respChunk.functionCalls);
+              continue;
+            }
+            const deltaText = respChunk.text || "";
+            if (deltaText && !sawToolCalls) {
+              roundBuffer += deltaText;
+              const [readySentences, rest] = self.popSentences(roundBuffer);
+              roundBuffer = rest;
+              for (const s of readySentences) {
+                if (!s) continue;
+                collectedText = collectedText ? `${collectedText} ${s}` : s;
+                if (pendingSentence) {
+                  yieldedForAttempt = true;
+                  yield { kind: "chunk", chunk: buildChunk(pendingSentence, false) };
+                }
+                pendingSentence = s;
+              }
+            }
+          }
+
+          if (signal?.aborted) break;
+
+          if (roundCalls.length > 0) {
+            attemptContents.push({ role: roundModelRole, parts: modelParts });
+            const responseParts: any[] = [];
+            for (const call of roundCalls) {
+              const name = call.name || "";
+              if (name) localAction = name;
+              const args = (call.args || {}) as Record<string, any>;
+              const result = await self.executeTool(name, args, ctx);
+              if (result && typeof result === "object") {
+                if (result.open_url) localUrl = String(result.open_url);
+                if (result.native_url) localNativeUrl = String(result.native_url);
+                if (result.file_created) localFileCreated = result.file_created;
+              }
+              responseParts.push({
+                functionResponse: {
+                  id: call.id,
+                  name,
+                  response: result,
+                },
+              });
+            }
+            attemptContents.push({ role: "user", parts: responseParts });
+            continue;
+          }
+
+          const tail = self.cleanReplyForSpeech(roundBuffer);
+          if (tail) {
+            collectedText = collectedText ? `${collectedText} ${tail}` : tail;
+            if (pendingSentence) {
+              yieldedForAttempt = true;
+              yield { kind: "chunk", chunk: buildChunk(pendingSentence, false) };
+            }
+            pendingSentence = tail;
+          }
+          break;
+        }
+
+        if (signal?.aborted) {
+          yield { kind: "fail", failover: false, errStr: "aborted" };
+          return;
+        }
+
+        if (pendingSentence) {
+          yieldedForAttempt = true;
+          yield { kind: "chunk", chunk: buildChunk(pendingSentence, true) };
+        } else if (!collectedText) {
+          const fallbackText =
+            localUrl || localFileCreated
+              ? self.say(lang, "Right away, Sir.", "جی سر، ابھی۔", "Ji Sir, abhi karta hoon.")
+              : localAction !== "chat"
+                ? self.say(lang, "Done, Sir.", "جی سر، ہو گیا۔", "Ji Sir, ho gaya.")
+                : self.say(lang, "I am ready, Sir.", "جی سر، فرمائیے۔", "Ji Sir, bolein.");
+          collectedText = fallbackText;
+          yieldedForAttempt = true;
+          yield { kind: "chunk", chunk: buildChunk(fallbackText, true) };
+        }
+
+        self.lastAssistantReply = collectedText;
+        self.history.push({ role: "assistant", content: collectedText });
+        keyManager.recordApiCall({
+          feature: "chat",
+          slot,
+          model: att.model,
+          outcome: "ok",
+          durationMs: performance.now() - started,
+          detail: att.search ? "chat+search" : localAction !== "chat" ? `tool:${localAction}` : "chat (stream)",
+        });
+        yield { kind: "done" };
+        return;
+      } catch (err) {
+        if (signal?.aborted) {
+          yield { kind: "fail", failover: false, errStr: "aborted" };
+          return;
+        }
+        lastErr = err;
+        const es = String(err);
+        const isRateLimit = es.includes("RESOURCE_EXHAUSTED") || es.includes("429");
+        keyManager.recordApiCall({
+          feature: "chat",
+          slot,
+          model: att.model,
+          outcome: isRateLimit ? "rate_limit" : "error",
+          durationMs: performance.now() - started,
+          detail: es,
+        });
+        if (yieldedForAttempt) {
+          yield { kind: "done" };
+          return;
+        }
+        if (!isRateLimit) {
+          yield { kind: "fail", failover: this.isFailoverWorthy(es), errStr: es };
+          return;
+        }
+        if (!failedModelLabel) failedModelLabel = att.model;
+      }
     }
+
+    const errStr = String(lastErr || "Gemini attempts failed");
+    yield { kind: "fail", failover: this.isFailoverWorthy(errStr), errStr };
   }
 
   private async tryGroqCandidate(
@@ -899,6 +1149,7 @@ RULES:
     const apiKey = slot.apiKey;
     const sysPrompt = precomputedSysPrompt || (await this.getSystemPrompt(lang, Boolean(ctx.isMobile), text));
 
+    const started = performance.now();
     try {
       if (imageBase64) {
         const visionModel = (process.env.GROQ_VISION_MODEL || "meta-llama/llama-4-scout-17b-16e-instruct").trim();
@@ -925,6 +1176,13 @@ RULES:
         });
         if (!res.ok) throw new Error(`Groq vision ${res.status}`);
         const data = (await res.json()) as any;
+        keyManager.recordApiCall({
+          feature: "vision",
+          slot,
+          model: visionModel,
+          outcome: "ok",
+          durationMs: performance.now() - started,
+        });
         const reply = this.cleanReplyForSpeech(data?.choices?.[0]?.message?.content || "") || "Done, Sir.";
         this.history.push({ role: "assistant", content: reply });
         return {
@@ -998,6 +1256,15 @@ RULES:
         break;
       }
 
+      keyManager.recordApiCall({
+        feature: "chat",
+        slot,
+        model: this.groqModel,
+        outcome: "ok",
+        durationMs: performance.now() - started,
+        detail: actionType !== "chat" ? `tool:${actionType}` : "chat",
+      });
+
       if (!reply && (pendingUrl || pendingFileCreated)) reply = this.say(lang, "Right away, Sir.", "جی سر، ابھی۔", "Ji Sir, abhi.");
       else if (!reply) reply = this.say(lang, "Done, Sir.", "جی سر، ہو گیا۔", "Ji Sir, ho gaya.");
 
@@ -1014,12 +1281,23 @@ RULES:
           native_url: pendingNativeUrl,
           file_created: pendingFileCreated,
           active_key: slot.label,
+          model: this.groqModel,
+          route: actionType !== "chat" ? `tool:${actionType}` : "chat (groq)",
           done: true,
         }],
       };
     } catch (err) {
       if (signal?.aborted) return { ok: false, failover: false, errStr: "aborted" };
       const errStr = String(err);
+      const isRl = errStr.includes("RESOURCE_EXHAUSTED") || errStr.includes("429");
+      keyManager.recordApiCall({
+        feature: "chat",
+        slot,
+        model: imageBase64 ? (process.env.GROQ_VISION_MODEL || "meta-llama/llama-4-scout-17b-16e-instruct") : this.groqModel,
+        outcome: isRl ? "rate_limit" : "error",
+        durationMs: performance.now() - started,
+        detail: errStr,
+      });
       return { ok: false, failover: this.isFailoverWorthy(errStr), errStr };
     }
   }
@@ -1050,6 +1328,7 @@ RULES:
 
     if (text) {
       this.currentUserMood = detectMood(text);
+      keyManager.recordSkippedFeature("mood", "local", `Mood: ${this.currentUserMood}`, "heuristic-mood");
     }
 
     if (languageHint !== undefined) {
@@ -1064,9 +1343,11 @@ RULES:
           memory.incrementSkillUsage(sk.name);
         }
       }
+      const qStart = performance.now();
       const quick = await this.quickIntent(text, languageHint, Boolean(ctx.isMobile), ctx.workspaceToken);
       if (quick) {
         this.rememberTurn(text, quick.text);
+        keyManager.recordSkippedFeature("chat", "local", `Quick intent (${quick.action})`, "quick-intent");
         yield {
           sentence: quick.text,
           sentiment: quick.sentiment,
@@ -1075,6 +1356,9 @@ RULES:
           open_url: quick.open_url,
           native_url: quick.native_url,
           active_key: keyManager.getPublicStatus().activeLabel,
+          prompt_ms: Math.round((performance.now() - qStart) * 10) / 10,
+          model: "local",
+          route: `quick_intent:${quick.action}`,
           done: true,
         };
         return;
@@ -1089,23 +1373,29 @@ RULES:
     const candidates = keyManager.getOrderedCandidates();
     if (!candidates.length) {
       yield {
-        sentence:
-          "Please select a key in the top-right API key menu, or add GOOGLE_AI_API_KEY_1..5 or GROQ_API_KEY in Settings > Secrets, Sir.",
-        sentiment: "sorrow",
-        action: "error",
+        sentence: "",
+        sentiment: "neutral",
+        action: "system_notice",
         language: "en",
+        system_notice: {
+          kind: "error",
+          severity: "error",
+          text: "No AI API keys configured. Select a key or add GOOGLE_AI_API_KEY_1..5 or GROQ_API_KEY in Settings > Secrets.",
+          active_key: null,
+        },
         done: true,
       };
       return;
     }
 
-    this.history.push({ role: "user", content: text });
-    this.trimHistory();
+    this.pushUserTurn(text);
 
+    const promptStarted = performance.now();
     const isSmallTalk = !hasImage && this.isGreetingOrSmallTalk(text);
     const sysPrompt = isSmallTalk
       ? await this.getFastSmallTalkPrompt(lang, detectedInput, isForced, this.currentUserMood)
       : await this.getSystemPrompt(lang, Boolean(ctx.isMobile), text, this.currentUserMood, detectedInput, isForced);
+    const promptMs = Math.round((performance.now() - promptStarted) * 10) / 10;
 
     if (hasImage && imageBase64) {
       let visionResult;
@@ -1121,10 +1411,16 @@ RULES:
       } catch (err) {
         this.rollbackUserTurn(text);
         yield {
-          sentence: err instanceof Error ? err.message : "Could not process that image, Sir.",
-          sentiment: "sorrow",
-          action: "vision",
+          sentence: "",
+          sentiment: "neutral",
+          action: "system_notice",
           language: lang,
+          system_notice: {
+            kind: "error",
+            severity: "error",
+            text: err instanceof Error ? err.message : "Could not process that image.",
+            active_key: keyManager.getPublicStatus().activeLabel,
+          },
           done: true,
         };
         return;
@@ -1136,9 +1432,25 @@ RULES:
       }
 
       if (visionResult.ok) {
-        let outSentence = visionResult.reply;
-        if (visionResult.firstFailedLabel && visionResult.activeKey) {
-          outSentence = `${this.buildSwitchAnnouncement(lang, visionResult.firstFailedLabel, visionResult.activeKey)} ${outSentence}`.trim();
+        const outSentence = visionResult.reply;
+        if (visionResult.firstFailedLabel && visionResult.activeKey && visionResult.firstFailedLabel !== visionResult.activeKey) {
+          yield {
+            sentence: "",
+            sentiment: "neutral",
+            action: "system_notice",
+            language: lang,
+            active_key: visionResult.activeKey,
+            system_notice: {
+              kind: "key_switch",
+              severity: "info",
+              text: `Switched from ${visionResult.firstFailedLabel} to ${visionResult.activeKey}`,
+              announcement: this.buildSwitchAnnouncement(lang, visionResult.firstFailedLabel, visionResult.activeKey),
+              from_key: visionResult.firstFailedLabel,
+              to_key: visionResult.activeKey,
+              active_key: visionResult.activeKey,
+            },
+            done: false,
+          };
         }
         this.history.push({ role: "assistant", content: outSentence });
         yield {
@@ -1149,18 +1461,29 @@ RULES:
           active_key: visionResult.activeKey,
           extracted_text: visionResult.extractedText || null,
           vision_mode: visionResult.detectedMode,
+          prompt_ms: promptMs,
+          model: GEMINI_TEXT_MODEL,
+          route: `vision:${visionResult.detectedMode}`,
           done: true,
         };
         return;
       }
 
       this.rollbackUserTurn(text);
+      const vErr = String(visionResult.errStr || visionResult.reply || "");
+      const vIsQuota = vErr.includes("RESOURCE_EXHAUSTED") || vErr.includes("429");
       yield {
-        sentence: visionResult.reply,
-        sentiment: "sorrow",
-        action: "error",
+        sentence: "",
+        sentiment: "neutral",
+        action: "system_notice",
         language: "en",
         active_key: visionResult.activeKey,
+        system_notice: {
+          kind: vIsQuota ? "rate_limit" : "error",
+          severity: "error",
+          text: visionResult.reply || "Could not process that image right now.",
+          active_key: visionResult.activeKey,
+        },
         done: true,
       };
       return;
@@ -1175,24 +1498,92 @@ RULES:
         return;
       }
 
+      if (!isSmallTalk && slot.provider === "gemini") {
+        let switchedNoticeSent = false;
+        let slotFailed: { failover: boolean; errStr: string } | null = null;
+        for await (const ev of this.streamGeminiCandidate(slot, text, lang, ctx, signal, sysPrompt)) {
+          if (signal?.aborted) {
+            this.rollbackUserTurn(text);
+            return;
+          }
+          if (ev.kind === "notice") {
+            yield {
+              sentence: "",
+              sentiment: "neutral",
+              action: "system_notice",
+              language: lang,
+              active_key: slot.label,
+              system_notice: ev.notice,
+              done: false,
+            };
+          } else if (ev.kind === "chunk") {
+            if (!switchedNoticeSent) {
+              switchedNoticeSent = true;
+              keyManager.markKeySuccess(slot.id);
+              if (firstFailedLabel && firstFailedLabel !== slot.label) {
+                yield {
+                  sentence: "",
+                  sentiment: "neutral",
+                  action: "system_notice",
+                  language: lang,
+                  active_key: slot.label,
+                  system_notice: {
+                    kind: "key_switch",
+                    severity: "info",
+                    text: `Switched from ${firstFailedLabel} to ${slot.label}`,
+                    announcement: this.buildSwitchAnnouncement(lang, firstFailedLabel, slot.label),
+                    from_key: firstFailedLabel,
+                    to_key: slot.label,
+                    active_key: slot.label,
+                  },
+                  done: false,
+                };
+              }
+            }
+            yield { ...ev.chunk, active_key: slot.label, prompt_ms: promptMs };
+          } else if (ev.kind === "done") {
+            keyManager.markKeySuccess(slot.id);
+            return;
+          } else if (ev.kind === "fail") {
+            slotFailed = { failover: ev.failover, errStr: ev.errStr };
+          }
+        }
+        if (slotFailed) {
+          lastErrStr = slotFailed.errStr;
+          keyManager.markKeyFailure(slot.id, slotFailed.errStr);
+          if (!firstFailedLabel) firstFailedLabel = slot.label;
+          continue;
+        }
+        return;
+      }
+
       const result = isSmallTalk
         ? await this.tryFastSmallTalk(slot, text, lang, sysPrompt, signal)
-        : slot.provider === "gemini"
-          ? await this.tryGeminiCandidate(slot, text, lang, imageBase64, ctx, signal, sysPrompt)
-          : await this.tryGroqCandidate(slot, text, lang, ctx, signal, imageBase64, sysPrompt);
+        : await this.tryGroqCandidate(slot, text, lang, ctx, signal, imageBase64, sysPrompt);
 
       if (result.ok) {
         keyManager.markKeySuccess(slot.id);
-        const chunks = [...result.chunks];
-        if (firstFailedLabel && chunks.length > 0) {
-          const notice = this.buildSwitchAnnouncement(lang, firstFailedLabel, slot.label);
-          chunks[0] = {
-            ...chunks[0],
-            sentence: `${notice} ${chunks[0].sentence}`.trim(),
+        if (firstFailedLabel && firstFailedLabel !== slot.label) {
+          yield {
+            sentence: "",
+            sentiment: "neutral",
+            action: "system_notice",
+            language: lang,
+            active_key: slot.label,
+            system_notice: {
+              kind: "key_switch",
+              severity: "info",
+              text: `Switched from ${firstFailedLabel} to ${slot.label}`,
+              announcement: this.buildSwitchAnnouncement(lang, firstFailedLabel, slot.label),
+              from_key: firstFailedLabel,
+              to_key: slot.label,
+              active_key: slot.label,
+            },
+            done: false,
           };
         }
-        for (const ch of chunks) {
-          yield { ...ch, active_key: slot.label };
+        for (const ch of result.chunks) {
+          yield { ...ch, active_key: slot.label, prompt_ms: promptMs };
         }
         return;
       }
@@ -1214,17 +1605,23 @@ RULES:
     const isQuota = lastErrStr.includes("RESOURCE_EXHAUSTED") || lastErrStr.includes("429");
     const isAuth = this.isFailoverWorthy(lastErrStr) && !isQuota;
     const userMsg = isQuota
-      ? `All ${triedCount} configured API keys hit their rate limit, Sir. Wait 60 seconds or add another Google/Groq key in Settings > Secrets.`
+      ? `All ${triedCount} configured API keys hit rate limit. Wait 60s or switch key.`
       : isAuth
-        ? "None of the configured API keys are valid right now, Sir. Please check Settings > Secrets or tap the Key button to test."
-        : "My apologies Sir, there was a temporary connection issue across the AI keys.";
+        ? "Configured API keys appear invalid. Check Settings > Secrets or Key Pool."
+        : "Temporary connection issue across configured AI keys.";
 
     yield {
-      sentence: userMsg,
-      sentiment: "sorrow",
-      action: "error",
+      sentence: "",
+      sentiment: "neutral",
+      action: "system_notice",
       language: "en",
       active_key: keyManager.getPublicStatus().activeLabel,
+      system_notice: {
+        kind: isQuota ? "rate_limit" : "error",
+        severity: "error",
+        text: userMsg,
+        active_key: keyManager.getPublicStatus().activeLabel,
+      },
       done: true,
     };
   }
@@ -1233,20 +1630,24 @@ RULES:
     userMessage: string,
     ctx: ToolContext = {},
     languageHint?: string | null
-  ): Promise<{ reply: string; sentiment: string; language: string }> {
+  ): Promise<{ reply: string; sentiment: string; language: string; system_notice?: SystemNotice | null }> {
     const parts: string[] = [];
     let sentiment = "neutral";
     let replyLang = "en";
+    let lastNotice: SystemNotice | null = null;
     for await (const chunk of this.processStream(userMessage, languageHint, null, undefined, ctx)) {
+      if (chunk.system_notice) lastNotice = chunk.system_notice;
       if (chunk.sentence) parts.push(chunk.sentence);
       if (chunk.sentiment) sentiment = chunk.sentiment;
       if (chunk.language) replyLang = chunk.language;
     }
-    return { reply: parts.join(" ") || "Done, Sir.", sentiment, language: replyLang };
+    return { reply: parts.join(" ").trim(), sentiment, language: replyLang, system_notice: lastNotice };
   }
 
   reset(): void {
     this.history = [];
+    this.lastAssistantReply = "";
+    this.historyHydrated = true;
   }
 }
 

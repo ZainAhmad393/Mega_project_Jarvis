@@ -3,7 +3,6 @@ import { memory, parseStoredTimestamp } from "../memory.js";
 import {
   formatIsoWithOffset,
   getActiveTimezone,
-  getGreetingByHour,
   getZonedParts,
   parseWallTimeInZone,
 } from "../core/time.js";
@@ -164,28 +163,8 @@ export async function getWeather(city: string = ""): Promise<Record<string, any>
 }
 
 export async function morningBriefing(city: string = ""): Promise<Record<string, any>> {
-  const loc = contextManager.getResolvedLocation();
-  const z = getZonedParts(loc.timezone);
-  const greeting = getGreetingByHour(z.hour);
-  const cityText = city.trim() || (loc.city !== "Unknown" ? loc.city : "");
-  const nowStr = cityText
-    ? `${z.weekday}, ${z.localTime} ${z.tzAbbrev} in ${cityText}`
-    : `${z.weekday}, ${z.localTime} ${z.tzAbbrev}`;
-
-  const wx = await getWeather(city);
-  const todos = memory.getTodos("pending");
-  let tasksText: string;
-  if (todos.length) {
-    const parts = todos.slice(0, 5).map((t, i) => `${i + 1}. ${t.task}${t.due_time ? ` (${formatDueReadable(t.due_time)})` : ""}`);
-    tasksText = `You have ${todos.length} pending tasks: ${parts.join(", ")}.`;
-  } else {
-    tasksText = "Your schedule is currently clear with no pending tasks.";
-  }
-
-  return {
-    status: "success",
-    message: `${greeting}, Sir. It is ${nowStr}. ${wx.message || ""} ${tasksText}`.replace(/\s{2,}/g, " ").trim(),
-  };
+  const { proactiveEngine } = await import("../proactiveEngine.js");
+  return proactiveEngine.generateProactiveBriefing({ city });
 }
 
 // ------------------------------------------------------------------ media / web

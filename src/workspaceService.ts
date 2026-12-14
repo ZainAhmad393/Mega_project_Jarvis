@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { ThinkingLevel } from "@google/genai";
-import { getGeminiClient, GEMINI_LITE_MODEL, GEMINI_TEXT_MODEL } from "./geminiClient.js";
+import { getGeminiClientForKey, GEMINI_LITE_MODEL, GEMINI_TEXT_MODEL } from "./geminiClient.js";
+import { keyManager } from "./keyManager.js";
 import { memory } from "./memory.js";
 import { logger } from "./core/logger.js";
 
@@ -370,8 +371,10 @@ export class WorkspaceService {
 
       let summary = "";
       if (opts.summarize !== false) {
-        const ai = getGeminiClient();
+        const gSlot = keyManager.getOrderedCandidates().find((s) => s.provider === "gemini" && s.status !== "invalid") || null;
+        const ai = gSlot ? getGeminiClientForKey(gSlot.apiKey) : null;
         if (ai) {
+          const started = performance.now();
           try {
             const digestInput = details
               .map(
@@ -384,8 +387,25 @@ export class WorkspaceService {
               contents: `Summarize these ${details.length} Gmail messages cleanly in 2-3 spoken sentences (highlight urgent or unread items first, plain English ASCII, no markdown or emojis):\n\n${digestInput}`,
               config: { thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL } },
             });
+            keyManager.recordApiCall({
+              feature: "workspace",
+              slot: gSlot,
+              model: GEMINI_LITE_MODEL,
+              outcome: "ok",
+              durationMs: performance.now() - started,
+              detail: "Gmail summary",
+            });
             summary = (resp.text || "").replace(/[*_`#]/g, "").trim();
-          } catch {
+          } catch (err) {
+            const es = String(err);
+            keyManager.recordApiCall({
+              feature: "workspace",
+              slot: gSlot,
+              model: GEMINI_LITE_MODEL,
+              outcome: es.includes("RESOURCE_EXHAUSTED") || es.includes("429") ? "rate_limit" : "error",
+              durationMs: performance.now() - started,
+              detail: es,
+            });
             // fallback to deterministic summary below
           }
         }
@@ -463,16 +483,35 @@ export class WorkspaceService {
         }
 
         let summary = `Opened '${meta.name}' (${meta.mimeType}).`;
-        const ai = getGeminiClient();
+        const dSlot = keyManager.getOrderedCandidates().find((s) => s.provider === "gemini" && s.status !== "invalid") || null;
+        const ai = dSlot ? getGeminiClientForKey(dSlot.apiKey) : null;
         if (ai && contentPreview.trim()) {
+          const started = performance.now();
           try {
             const resp = await ai.models.generateContent({
               model: GEMINI_TEXT_MODEL,
               contents: `Briefly summarize this Google Drive file '${meta.name}' in 2-3 clear sentences (no markdown):\n\n${contentPreview.slice(0, 2800)}`,
               config: { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } },
             });
+            keyManager.recordApiCall({
+              feature: "workspace",
+              slot: dSlot,
+              model: GEMINI_TEXT_MODEL,
+              outcome: "ok",
+              durationMs: performance.now() - started,
+              detail: "Drive file summary",
+            });
             if (resp.text?.trim()) summary = resp.text.replace(/[*_`#]/g, "").trim();
-          } catch {
+          } catch (err) {
+            const es = String(err);
+            keyManager.recordApiCall({
+              feature: "workspace",
+              slot: dSlot,
+              model: GEMINI_TEXT_MODEL,
+              outcome: es.includes("RESOURCE_EXHAUSTED") || es.includes("429") ? "rate_limit" : "error",
+              durationMs: performance.now() - started,
+              detail: es,
+            });
             // fallback
           }
         }

@@ -208,6 +208,7 @@ class VisionEngine {
 
     for (const vm of models) {
       if (signal?.aborted) return { ok: false, failover: false, errStr: "aborted" };
+      const started = performance.now();
       try {
         const resp = await ai.models.generateContent({
           model: vm.model,
@@ -222,12 +223,28 @@ class VisionEngine {
             thinkingConfig: { thinkingLevel: vm.level },
           },
         });
+        keyManager.recordApiCall({
+          feature: "vision",
+          slot,
+          model: vm.model,
+          outcome: "ok",
+          durationMs: performance.now() - started,
+        });
         return { ok: true, rawText: resp.text || "" };
       } catch (err) {
         if (signal?.aborted) return { ok: false, failover: false, errStr: "aborted" };
         lastErr = err;
         const es = String(err);
-        if (!(es.includes("RESOURCE_EXHAUSTED") || es.includes("429"))) break;
+        const isRl = es.includes("RESOURCE_EXHAUSTED") || es.includes("429");
+        keyManager.recordApiCall({
+          feature: "vision",
+          slot,
+          model: vm.model,
+          outcome: isRl ? "rate_limit" : "error",
+          durationMs: performance.now() - started,
+          detail: es,
+        });
+        if (!isRl) break;
       }
     }
     const errStr = String(lastErr || "Gemini vision error");
@@ -242,8 +259,9 @@ class VisionEngine {
     systemPrompt: string,
     signal?: AbortSignal
   ): Promise<{ ok: true; rawText: string } | { ok: false; failover: boolean; errStr: string }> {
+    const visionModel = (process.env.GROQ_VISION_MODEL || "meta-llama/llama-4-scout-17b-16e-instruct").trim();
+    const started = performance.now();
     try {
-      const visionModel = (process.env.GROQ_VISION_MODEL || "meta-llama/llama-4-scout-17b-16e-instruct").trim();
       const dataUrl = `data:${mimeType};base64,${b64Data}`;
       const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
         method: "POST",
@@ -270,10 +288,26 @@ class VisionEngine {
       });
       if (!res.ok) throw new Error(`Groq vision ${res.status}`);
       const json = (await res.json()) as any;
+      keyManager.recordApiCall({
+        feature: "vision",
+        slot,
+        model: visionModel,
+        outcome: "ok",
+        durationMs: performance.now() - started,
+      });
       return { ok: true, rawText: String(json?.choices?.[0]?.message?.content || "") };
     } catch (err) {
       if (signal?.aborted) return { ok: false, failover: false, errStr: "aborted" };
       const errStr = String(err);
+      const isRl = errStr.includes("RESOURCE_EXHAUSTED") || errStr.includes("429");
+      keyManager.recordApiCall({
+        feature: "vision",
+        slot,
+        model: visionModel,
+        outcome: isRl ? "rate_limit" : "error",
+        durationMs: performance.now() - started,
+        detail: errStr,
+      });
       return { ok: false, failover: isFailoverWorthy(errStr), errStr };
     }
   }

@@ -1,5 +1,6 @@
 import { ThinkingLevel } from "@google/genai";
-import { getGeminiClient, GEMINI_LITE_MODEL, GEMINI_TEXT_MODEL } from "./geminiClient.js";
+import { getGeminiClientForKey, GEMINI_LITE_MODEL, GEMINI_TEXT_MODEL } from "./geminiClient.js";
+import { keyManager } from "./keyManager.js";
 import { memory, AgentPlanRunRecord, AgentPlanStepRecord } from "./memory.js";
 import { toolRegistry } from "./tools/registry.js";
 import { ToolContext } from "./tools/types.js";
@@ -40,9 +41,12 @@ async function buildPlanSteps(goal: string): Promise<PlannedStepRaw[]> {
     .map((t) => `${t.name} (${t.permissionLevel}): ${t.description}`)
     .join("\n");
 
-  const ai = getGeminiClient();
+  const geminiSlots = keyManager.getOrderedCandidates().filter((s) => s.provider === "gemini" && s.status !== "invalid");
+  const slot = geminiSlots[0] || null;
+  const ai = slot ? getGeminiClientForKey(slot.apiKey) : null;
   if (ai) {
     for (const model of [GEMINI_TEXT_MODEL, GEMINI_LITE_MODEL]) {
+      const started = performance.now();
       try {
         const resp = await ai.models.generateContent({
           model,
@@ -59,6 +63,14 @@ async function buildPlanSteps(goal: string): Promise<PlannedStepRaw[]> {
             responseMimeType: "application/json",
             thinkingConfig: { thinkingLevel: model === GEMINI_TEXT_MODEL ? ThinkingLevel.LOW : ThinkingLevel.MINIMAL },
           },
+        });
+        keyManager.recordApiCall({
+          feature: "planner",
+          slot,
+          model,
+          outcome: "ok",
+          durationMs: performance.now() - started,
+          detail: "buildPlanSteps",
         });
         const raw = (resp.text || "").trim();
         const match = raw.match(/\[[\s\S]*\]/);
@@ -77,6 +89,15 @@ async function buildPlanSteps(goal: string): Promise<PlannedStepRaw[]> {
           }
         }
       } catch (err) {
+        const es = String(err);
+        keyManager.recordApiCall({
+          feature: "planner",
+          slot,
+          model,
+          outcome: es.includes("RESOURCE_EXHAUSTED") || es.includes("429") ? "rate_limit" : "error",
+          durationMs: performance.now() - started,
+          detail: es,
+        });
         logger.warn("planner", `Planner draft error on ${model}`, { error: err instanceof Error ? err.message : String(err) });
       }
     }
@@ -200,8 +221,10 @@ export async function runAgentPlan(goal: string, ctx: ToolContext = {}): Promise
     .map((s) => `${s.index}. ${s.title} (${s.outputSummary || s.status})`)
     .join(" | ")}.`;
 
-  const ai = getGeminiClient();
+  const rSlot = keyManager.getOrderedCandidates().find((s) => s.provider === "gemini" && s.status !== "invalid") || null;
+  const ai = rSlot ? getGeminiClientForKey(rSlot.apiKey) : null;
   if (ai) {
+    const started = performance.now();
     try {
       const resp = await ai.models.generateContent({
         model: GEMINI_LITE_MODEL,
@@ -213,10 +236,27 @@ export async function runAgentPlan(goal: string, ctx: ToolContext = {}): Promise
         ].join("\n\n"),
         config: { thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL } },
       });
+      keyManager.recordApiCall({
+        feature: "planner",
+        slot: rSlot,
+        model: GEMINI_LITE_MODEL,
+        outcome: "ok",
+        durationMs: performance.now() - started,
+        detail: "runAgentPlan summary",
+      });
       if (resp.text?.trim()) {
         report = resp.text.replace(/[*_`#]/g, "").trim();
       }
-    } catch {
+    } catch (err) {
+      const es = String(err);
+      keyManager.recordApiCall({
+        feature: "planner",
+        slot: rSlot,
+        model: GEMINI_LITE_MODEL,
+        outcome: es.includes("RESOURCE_EXHAUSTED") || es.includes("429") ? "rate_limit" : "error",
+        durationMs: performance.now() - started,
+        detail: es,
+      });
       // keep deterministic report
     }
   }

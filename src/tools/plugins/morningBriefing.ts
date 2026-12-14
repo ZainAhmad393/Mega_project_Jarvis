@@ -3,7 +3,8 @@ import { proactiveEngine } from "../../proactiveEngine.js";
 
 export const morningBriefingPlugin: ToolPlugin = {
   name: "morning_briefing",
-  description: "Proactive daily intelligence briefing with current local time, weather, pending tasks, live news, Google Calendar schedule, and smart insights.",
+  description:
+    "Grounded daily intelligence briefing fetched in parallel: local time greeting, real Open-Meteo weather, real pending tasks, real Google Calendar events, and live RSS news with named sources. Returns partial data or 'nothing new' instead of fabricating.",
   permissionLevel: "safe",
   parameters: {
     type: "object",
