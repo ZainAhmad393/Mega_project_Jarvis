@@ -1,5 +1,15 @@
+import fs from "node:fs";
+import path from "node:path";
 import { db, MonitorRuleRecord, AgentPlanRunRecord, AgentPlanStepRecord } from "./db/database.js";
 import { vectorMemory } from "./rag/vectorMemory.js";
+import {
+  assertNotSensitiveMemory,
+  attachSecurityPersistence,
+  decryptBuffer,
+  encryptBuffer,
+  maskSensitivePii,
+  recordSecurityAudit,
+} from "./core/security.js";
 import {
   APP_TIMEZONE,
   type ZonedTimeParts,
@@ -205,6 +215,9 @@ export class MemoryManager {
 
   hydrateFromDatabase(): void {
     const s = db.getState();
+    attachSecurityPersistence(s.securityState, (nextSec) => {
+      db.saveSecurityState(nextSec);
+    });
 
     // Share underlying arrays so local JSON flush always captures latest state
     this.todos = s.todos;
@@ -231,6 +244,7 @@ export class MemoryManager {
 
     this.seedStarterSkills(true);
     this.syncMapArraysToDbState();
+    this.pruneByRetentionDays(s.securityState.retentionDays || 90);
     this.invalidatePromptCache();
   }
 
@@ -642,7 +656,29 @@ export class MemoryManager {
     }
   }
 
-  // ------------------ Enterprise Workspace Files Vault ------------------
+  // ------------------ Enterprise Workspace Files Vault (Confined + Encrypted) ------------------
+  private getConfinedVaultDir(): string {
+    const rawDir = (process.env.JARVIS_VAULT_DIR || "").trim();
+    const base = rawDir ? path.resolve(rawDir) : path.resolve(process.cwd(), "data", "vault");
+    const faceDir = path.resolve(process.cwd(), "face");
+    if (base === faceDir || base.startsWith(faceDir + path.sep)) {
+      throw new Error("Vault directory must reside outside web root.");
+    }
+    fs.mkdirSync(base, { recursive: true, mode: 0o700 });
+    return base;
+  }
+
+  private getVaultDiskPath(id: string): string {
+    const vaultDir = this.getConfinedVaultDir();
+    const cleanId = path.basename(id).replace(/[^a-zA-Z0-9_-]/g, "");
+    if (!cleanId) throw new Error("Invalid vault file identifier");
+    const target = path.resolve(vaultDir, `${cleanId}.jvault`);
+    if (!target.startsWith(vaultDir + path.sep)) {
+      throw new Error("Path traversal blocked");
+    }
+    return target;
+  }
+
   saveWorkspaceFile(params: {
     filename: string;
     format: string;
@@ -653,9 +689,10 @@ export class MemoryManager {
     buffer: Buffer;
   }): Omit<WorkspaceFileRecord, "buffer"> {
     const id = `file-${this.nextFileId++}-${Date.now().toString(36)}`;
+    const safeName = path.basename(String(params.filename || "output.bin")).replace(/[^\w.\- ]+/g, "_").slice(0, 96) || "output.bin";
     const record: WorkspaceFileRecord = {
       id,
-      filename: params.filename,
+      filename: safeName,
       format: params.format,
       mime_type: params.mime_type,
       size_bytes: params.buffer.length,
@@ -665,9 +702,19 @@ export class MemoryManager {
       created_at: toUtcIsoSeconds(),
       buffer: params.buffer,
     };
+    try {
+      const diskPath = this.getVaultDiskPath(id);
+      fs.writeFileSync(diskPath, encryptBuffer(params.buffer), { mode: 0o600 });
+    } catch {
+      // non-fatal if read-only fs; kept encrypted in memory vault
+    }
     this.workspaceFiles.unshift(record);
     if (this.workspaceFiles.length > 30) {
+      const dropped = this.workspaceFiles.slice(30);
       this.workspaceFiles = this.workspaceFiles.slice(0, 30);
+      for (const old of dropped) {
+        try { fs.unlinkSync(this.getVaultDiskPath(old.id)); } catch {}
+      }
     }
     const { buffer: _buf, ...meta } = record;
     return meta;
@@ -678,13 +725,28 @@ export class MemoryManager {
   }
 
   getWorkspaceFile(id: string): WorkspaceFileRecord | null {
-    return this.workspaceFiles.find((f) => f.id === id) || null;
+    const found = this.workspaceFiles.find((f) => f.id === id);
+    if (!found) return null;
+    if (found.buffer?.length) return found;
+    try {
+      const diskPath = this.getVaultDiskPath(id);
+      if (fs.existsSync(diskPath)) {
+        found.buffer = decryptBuffer(fs.readFileSync(diskPath));
+        return found;
+      }
+    } catch {
+      return null;
+    }
+    return found;
   }
 
   deleteWorkspaceFile(id: string): boolean {
     const idx = this.workspaceFiles.findIndex((f) => f.id === id);
     if (idx === -1) return false;
     this.workspaceFiles.splice(idx, 1);
+    try {
+      fs.unlinkSync(this.getVaultDiskPath(id));
+    } catch {}
     return true;
   }
 
@@ -776,20 +838,26 @@ export class MemoryManager {
   // ------------------ User Memory & Facts ------------------
   remember(key: string, value: string, category: string = "general"): MemoryFact {
     const cleanKey = key.trim().toLowerCase();
+    const cleanValue = value.trim();
+    if (!cleanKey.startsWith("__jarvis_")) {
+      assertNotSensitiveMemory(cleanKey, cleanValue);
+    }
     const fact: MemoryFact = {
       key: cleanKey,
-      value: value.trim(),
+      value: cleanValue,
       category,
       updated_at: toUtcIsoSeconds(),
     };
     this.memoriesMap.set(cleanKey, fact);
     this.syncMapArraysToDbState();
     db.saveMemoryFact(fact);
-    vectorMemory.enqueueIndex({
-      content: `${fact.key}: ${fact.value}`,
-      sourceType: "fact",
-      role: "user",
-    });
+    if (!cleanKey.startsWith("__jarvis_")) {
+      vectorMemory.enqueueIndex({
+        content: `${fact.key}: ${fact.value}`,
+        sourceType: "fact",
+        role: "user",
+      });
+    }
     this.invalidatePromptCache();
     return { ...fact };
   }
@@ -922,10 +990,11 @@ export class MemoryManager {
   // ------------------ Persistent Chat History ------------------
   saveChatMessage(role: string, content: string, actionUrl: string | null = null): number {
     if (!content || !content.trim()) return 0;
+    const maskedContent = maskSensitivePii(content.trim());
     const msg: ChatMessage = {
       id: this.nextChatId++,
       role: role.trim(),
-      content: content.trim(),
+      content: maskedContent,
       action_url: actionUrl,
       created_at: toUtcIsoSeconds(),
     };
@@ -950,6 +1019,68 @@ export class MemoryManager {
   clearChatMessages(): void {
     this.chatMessages.length = 0;
     db.clearAllChatMessages();
+  }
+
+  // ------------------ Privacy Retention, Export & Wipe ------------------
+  pruneByRetentionDays(days: number): { removedChat: number; removedEpisodes: number; removedIssues: number } {
+    const cleanDays = Math.max(1, Math.min(3650, Math.round(Number(days) || 90)));
+    const cutoffMs = Date.now() - cleanDays * 24 * 3600_000;
+    const keepAfter = (iso: string): boolean => {
+      const t = Date.parse(iso);
+      return !Number.isFinite(t) || t >= cutoffMs;
+    };
+
+    const prevChat = this.chatMessages.length;
+    const nextChat = this.chatMessages.filter((m) => keepAfter(m.created_at));
+    if (nextChat.length !== prevChat) {
+      this.chatMessages.splice(0, this.chatMessages.length, ...nextChat);
+    }
+
+    const prevEp = this.episodes.length;
+    const nextEp = this.episodes.filter((e) => keepAfter(e.created_at));
+    if (nextEp.length !== prevEp) {
+      this.episodes.splice(0, this.episodes.length, ...nextEp);
+    }
+
+    const prevIss = this.systemIssues.length;
+    const nextIss = this.systemIssues.filter((i) => keepAfter(i.created_at));
+    if (nextIss.length !== prevIss) {
+      this.systemIssues.splice(0, this.systemIssues.length, ...nextIss);
+    }
+
+    if (prevChat !== nextChat.length || prevEp !== nextEp.length || prevIss !== nextIss.length) {
+      this.syncMapArraysToDbState();
+      db.flushLocalSync();
+    }
+    return {
+      removedChat: prevChat - nextChat.length,
+      removedEpisodes: prevEp - nextEp.length,
+      removedIssues: prevIss - nextIss.length,
+    };
+  }
+
+  exportAllUserData(): Record<string, any> {
+    return {
+      exported_at: toUtcIsoSeconds(),
+      todos: this.getTodos(null),
+      completed_tasks: this.getCompletedHistory(500),
+      memories: this.recall(),
+      contacts: this.listContacts(),
+      skills: this.getSkills(),
+      episodes: [...this.episodes],
+      monitors: this.listMonitors(),
+      chat_messages: [...this.chatMessages],
+    };
+  }
+
+  wipeAllUserData(preserveSecurityAuth = true): void {
+    for (const f of this.workspaceFiles) {
+      try { fs.unlinkSync(this.getVaultDiskPath(f.id)); } catch {}
+    }
+    this.workspaceFiles = [];
+    db.wipeAllUserTables(preserveSecurityAuth);
+    this.hydrateFromDatabase();
+    recordSecurityAudit("user_data_wiped", "critical", "owner", "owner", "local", "Owner initiated full data wipe");
   }
 
   // ------------------ Proactive Watchers / Monitors ------------------

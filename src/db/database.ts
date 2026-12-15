@@ -2,6 +2,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { Pool } from "pg";
 import { logger } from "../core/logger.js";
+import {
+  createDefaultSecurityState,
+  decryptJson,
+  decryptString,
+  encryptJson,
+  encryptString,
+  type PersistedSecurityState,
+} from "../core/security.js";
 import type {
   TodoItem,
   TaskCompletion,
@@ -67,6 +75,7 @@ export interface PersistedDatabaseState {
   vectorMemories: VectorMemoryRecord[];
   monitors: MonitorRuleRecord[];
   agentPlanRuns: AgentPlanRunRecord[];
+  securityState: PersistedSecurityState;
   counters: {
     nextTodoId: number;
     nextCompletionId: number;
@@ -145,6 +154,7 @@ function emptyState(): PersistedDatabaseState {
     vectorMemories: [],
     monitors: [],
     agentPlanRuns: [],
+    securityState: createDefaultSecurityState(),
     counters: {
       nextTodoId: 1,
       nextCompletionId: 1,
@@ -383,6 +393,12 @@ export class JarvisDatabase {
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS jarvis_security_state (
+        id INTEGER PRIMARY KEY DEFAULT 1,
+        payload TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
     `);
 
     if (this.pgVectorEnabled) {
@@ -432,6 +448,7 @@ export class JarvisDatabase {
       vecRes,
       monRes,
       planRes,
+      secRes,
     ] = await Promise.all([
       this.pool.query("SELECT * FROM jarvis_todos ORDER BY id ASC"),
       this.pool.query("SELECT * FROM jarvis_task_completions ORDER BY id ASC"),
@@ -448,20 +465,39 @@ export class JarvisDatabase {
       ),
       this.pool.query("SELECT * FROM jarvis_monitors ORDER BY id ASC"),
       this.pool.query("SELECT * FROM jarvis_agent_runs ORDER BY id ASC"),
+      this.pool.query("SELECT payload FROM jarvis_security_state WHERE id = 1"),
     ]);
 
     s.todos = todosRes.rows;
     s.taskCompletions = compRes.rows;
-    s.memories = memRes.rows;
-    s.contacts = contactRes.rows;
-    s.skills = skillRes.rows;
-    s.episodes = epRes.rows;
-    s.systemIssues = issueRes.rows;
-    s.pendingActions = pendingRes.rows.map((r) => ({
+    s.memories = memRes.rows.map((r) => ({
       ...r,
-      payload: typeof r.payload === "string" ? JSON.parse(r.payload) : r.payload || {},
+      value: decryptString(String(r.value || "")),
     }));
-    s.chatMessages = chatRes.rows;
+    s.contacts = contactRes.rows.map((r) => ({
+      ...r,
+      phone: decryptString(String(r.phone || "")),
+      email: decryptString(String(r.email || "")),
+      notes: decryptString(String(r.notes || "")),
+    }));
+    s.skills = skillRes.rows;
+    s.episodes = epRes.rows.map((r) => ({
+      ...r,
+      summary: decryptString(String(r.summary || "")),
+    }));
+    s.systemIssues = issueRes.rows;
+    s.pendingActions = pendingRes.rows.map((r) => {
+      const parsedPayload = typeof r.payload === "string" ? JSON.parse(r.payload) : r.payload || {};
+      return {
+        ...r,
+        summary: decryptString(String(r.summary || "")),
+        payload: decryptJson<Record<string, any>>(parsedPayload, {}),
+      };
+    });
+    s.chatMessages = chatRes.rows.map((r) => ({
+      ...r,
+      content: decryptString(String(r.content || "")),
+    }));
     if (lifeRes.rows[0]?.state) {
       s.virtualLife =
         typeof lifeRes.rows[0].state === "string"
@@ -473,7 +509,7 @@ export class JarvisDatabase {
       .reverse()
       .map((r) => ({
         id: Number(r.id),
-        content: String(r.content || ""),
+        content: decryptString(String(r.content || "")),
         source_type: (r.source_type || "chat") as VectorMemoryRecord["source_type"],
         role: String(r.role || "user"),
         metadata: typeof r.metadata === "string" ? JSON.parse(r.metadata) : r.metadata || {},
@@ -488,6 +524,12 @@ export class JarvisDatabase {
       ...r,
       steps: typeof r.steps === "string" ? JSON.parse(r.steps) : r.steps || [],
     }));
+    if (secRes.rows[0]?.payload) {
+      s.securityState = {
+        ...createDefaultSecurityState(),
+        ...decryptJson<Partial<PersistedSecurityState>>(secRes.rows[0].payload, {}),
+      };
+    }
 
     s.counters = {
       nextTodoId: this.maxId(s.todos) + 1,
@@ -528,21 +570,50 @@ export class JarvisDatabase {
         return;
       }
       const raw = fs.readFileSync(this.localFilePath, "utf8");
-      const parsed = JSON.parse(raw) as Partial<PersistedDatabaseState>;
+      const parsed = JSON.parse(raw) as Partial<PersistedDatabaseState> & { securityStateEnc?: string };
       const s = emptyState();
       if (Array.isArray(parsed.todos)) s.todos = parsed.todos;
       if (Array.isArray(parsed.taskCompletions)) s.taskCompletions = parsed.taskCompletions;
-      if (Array.isArray(parsed.memories)) s.memories = parsed.memories;
-      if (Array.isArray(parsed.contacts)) s.contacts = parsed.contacts;
+      if (Array.isArray(parsed.memories)) {
+        s.memories = parsed.memories.map((m) => ({ ...m, value: decryptString(m.value) }));
+      }
+      if (Array.isArray(parsed.contacts)) {
+        s.contacts = parsed.contacts.map((c) => ({
+          ...c,
+          phone: decryptString(c.phone),
+          email: decryptString(c.email),
+          notes: decryptString(c.notes),
+        }));
+      }
       if (Array.isArray(parsed.skills)) s.skills = parsed.skills;
-      if (Array.isArray(parsed.episodes)) s.episodes = parsed.episodes;
+      if (Array.isArray(parsed.episodes)) {
+        s.episodes = parsed.episodes.map((e) => ({ ...e, summary: decryptString(e.summary) }));
+      }
       if (Array.isArray(parsed.systemIssues)) s.systemIssues = parsed.systemIssues;
-      if (Array.isArray(parsed.pendingActions)) s.pendingActions = parsed.pendingActions;
-      if (Array.isArray(parsed.chatMessages)) s.chatMessages = parsed.chatMessages;
+      if (Array.isArray(parsed.pendingActions)) {
+        s.pendingActions = parsed.pendingActions.map((a) => ({
+          ...a,
+          summary: decryptString(a.summary),
+          payload: decryptJson<Record<string, any>>(a.payload, {}),
+        }));
+      }
+      if (Array.isArray(parsed.chatMessages)) {
+        s.chatMessages = parsed.chatMessages.map((m) => ({ ...m, content: decryptString(m.content) }));
+      }
       if (parsed.virtualLife) s.virtualLife = parsed.virtualLife;
-      if (Array.isArray(parsed.vectorMemories)) s.vectorMemories = parsed.vectorMemories;
+      if (Array.isArray(parsed.vectorMemories)) {
+        s.vectorMemories = parsed.vectorMemories.map((v) => ({ ...v, content: decryptString(v.content) }));
+      }
       if (Array.isArray(parsed.monitors)) s.monitors = parsed.monitors;
       if (Array.isArray(parsed.agentPlanRuns)) s.agentPlanRuns = parsed.agentPlanRuns;
+      if (typeof parsed.securityStateEnc === "string") {
+        s.securityState = {
+          ...createDefaultSecurityState(),
+          ...decryptJson<Partial<PersistedSecurityState>>(parsed.securityStateEnc, {}),
+        };
+      } else if (parsed.securityState) {
+        s.securityState = { ...createDefaultSecurityState(), ...parsed.securityState };
+      }
       s.counters = {
         nextTodoId: Math.max(parsed.counters?.nextTodoId || 1, this.maxId(s.todos) + 1),
         nextCompletionId: Math.max(parsed.counters?.nextCompletionId || 1, this.maxId(s.taskCompletions) + 1),
@@ -576,9 +647,35 @@ export class JarvisDatabase {
     if (this.mode !== "local-file") return;
     try {
       const dir = path.dirname(this.localFilePath);
-      fs.mkdirSync(dir, { recursive: true });
+      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+      const encryptedSnapshot = {
+        todos: this.state.todos,
+        taskCompletions: this.state.taskCompletions,
+        memories: this.state.memories.map((m) => ({ ...m, value: encryptString(m.value) })),
+        contacts: this.state.contacts.map((c) => ({
+          ...c,
+          phone: encryptString(c.phone),
+          email: encryptString(c.email),
+          notes: encryptString(c.notes),
+        })),
+        skills: this.state.skills,
+        episodes: this.state.episodes.map((e) => ({ ...e, summary: encryptString(e.summary) })),
+        systemIssues: this.state.systemIssues,
+        pendingActions: this.state.pendingActions.map((a) => ({
+          ...a,
+          summary: encryptString(a.summary),
+          payload: { __enc: encryptJson(a.payload || {}) },
+        })),
+        chatMessages: this.state.chatMessages.map((m) => ({ ...m, content: encryptString(m.content) })),
+        virtualLife: this.state.virtualLife,
+        vectorMemories: this.state.vectorMemories.map((v) => ({ ...v, content: encryptString(v.content) })),
+        monitors: this.state.monitors,
+        agentPlanRuns: this.state.agentPlanRuns,
+        securityStateEnc: encryptJson(this.state.securityState),
+        counters: this.state.counters,
+      };
       const tmp = `${this.localFilePath}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(this.state, null, 2), "utf8");
+      fs.writeFileSync(tmp, JSON.stringify(encryptedSnapshot, null, 2), { encoding: "utf8", mode: 0o600 });
       fs.renameSync(tmp, this.localFilePath);
     } catch (err) {
       logger.error("db", "Failed to flush local DB snapshot", {
@@ -664,7 +761,7 @@ export class JarvisDatabase {
            value = EXCLUDED.value,
            category = EXCLUDED.category,
            updated_at = EXCLUDED.updated_at`,
-        [fact.key, fact.value, fact.category, fact.updated_at]
+        [fact.key, encryptString(fact.value), fact.category, fact.updated_at]
       );
     });
   }
@@ -703,14 +800,14 @@ export class JarvisDatabase {
           contact.key,
           contact.name,
           contact.display_name,
-          contact.phone,
-          contact.email,
+          encryptString(contact.phone),
+          encryptString(contact.email),
           contact.instagram,
           contact.facebook,
           contact.tiktok,
           contact.twitter,
           contact.linkedin,
-          contact.notes,
+          encryptString(contact.notes),
           contact.updated_at,
         ]
       );
@@ -751,7 +848,7 @@ export class JarvisDatabase {
         `INSERT INTO jarvis_episodes (id, summary, importance, created_at)
          VALUES ($1,$2,$3,$4)
          ON CONFLICT (id) DO NOTHING`,
-        [ep.id, ep.summary, ep.importance, ep.created_at]
+        [ep.id, encryptString(ep.summary), ep.importance, ep.created_at]
       );
     });
   }
@@ -779,7 +876,14 @@ export class JarvisDatabase {
         `INSERT INTO jarvis_pending_actions (id, action_type, payload, summary, status, created_at)
          VALUES ($1,$2,$3::jsonb,$4,$5,$6)
          ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status`,
-        [action.id, action.action_type, JSON.stringify(action.payload || {}), action.summary, action.status, action.created_at]
+        [
+          action.id,
+          action.action_type,
+          JSON.stringify({ __enc: encryptJson(action.payload || {}) }),
+          encryptString(action.summary),
+          action.status,
+          action.created_at,
+        ]
       );
     });
   }
@@ -790,7 +894,7 @@ export class JarvisDatabase {
         `INSERT INTO jarvis_chat_messages (id, role, content, action_url, created_at)
          VALUES ($1,$2,$3,$4,$5)
          ON CONFLICT (id) DO NOTHING`,
-        [msg.id, msg.role, msg.content, msg.action_url, msg.created_at]
+        [msg.id, msg.role, encryptString(msg.content), msg.action_url, msg.created_at]
       );
     });
   }
@@ -813,6 +917,50 @@ export class JarvisDatabase {
     });
   }
 
+  saveSecurityState(sec: PersistedSecurityState): void {
+    this.state.securityState = sec;
+    this.enqueuePg("saveSecurityState", async (pool) => {
+      await pool.query(
+        `INSERT INTO jarvis_security_state (id, payload, updated_at)
+         VALUES (1, $1, $2)
+         ON CONFLICT (id) DO UPDATE SET payload = EXCLUDED.payload, updated_at = EXCLUDED.updated_at`,
+        [encryptJson(sec), new Date().toISOString()]
+      );
+    });
+  }
+
+  wipeAllUserTables(preserveSecurityAuth = true): void {
+    const keptSec = preserveSecurityAuth ? this.state.securityState : createDefaultSecurityState();
+    const s = emptyState();
+    s.securityState = keptSec;
+    this.state = s;
+    if (this.mode !== "postgres") {
+      this.flushLocalSync();
+      return;
+    }
+    this.enqueuePg("wipeAllUserTables", async (pool) => {
+      await pool.query(`
+        TRUNCATE TABLE
+          jarvis_todos,
+          jarvis_task_completions,
+          jarvis_memories,
+          jarvis_contacts,
+          jarvis_skills,
+          jarvis_episodes,
+          jarvis_system_issues,
+          jarvis_pending_actions,
+          jarvis_chat_messages,
+          jarvis_vector_memories,
+          jarvis_monitors,
+          jarvis_agent_runs,
+          jarvis_virtual_life
+      `);
+      if (!preserveSecurityAuth) {
+        await pool.query("TRUNCATE TABLE jarvis_security_state");
+      }
+    });
+  }
+
   saveVectorMemory(rec: VectorMemoryRecord): void {
     this.state.vectorMemories.push(rec);
     if (this.state.vectorMemories.length > 1000) {
@@ -828,7 +976,7 @@ export class JarvisDatabase {
          ON CONFLICT (id) DO NOTHING`,
         [
           rec.id,
-          rec.content,
+          encryptString(rec.content),
           rec.source_type,
           rec.role,
           JSON.stringify(rec.metadata || {}),
@@ -859,7 +1007,7 @@ export class JarvisDatabase {
         return res.rows
           .map((r) => ({
             id: Number(r.id),
-            content: String(r.content),
+            content: decryptString(String(r.content || "")),
             source_type: String(r.source_type),
             role: String(r.role),
             score: Number(r.score || 0),

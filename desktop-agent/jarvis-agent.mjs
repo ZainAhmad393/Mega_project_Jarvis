@@ -86,9 +86,28 @@ function getSearchableRoots(folder = "documents") {
   return [base, ...customWhitelist.extraRoots];
 }
 
+const BLOCKED_LOCAL_FINANCIAL_REGEX =
+  /\b(hbl|habib bank|meezan|ubl|mcb|alfalah|allied bank|askari|faysal bank|standard chartered|sadapay|nayapay|easypaisa|jazzcash|raast|paypal|venmo|zelle|cashapp|revolut|wise|monzo|chase|bank of america|wells fargo|citibank|hsbc|barclays|amex|payoneer|coinbase|binance|kraken|bybit|okx|metamask|trust wallet|ledger|trezor|robinhood|etrade|fidelity|schwab|ibkr|1password|bitwarden|lastpass|dashlane|keepass|google authenticator|authy|netbanking|online banking|mobile banking|bank app|crypto wallet)\b/i;
+
+const BLOCKED_SENSITIVE_FILENAMES =
+  /(\.env|\.ssh|\.aws|\.gnupg|id_rsa|id_ed25519|keychain|login data|cookies\.sqlite|wallet\.dat|seed[-_ ]?phrase)/i;
+
+function assertSafeLocalPayload(action, payload) {
+  const serialized = JSON.stringify(payload || {});
+  if (BLOCKED_LOCAL_FINANCIAL_REGEX.test(serialized)) {
+    throw new Error(`Security policy on ${DEVICE_NAME} blocks financial, banking, or credential-vault operations (${action}).`);
+  }
+  if (BLOCKED_SENSITIVE_FILENAMES.test(serialized)) {
+    throw new Error(`Security policy on ${DEVICE_NAME} blocks accessing sensitive key/credential files.`);
+  }
+}
+
 function resolveConfinedPath(rawPath, defaultFolder = "documents") {
   const clean = String(rawPath || "").trim();
   if (!clean) throw new Error("Empty file path");
+  if (BLOCKED_SENSITIVE_FILENAMES.test(clean)) {
+    throw new Error("Access denied: sensitive credential/key files are blocked.");
+  }
 
   const folderKey = String(defaultFolder || "documents").toLowerCase();
   const baseDir = ALLOWED_ROOTS[folderKey] || ALLOWED_ROOTS.documents;
@@ -229,6 +248,7 @@ async function runPowerShell(script, envVars = {}) {
 }
 
 async function executeDesktopCommand(action, payload = {}) {
+  assertSafeLocalPayload(action, payload);
   switch (action) {
     case "get_system_info": {
       return {

@@ -8,6 +8,7 @@ import { workspaceService, getActiveWorkspaceToken } from "./workspaceService.js
 import { getGeminiClientForKey, GEMINI_LITE_MODEL } from "./geminiClient.js";
 import { keyManager } from "./keyManager.js";
 import { logger } from "./core/logger.js";
+import { assertSafeExternalUrlResolved, wrapUntrustedData } from "./core/security.js";
 
 export interface ProactiveAlertEvent {
   category: "briefing" | "monitor" | "pattern_nudge" | "smart_reminder";
@@ -249,9 +250,10 @@ export class ProactiveEngine {
 
     try {
       if (mon.kind === "url") {
-        const url = mon.target.startsWith("http") ? mon.target : `https://${mon.target}`;
-        const res = await fetch(url, { signal: AbortSignal.timeout(7500) });
-        const raw = await res.text();
+        const rawUrl = mon.target.startsWith("http") ? mon.target : `https://${mon.target}`;
+        const validatedUrl = await assertSafeExternalUrlResolved(rawUrl);
+        const res = await fetch(validatedUrl.toString(), { signal: AbortSignal.timeout(7500), redirect: "manual" });
+        const raw = (await res.text()).slice(0, 262_144);
         const plain = raw.replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<style[\s\S]*?<\/style>/gi, " ").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
         const hash = crypto.createHash("sha256").update(`${res.status}:${plain.slice(0, 4000)}`).digest("hex").slice(0, 16);
         currentValue = `${res.status}:${hash}`;
@@ -272,7 +274,7 @@ export class ProactiveEngine {
         currentValue = topTitle.slice(0, 120);
         changed = Boolean(topTitle && mon.last_value && mon.last_value !== currentValue);
         triggeredAlert = changed || Boolean(topTitle && !mon.last_value);
-        digest = topTitle ? `Latest on ${mon.label}: ${topTitle}` : `Nothing new for ${mon.label}`;
+        digest = topTitle ? `Latest on ${mon.label}: ${wrapUntrustedData("news_feed", topTitle)}` : `Nothing new for ${mon.label}`;
       } else if (mon.kind === "weather") {
         const wx = await getWeather(mon.target);
         currentValue = `${wx.temperature_c ?? "?"}C:${wx.condition || ""}`;

@@ -55,7 +55,6 @@ function parseMaybeJson<T>(val: any): T | null {
 
 function resolveTargetDirectories(folder: string = "documents"): {
   localDocsDir: string | null;
-  vaultDir: string;
 } {
   const home = os.homedir();
   const docsCandidate =
@@ -75,40 +74,29 @@ function resolveTargetDirectories(folder: string = "documents"): {
     localDocsDir = null;
   }
 
-  const vaultDir = path.resolve(process.cwd(), "workspace_files");
-  try {
-    if (!fs.existsSync(vaultDir)) fs.mkdirSync(vaultDir, { recursive: true });
-  } catch {
-    // non-fatal; buffer still kept in memory vault
-  }
-
-  return { localDocsDir, vaultDir };
+  return { localDocsDir };
 }
 
 function writeSafeLocalCopy(buffer: Buffer, filename: string, folder: string = "documents"): {
   localPath: string | null;
   savedToDocuments: boolean;
 } {
-  const { localDocsDir, vaultDir } = resolveTargetDirectories(folder);
+  const { localDocsDir } = resolveTargetDirectories(folder);
   const safeName = path.basename(filename);
 
   if (localDocsDir) {
     try {
-      const target = path.join(localDocsDir, safeName);
-      fs.writeFileSync(target, buffer);
-      return { localPath: target, savedToDocuments: true };
+      const target = path.resolve(localDocsDir, safeName);
+      if (target.startsWith(path.resolve(localDocsDir) + path.sep)) {
+        fs.writeFileSync(target, buffer);
+        return { localPath: target, savedToDocuments: true };
+      }
     } catch {
-      // fall through to vaultDir
+      // fall through to encrypted Memory Vault
     }
   }
 
-  try {
-    const vaultTarget = path.join(vaultDir, safeName);
-    fs.writeFileSync(vaultTarget, buffer);
-    return { localPath: vaultTarget, savedToDocuments: false };
-  } catch {
-    return { localPath: null, savedToDocuments: false };
-  }
+  return { localPath: null, savedToDocuments: false };
 }
 
 export async function createExcelWorkbook(input: CreateExcelInput): Promise<{

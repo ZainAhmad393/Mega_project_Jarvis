@@ -3,6 +3,7 @@ import { WebSocket } from "ws";
 import { logger } from "./core/logger.js";
 import { memory } from "./memory.js";
 import { getActiveTimezone, getZonedParts } from "./core/time.js";
+import { isBlockedFinancialTarget, isPanicLocked, recordSecurityAlert } from "./core/security.js";
 import type { PermissionLevel } from "./tools/types.js";
 
 export type DesktopCommandType =
@@ -252,6 +253,37 @@ class DesktopAgentHub {
     const permission = this.getPermissionLevel(action);
     const source = options.source || "ai";
     const deviceName = this.agentInfo?.deviceName || "offline-pc";
+
+    if (isPanicLocked()) {
+      return {
+        status: "blocked",
+        message: "Panic lock is active; desktop control commands are suspended.",
+      };
+    }
+
+    const serializedPayload = JSON.stringify(payload || {});
+    const finCheck = isBlockedFinancialTarget(serializedPayload);
+    if (finCheck.blocked) {
+      this.recordAudit({
+        action,
+        permissionLevel: permission,
+        status: "denied",
+        deviceName,
+        argsSummary: summarizeArgs(payload),
+        resultSummary: `Blocked financial target: ${finCheck.matched}`,
+        source,
+      });
+      recordSecurityAlert(
+        "desktop_financial_block",
+        "warn",
+        `Desktop command '${action}' blocked`,
+        finCheck.reason || serializedPayload
+      );
+      return {
+        status: "denied",
+        message: finCheck.reason || "Financial and banking applications are permanently blocked.",
+      };
+    }
 
     if (!this.isConnected() || !this.agentWs) {
       this.recordAudit({

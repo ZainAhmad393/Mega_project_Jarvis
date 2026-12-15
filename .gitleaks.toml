@@ -1,0 +1,45 @@
+title = "J.A.R.V.I.S Gitleaks Security Configuration"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "jarvis-gemini-api-key"
+description = "Google Gemini / AI Studio API key"
+regex = '''AIza[0-9A-Za-z\-_]{35}'''
+tags = ["key", "google", "gemini"]
+
+[[rules]]
+id = "jarvis-groq-api-key"
+description = "Groq API key"
+regex = '''gsk_[A-Za-z0-9]{40,}'''
+tags = ["key", "groq"]
+
+[[rules]]
+id = "jarvis-openai-api-key"
+description = "OpenAI API key"
+regex = '''sk-(?:proj-)?[A-Za-z0-9\-_]{24,}'''
+tags = ["key", "openai"]
+
+[[rules]]
+id = "jarvis-elevenlabs-api-key"
+description = "ElevenLabs API key"
+regex = '''sk_[a-f0-9]{32,}'''
+tags = ["key", "elevenlabs"]
+
+[[rules]]
+id = "jarvis-whatsapp-bearer"
+description = "Meta / WhatsApp long-lived access token"
+regex = '''EAAG[0-9A-Za-z]{40,}'''
+tags = ["token", "whatsapp"]
+
+[allowlist]
+description = "Allow documentation, lockfiles, and example placeholders"
+paths = [
+  '''^\.env\.example$''',
+  '''^firebase-applet-config\.json$''',
+  '''^walkthrough\.md$''',
+  '''^package-lock\.json$''',
+  '''^bun\.lock$''',
+  '''^face/vendor/''',
+]

@@ -1,4 +1,6 @@
 .env
+.env.*
+!.env.example
 *.db
 jarvis.db
 __pycache__/
@@ -17,4 +19,10 @@ dist/
 build/
 *.mp3
 *.wav
+*.jvault
+*.pem
+*.key
+secrets/
 data/
+jarvis-data-dir/
+workspace_files/

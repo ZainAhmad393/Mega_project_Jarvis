@@ -11,6 +11,7 @@ import { musicLibrary } from "../musicLibrary.js";
 import { logger } from "../core/logger.js";
 import { desktopAgentHub } from "../desktopAgentHub.js";
 import { workspaceService } from "../workspaceService.js";
+import { assertSafeAppOrTarget, isPanicLocked, wrapUntrustedData } from "../core/security.js";
 
 // ------------------------------------------------------------------ helpers
 export function formatDueReadable(isoStr?: string | null, timeZone: string = getActiveTimezone()): string {
@@ -188,6 +189,7 @@ export function playMusic(name: string, isMobile: boolean = false): Record<strin
 }
 
 export function openPlatform(platform: string, query: string = "", isMobile: boolean = false): Record<string, any> {
+  assertSafeAppOrTarget(`${platform} ${query}`, "open_platform");
   const rawP = (platform || "").trim().toLowerCase();
   const aliases: Record<string, string> = {
     insta: "instagram",
@@ -288,7 +290,12 @@ export async function webSearch(query: string): Promise<Record<string, any>> {
       }
     }
     if (snippets.length) {
-      return { status: "success", results: snippets, message: snippets.slice(0, 3).join(" | ") };
+      const joined = snippets.slice(0, 3).join(" | ");
+      return {
+        status: "success",
+        results: snippets.map((s) => wrapUntrustedData("web_search", s)),
+        message: wrapUntrustedData("web_search", joined),
+      };
     }
     return {
       status: "empty",
@@ -488,8 +495,13 @@ export function getJarvisReport(period: string = "weekly"): Record<string, any> 
 
 // ------------------------------------------------------------------ memory / skills
 export function remember(key: string, value: string): Record<string, any> {
-  const item = memory.remember(key, value);
-  return { status: "remembered", key: item.key, value: item.value, message: `Remembered ${key}: ${value}` };
+  try {
+    const item = memory.remember(key, value);
+    return { status: "remembered", key: item.key, value: item.value, message: `Remembered ${key}: ${value}` };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return { status: "blocked", message: msg };
+  }
 }
 
 export function recall(key?: string): Record<string, any> {
@@ -734,6 +746,9 @@ export async function executePendingAction(
   isMobile: boolean = false,
   workspaceToken?: string | null
 ): Promise<Record<string, any>> {
+  if (isPanicLocked()) {
+    return { message: "Panic lock is active. Unlock Jarvis first, Sir.", status: "blocked" };
+  }
   const pending = memory.getLatestPendingAction();
   if (!pending || pending.id !== actionId) {
     return { message: "No pending action found, Sir.", status: "error" };

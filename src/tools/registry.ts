@@ -41,6 +41,48 @@ import { workspaceDrivePlugin } from "./plugins/workspaceDrive.js";
 import { runAgentPlanPlugin } from "./plugins/runAgentPlan.js";
 import { setLocationPlugin } from "./plugins/setLocation.js";
 
+import { evaluateToolPolicy, recordSecurityAudit, type TrustLevel } from "../core/security.js";
+
+const TOOL_REQUIRED_TRUST: Record<string, TrustLevel> = {
+  get_weather: "guest",
+  play_music: "guest",
+  web_search: "guest",
+  virtual_life_action: "uncertain",
+  morning_briefing: "owner",
+  open_platform: "owner",
+  call_contact: "owner",
+  send_social_message: "owner",
+  create_excel_file: "owner",
+  create_document_file: "owner",
+  get_pc_environment: "owner",
+  add_todo: "owner",
+  get_todo: "owner",
+  complete_todo: "owner",
+  daily_plan: "owner",
+  get_task_report: "owner",
+  get_jarvis_report: "owner",
+  save_contact: "owner",
+  get_contact: "owner",
+  remember: "owner",
+  recall: "owner",
+  search_memory: "owner",
+  learn_skill: "owner",
+  send_email: "owner",
+  send_whatsapp: "owner",
+  pc_app_control: "owner",
+  pc_file_action: "owner",
+  pc_run_shell: "owner",
+  pc_system_control: "owner",
+  pc_input_automate: "owner",
+  analyze_screen_vision: "owner",
+  manage_monitor: "owner",
+  workspace_calendar: "owner",
+  workspace_gmail: "owner",
+  workspace_drive: "owner",
+  run_agent_plan: "owner",
+  set_location: "owner",
+};
+
 function mapSchemaType(t: string): Type {
   switch ((t || "").toLowerCase()) {
     case "integer":
@@ -76,11 +118,16 @@ export class ToolRegistry {
     return Array.from(this.plugins.values());
   }
 
-  listManifest(): Array<{ name: string; description: string; permissionLevel: PermissionLevel }> {
+  getRequiredTrust(plugin: ToolPlugin): TrustLevel {
+    return plugin.requiredTrust || TOOL_REQUIRED_TRUST[plugin.name] || "owner";
+  }
+
+  listManifest(): Array<{ name: string; description: string; permissionLevel: PermissionLevel; requiredTrust: TrustLevel }> {
     return this.getAll().map((p) => ({
       name: p.name,
       description: p.description,
       permissionLevel: p.permissionLevel,
+      requiredTrust: this.getRequiredTrust(p),
     }));
   }
 
@@ -89,15 +136,44 @@ export class ToolRegistry {
     if (!plugin) {
       return { status: "error", message: `Unknown tool: ${name}` };
     }
+
+    const requiredTrust = this.getRequiredTrust(plugin);
+    const trustLevel: TrustLevel = ctx?.trustLevel || "owner";
+    const policy = evaluateToolPolicy({
+      toolName: plugin.name,
+      requiredTrust,
+      permissionLevel: plugin.permissionLevel,
+      trustLevel,
+      args: args || {},
+      confirmationSource: ctx?.confirmationSource,
+    });
+    if (!policy.allowed) {
+      return {
+        status: "blocked",
+        message: policy.reason || "Tool execution blocked by security policy.",
+      };
+    }
+
     const start = performance.now();
     try {
       const result = await plugin.handler(args || {}, ctx);
       const ms = Math.round(performance.now() - start);
       logger.info("tool", `Executed ${plugin.name}`, {
         permission: plugin.permissionLevel,
+        trust: trustLevel,
         status: result?.status || "ok",
         durationMs: ms,
       });
+      if (plugin.permissionLevel !== "safe") {
+        recordSecurityAudit(
+          `tool:${plugin.name}`,
+          plugin.permissionLevel === "sensitive" ? "warn" : "info",
+          trustLevel,
+          trustLevel,
+          "session",
+          `Executed ${plugin.name} (${result?.status || "ok"})`
+        );
+      }
       return result;
     } catch (err) {
       const ms = Math.round(performance.now() - start);
@@ -108,7 +184,7 @@ export class ToolRegistry {
         durationMs: ms,
         error: errMsg,
       });
-      return { status: "error", message: `Tool ${plugin.name} failed, Sir.` };
+      return { status: "error", message: `Tool ${plugin.name} blocked or failed: ${errMsg}` };
     }
   }
 }
