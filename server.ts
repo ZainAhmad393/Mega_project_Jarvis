@@ -54,8 +54,41 @@ import {
   getSecurityStateSnapshot,
   issueVaultDownloadToken,
   verifyVaultDownloadToken,
+  verifyNotificationActionToken,
   assertSafeExternalUrlResolved,
+  assertSafeMobileDeepLink,
+  isCompanionDeviceRevoked,
 } from "./src/core/security.js";
+import {
+  beginPasskeyAuthentication,
+  beginPasskeyRegistration,
+  claimCompanionPairing,
+  createCompanionPairing,
+  deletePasskeyById,
+  deriveCompanionDeviceId,
+  finishPasskeyAuthentication,
+  finishPasskeyRegistration,
+  getPasskeySummary,
+  listCompanionDevices,
+  revokeCompanionDevice,
+  touchCompanionDevice,
+  upsertCompanionDevice,
+} from "./src/core/companionAuth.js";
+import {
+  ensureVapidKeys,
+  getVapidPublicKey,
+  getPushPublicStatus,
+  savePushSubscription,
+  removePushSubscription,
+  updateNotificationPreferences,
+  isWithinQuietHours,
+  recordReminderFeedEvent,
+  getReminderFeed,
+  acknowledgeReminderFeed,
+  sendWebPushToAll,
+  sendBackupEmailReminder,
+  type ReminderBucket,
+} from "./src/core/pushService.js";
 import { memory } from "./src/memory.js";
 import * as tools from "./src/tools.js";
 import * as voice from "./src/voiceService.js";
@@ -154,13 +187,17 @@ function computeAssetBuildHash(): string {
   const appJsPath = path.join(FACE_DIR, "app.js");
   const swPath = path.join(FACE_DIR, "sw.js");
   const manPath = path.join(FACE_DIR, "manifest.json");
+  const icon192Path = path.join(FACE_DIR, "icons", "icon-192.png");
+  const icon512Path = path.join(FACE_DIR, "icons", "icon-512.png");
+  const iconMaskPath = path.join(FACE_DIR, "icons", "icon-maskable-512.png");
+  const appleIconPath = path.join(FACE_DIR, "icons", "apple-touch-icon.png");
   let pkgVer = "2.5.2";
   try {
     const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
     if (pkg?.version) pkgVer = String(pkg.version);
   } catch {}
   const hash = crypto.createHash("sha256").update(pkgVer);
-  for (const p of [idxPath, appJsPath, swPath, manPath]) {
+  for (const p of [idxPath, appJsPath, swPath, manPath, icon192Path, icon512Path, iconMaskPath, appleIconPath]) {
     try {
       hash.update(fs.readFileSync(p));
     } catch {}
@@ -172,8 +209,9 @@ function getBuildVersionAndAssets(): { version: string; indexHtml: string; swJs:
   const idxPath = path.join(FACE_DIR, "index.html");
   const appJsPath = path.join(FACE_DIR, "app.js");
   const swPath = path.join(FACE_DIR, "sw.js");
+  const manPath = path.join(FACE_DIR, "manifest.json");
   let maxMtime = 0;
-  for (const p of [idxPath, appJsPath, swPath]) {
+  for (const p of [idxPath, appJsPath, swPath, manPath]) {
     try {
       maxMtime = Math.max(maxMtime, fs.statSync(p).mtimeMs);
     } catch {}
@@ -197,6 +235,8 @@ function getBuildVersionAndAssets(): { version: string; indexHtml: string; swJs:
     html = html
       .replace("</head>", `  <meta name="jarvis-build" content="${version}">\n</head>`)
       .replaceAll('/face/manifest.json"', `/face/manifest.json${vTag}"`)
+      .replaceAll('/face/icons/apple-touch-icon.png"', `/face/icons/apple-touch-icon.png${vTag}"`)
+      .replaceAll('/face/icons/icon-192.png"', `/face/icons/icon-192.png${vTag}"`)
       .replaceAll('/favicon.jpg"', `/favicon.jpg${vTag}"`)
       .replaceAll("'/face/model.vrm'", `'/face/model.vrm${vTag}'`)
       .replaceAll("/face/vendor/three.module.js", `/face/vendor/three.module.js${vTag}`)
@@ -354,6 +394,9 @@ function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): voi
     return;
   }
   req.auth = claims;
+  if (claims.deviceId) {
+    touchCompanionDevice(claims.deviceId, extractClientIp(req));
+  }
   next();
 }
 
@@ -365,15 +408,35 @@ function requireOwner(req: AuthedRequest, res: Response, next: NextFunction): vo
   next();
 }
 
+function resolveWebAuthnContext(req: Request): { rpID: string; origin: string } {
+  const reqOriginRaw = String(req.headers.origin || "").trim();
+  const xfp = String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim().toLowerCase();
+  const proto = xfp || (req.secure ? "https" : "http");
+  const hostHdr = String(req.headers["x-forwarded-host"] || req.headers.host || `localhost:${PORT}`).split(",")[0].trim();
+  const origin =
+    reqOriginRaw && isOriginAllowed(reqOriginRaw, req.headers.host)
+      ? reqOriginRaw.replace(/\/+$/, "")
+      : `${proto}://${hostHdr}`;
+  let rpID = "localhost";
+  try {
+    rpID = new URL(origin).hostname || "localhost";
+  } catch {
+    rpID = "localhost";
+  }
+  return { rpID, origin };
+}
+
 class ConnectionManager {
   public activeConnections = new Set<WebSocket>();
   private connectionTrust = new Map<WebSocket, TrustLevel>();
+  private connectionMeta = new Map<WebSocket, { sessionId: string; deviceId?: string }>();
   public currentState = "idle";
   public currentSentiment = "neutral";
 
-  connect(ws: WebSocket, trustLevel: TrustLevel = "guest"): void {
+  connect(ws: WebSocket, trustLevel: TrustLevel = "guest", sessionId = "", deviceId?: string): void {
     this.activeConnections.add(ws);
     this.connectionTrust.set(ws, trustLevel);
+    this.connectionMeta.set(ws, { sessionId, deviceId });
     this.sendJson(ws, {
       type: "state",
       state: this.currentState,
@@ -384,6 +447,25 @@ class ConnectionManager {
   disconnect(ws: WebSocket): void {
     this.activeConnections.delete(ws);
     this.connectionTrust.delete(ws);
+    this.connectionMeta.delete(ws);
+  }
+
+  disconnectDeviceSessions(deviceId: string, revokedSessionIds: string[] = []): number {
+    const sessSet = new Set(revokedSessionIds);
+    let closed = 0;
+    for (const conn of Array.from(this.activeConnections)) {
+      const meta = this.connectionMeta.get(conn);
+      if (meta && ((deviceId && meta.deviceId === deviceId) || (meta.sessionId && sessSet.has(meta.sessionId)))) {
+        try {
+          conn.close(4401, "Companion device revoked");
+        } catch {
+          // ignore
+        }
+        this.disconnect(conn);
+        closed++;
+      }
+    }
+    return closed;
   }
 
   disconnectAll(code = 4401, reason = "Session revoked"): void {
@@ -463,12 +545,15 @@ proactiveEngine.onAlert(async (alert) => {
   if (isPanicLocked()) return;
   let audioB64: string | null = null;
   let audioMime: string | null = null;
+  const pref = jarvisAI.getPreferredLanguage();
+  const alertLang = pref === "auto" ? null : pref;
+  const alertVoice = voice.resolveVoiceForLanguage(alert.message, alertLang);
+  let alertTts: Awaited<ReturnType<typeof voice.generateTtsAudio>> = null;
   if (alert.speak && manager.activeConnections.size > 0) {
-    const pref = jarvisAI.getPreferredLanguage();
-    const tts = await voice.generateTtsAudio(alert.message, pref === "auto" ? null : pref);
-    if (tts) {
-      audioB64 = tts.audio.toString("base64");
-      audioMime = tts.mimeType;
+    alertTts = await voice.generateTtsAudio(alert.message, alertLang, { lockedVoiceName: alertVoice });
+    if (alertTts) {
+      audioB64 = alertTts.audio.toString("base64");
+      audioMime = alertTts.mimeType;
     }
   }
   manager.broadcast(
@@ -479,6 +564,11 @@ proactiveEngine.onAlert(async (alert) => {
       text: alert.message,
       audio_base64: audioB64,
       audio_mime: audioMime,
+      voice_name: alertTts?.voiceName || alertVoice,
+      tts_source: alertTts ? "gemini" : "none",
+      tts_latency_ms: alertTts?.latencyMs ?? 0,
+      detected_language: alertTts?.detectedLanguage || voice.detectLanguage(alert.message),
+      tts_failed: Boolean(alert.speak && manager.activeConnections.size > 0 && !alertTts),
     },
     true
   );
@@ -490,6 +580,15 @@ proactiveEngine.onAlert(async (alert) => {
     },
     true
   );
+  if (alert.category === "monitor" || alert.category === "briefing") {
+    void sendWebPushToAll({
+      title: alert.title || "J.A.R.V.I.S Alert",
+      body: alert.message,
+      bucket: "due",
+      tag: `jarvis-proactive-${alert.category}`,
+      urgent: alert.sentiment === "sorrow",
+    });
+  }
 });
 onAgentPlanUpdate((plan) => {
   manager.broadcast({ type: "agent_plan_update", plan }, true);
@@ -638,7 +737,7 @@ app.use((req: Request, res: Response, next: NextFunction) => {
       res.setHeader("Access-Control-Allow-Credentials", "true");
     }
   }
-  res.setHeader("Access-Control-Allow-Methods", "GET,POST,PUT,DELETE,OPTIONS");
+  res.setHeader("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS");
   res.setHeader("Access-Control-Allow-Headers", "Content-Type,Authorization,X-Workspace-Token,X-Requested-With");
   if (req.method === "OPTIONS") {
     res.sendStatus(204);
@@ -675,16 +774,23 @@ app.get("/face/sw.js", (_req: Request, res: Response) => {
   res.setHeader("X-Jarvis-Build", version);
   res.send(swJs);
 });
+app.use("/face", (req: Request, res: Response, next: NextFunction) => {
+  const curVer = getBuildVersionAndAssets().version;
+  const reqVer = typeof req.query.v === "string" ? req.query.v.trim() : "";
+  if (reqVer && reqVer === curVer && /\.(js|mjs|css|vrm|jpg|jpeg|png|webp|woff2?)$/i.test(req.path)) {
+    res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+  } else {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+    res.setHeader("Pragma", "no-cache");
+    res.setHeader("Expires", "0");
+  }
+  next();
+});
 app.use(
   "/face",
   express.static(FACE_DIR, {
-    setHeaders: (res, filePath) => {
-      if (/\.(html|js|css|json)$/i.test(filePath)) {
-        res.setHeader("Cache-Control", "no-cache, must-revalidate");
-      } else {
-        res.setHeader("Cache-Control", "public, max-age=86400");
-      }
-    },
+    etag: true,
+    lastModified: true,
   })
 );
 app.use("/api", apiRateLimiter);
@@ -709,10 +815,12 @@ app.get("/api/auth/status", (req: Request, res: Response) => {
     auth_required: true,
     setup_required: isOwnerSetupRequired(),
     totp_enabled: Boolean(sec.totpEnabled),
+    passkey_enabled: getPasskeySummary().enabled,
     panic_locked: isPanicLocked(),
     authenticated: Boolean(claims),
     role: claims?.role || "guest",
     trust_level: claims?.trustLevel || "guest",
+    device_id: claims?.deviceId || null,
   });
 });
 
@@ -895,6 +1003,7 @@ app.post("/api/auth/refresh", requireCsrfHeaderOrSameOrigin, (req: Request, res:
     expires_in: ACCESS_TOKEN_TTL_SEC,
     role: rot.claims.role,
     trust_level: rot.claims.trustLevel,
+    device_id: rot.claims.deviceId || null,
   });
 });
 
@@ -905,6 +1014,437 @@ app.post("/api/auth/logout", requireCsrfHeaderOrSameOrigin, (req: Request, res: 
   clearRefreshCookie(req, res);
   res.json({ authenticated: false });
 });
+
+// ---------------- Secure Mobile Companion: Biometric Passkeys, QR Pairing, Safe Launcher & Remote Lock ----------------
+const passkeyVerifySchema = z.object({
+  challengeId: z.string().trim().min(4).max(120),
+  response: z.record(z.string(), z.any()),
+});
+
+app.post(
+  "/api/auth/passkey/begin",
+  requireCsrfHeaderOrSameOrigin,
+  asyncHandler(async (req: Request, res: Response) => {
+    const ip = extractClientIp(req);
+    const rl = loginLimiter.consume(ip);
+    if (!rl.allowed) {
+      res.setHeader("Retry-After", String(rl.retryAfterSec));
+      res.status(429).json({ detail: `Too many requests. Wait ${rl.retryAfterSec}s.` });
+      return;
+    }
+    const lockout = checkAuthLockout(ip);
+    if (!lockout.allowed) {
+      res.setHeader("Retry-After", String(lockout.retryAfterSec));
+      res.status(429).json({ detail: `Account temporarily locked. Retry in ${lockout.retryAfterSec}s.` });
+      return;
+    }
+    if (isOwnerSetupRequired()) {
+      res.status(401).json({ detail: "Initial owner passphrase setup required.", setup_required: true });
+      return;
+    }
+    if (isPanicLocked()) {
+      res.status(423).json({ detail: "Panic lock is active. Unlock with your Owner passphrase first." });
+      return;
+    }
+    const { rpID, origin } = resolveWebAuthnContext(req);
+    const begun = await beginPasskeyAuthentication({ rpID, origin });
+    if (!begun) {
+      res.status(404).json({ detail: "No biometric passkey is registered on this companion yet." });
+      return;
+    }
+    res.json(begun);
+  })
+);
+
+app.post(
+  "/api/auth/passkey/verify",
+  requireCsrfHeaderOrSameOrigin,
+  asyncHandler(async (req: Request, res: Response) => {
+    const ip = extractClientIp(req);
+    const ua = String(req.headers["user-agent"] || "");
+    const rl = loginLimiter.consume(ip);
+    if (!rl.allowed) {
+      res.setHeader("Retry-After", String(rl.retryAfterSec));
+      res.status(429).json({ detail: `Too many requests. Wait ${rl.retryAfterSec}s.` });
+      return;
+    }
+    const lockout = checkAuthLockout(ip);
+    if (!lockout.allowed) {
+      res.setHeader("Retry-After", String(lockout.retryAfterSec));
+      res.status(429).json({ detail: `Account temporarily locked. Retry in ${lockout.retryAfterSec}s.` });
+      return;
+    }
+    if (isPanicLocked()) {
+      res.status(423).json({ detail: "Panic lock is active. Unlock with your Owner passphrase first." });
+      return;
+    }
+
+    const body = parseZodBody(passkeyVerifySchema, req.body);
+    const { rpID, origin } = resolveWebAuthnContext(req);
+    const authRes = await finishPasskeyAuthentication({
+      challengeId: body.challengeId,
+      response: body.response as any,
+      expectedOrigin: origin,
+      expectedRPID: rpID,
+      ip,
+      userAgent: ua,
+    });
+    if (!authRes.ok) {
+      const fail = recordAuthFailure(ip, authRes.error);
+      if (fail.retryAfterSec > 0) res.setHeader("Retry-After", String(fail.retryAfterSec));
+      res.status(401).json({ detail: authRes.error });
+      return;
+    }
+
+    resetAuthFailures(ip);
+    loginLimiter.reset(ip);
+    const session = createRefreshTokenSession({
+      role: "owner",
+      trustLevel: "owner",
+      deviceId: authRes.deviceId,
+      userAgent: ua,
+      ip,
+    });
+    const accessToken = issueAccessToken({
+      role: "owner",
+      trustLevel: "owner",
+      sessionId: session.sessionId,
+      deviceId: authRes.deviceId,
+    });
+    setRefreshCookie(req, res, session.rawRefreshToken, REFRESH_TOKEN_TTL_MS);
+    res.json({
+      authenticated: true,
+      token: accessToken,
+      expires_in: ACCESS_TOKEN_TTL_SEC,
+      role: "owner",
+      trust_level: "owner",
+      device_id: authRes.deviceId,
+      label: authRes.label,
+    });
+  })
+);
+
+const companionClaimSchema = z.object({
+  pair_code: z.string().trim().min(6).max(64),
+  label: z.string().trim().max(64).optional(),
+  platform: z.enum(["android", "ios", "desktop", "unknown"]).optional(),
+  device_id: z.string().trim().max(64).optional(),
+});
+
+app.post(
+  "/api/companion/pair/claim",
+  requireCsrfHeaderOrSameOrigin,
+  asyncHandler(async (req: Request, res: Response) => {
+    const ip = extractClientIp(req);
+    const ua = String(req.headers["user-agent"] || "");
+    const rl = loginLimiter.consume(ip);
+    if (!rl.allowed) {
+      res.setHeader("Retry-After", String(rl.retryAfterSec));
+      res.status(429).json({ detail: `Too many requests. Wait ${rl.retryAfterSec}s.` });
+      return;
+    }
+    const lockout = checkAuthLockout(ip);
+    if (!lockout.allowed) {
+      res.setHeader("Retry-After", String(lockout.retryAfterSec));
+      res.status(429).json({ detail: `Temporarily locked. Retry in ${lockout.retryAfterSec}s.` });
+      return;
+    }
+    if (isPanicLocked()) {
+      res.status(423).json({ detail: "Panic lock is active. Pairing is disabled until owner unlocks." });
+      return;
+    }
+
+    const body = parseZodBody(companionClaimSchema, req.body);
+    const claimed = claimCompanionPairing({
+      pairCode: body.pair_code,
+      label: body.label,
+      platform: body.platform,
+      userAgent: ua,
+      ip,
+      deviceIdHint: body.device_id,
+    });
+    if (!claimed.ok) {
+      const fail = recordAuthFailure(ip, claimed.error);
+      if (fail.retryAfterSec > 0) res.setHeader("Retry-After", String(fail.retryAfterSec));
+      res.status(401).json({ detail: claimed.error });
+      return;
+    }
+
+    resetAuthFailures(ip);
+    loginLimiter.reset(ip);
+    const session = createRefreshTokenSession({
+      role: "owner",
+      trustLevel: "owner",
+      deviceId: claimed.device.deviceId,
+      userAgent: ua,
+      ip,
+    });
+    const accessToken = issueAccessToken({
+      role: "owner",
+      trustLevel: "owner",
+      sessionId: session.sessionId,
+      deviceId: claimed.device.deviceId,
+    });
+    setRefreshCookie(req, res, session.rawRefreshToken, REFRESH_TOKEN_TTL_MS);
+    res.json({
+      authenticated: true,
+      token: accessToken,
+      expires_in: ACCESS_TOKEN_TTL_SEC,
+      role: "owner",
+      trust_level: "owner",
+      device_id: claimed.device.deviceId,
+      device: claimed.device,
+    });
+  })
+);
+
+app.get("/api/companion/devices", requireAuth, requireOwner, (req: AuthedRequest, res: Response) => {
+  res.json({
+    devices: listCompanionDevices(),
+    passkeys: getPasskeySummary(),
+    current_device_id: req.auth?.deviceId || null,
+    financial_shield: "enforced",
+    pc_connected: desktopAgentHub.isConnected(),
+  });
+});
+
+app.post(
+  "/api/companion/pair/create",
+  requireAuth,
+  requireOwner,
+  requireCsrfHeaderOrSameOrigin,
+  asyncHandler(async (req: Request, res: Response) => {
+    const body = parseZodBody(z.object({ label_hint: z.string().trim().max(64).optional() }), req.body || {});
+    const { origin } = resolveWebAuthnContext(req);
+    const created = await createCompanionPairing({
+      origin,
+      createdByIp: extractClientIp(req),
+      labelHint: body.label_hint,
+    });
+    res.json({
+      pair_id: created.pairId,
+      pair_code: created.pairCode,
+      pair_url: created.pairUrl,
+      qr_data_url: created.qrDataUrl,
+      expires_at: created.expiresAt,
+      ttl_sec: created.ttlSec,
+    });
+  })
+);
+
+app.post(
+  "/api/companion/devices/register-current",
+  requireAuth,
+  requireOwner,
+  requireCsrfHeaderOrSameOrigin,
+  (req: AuthedRequest, res: Response) => {
+    const ip = extractClientIp(req);
+    const ua = String(req.headers["user-agent"] || "");
+    const body = parseZodBody(
+      z.object({
+        label: z.string().trim().max(64).optional(),
+        platform: z.enum(["android", "ios", "desktop", "unknown"]).optional(),
+        device_id: z.string().trim().max(64).optional(),
+      }),
+      req.body || {}
+    );
+    const deviceId =
+      req.auth?.deviceId ||
+      deriveCompanionDeviceId({
+        explicitDeviceId: body.device_id,
+        userAgent: ua,
+        platform: body.platform,
+      });
+    const device = upsertCompanionDevice({
+      deviceId,
+      label: body.label,
+      platform: body.platform,
+      userAgent: ua,
+      ip,
+    });
+    const session = createRefreshTokenSession({
+      role: "owner",
+      trustLevel: "owner",
+      deviceId: device.deviceId,
+      userAgent: ua,
+      ip,
+    });
+    const accessToken = issueAccessToken({
+      role: "owner",
+      trustLevel: "owner",
+      sessionId: session.sessionId,
+      deviceId: device.deviceId,
+    });
+    setRefreshCookie(req, res, session.rawRefreshToken, REFRESH_TOKEN_TTL_MS);
+    res.json({
+      ok: true,
+      device,
+      device_id: device.deviceId,
+      token: accessToken,
+      expires_in: ACCESS_TOKEN_TTL_SEC,
+      devices: listCompanionDevices(),
+    });
+  }
+);
+
+app.post(
+  "/api/companion/devices/:deviceId/revoke",
+  requireAuth,
+  requireOwner,
+  requireCsrfHeaderOrSameOrigin,
+  (req: Request, res: Response) => {
+    const deviceId = String(req.params.deviceId || "").trim();
+    const out = revokeCompanionDevice(deviceId, extractClientIp(req));
+    if (!out.ok) {
+      res.status(404).json({ detail: "Companion device not found." });
+      return;
+    }
+    const disconnectedWs = manager.disconnectDeviceSessions(deviceId, out.revokedSessionIds);
+    res.json({
+      ok: true,
+      disconnected_ws: disconnectedWs,
+      devices: listCompanionDevices(),
+      passkeys: getPasskeySummary(),
+    });
+  }
+);
+
+app.post(
+  "/api/companion/passkey/register-options",
+  requireAuth,
+  requireOwner,
+  requireCsrfHeaderOrSameOrigin,
+  asyncHandler(async (req: AuthedRequest, res: Response) => {
+    const ua = String(req.headers["user-agent"] || "");
+    const body = parseZodBody(
+      z.object({
+        label: z.string().trim().max(64).optional(),
+        device_id: z.string().trim().max(64).optional(),
+        platform: z.enum(["android", "ios", "desktop", "unknown"]).optional(),
+      }),
+      req.body || {}
+    );
+    const deviceId =
+      req.auth?.deviceId ||
+      deriveCompanionDeviceId({
+        explicitDeviceId: body.device_id,
+        userAgent: ua,
+        platform: body.platform,
+      });
+    const { rpID, origin } = resolveWebAuthnContext(req);
+    const out = await beginPasskeyRegistration({
+      rpID,
+      origin,
+      deviceId,
+      label: body.label,
+    });
+    res.json({ ...out, deviceId });
+  })
+);
+
+app.post(
+  "/api/companion/passkey/register-verify",
+  requireAuth,
+  requireOwner,
+  requireCsrfHeaderOrSameOrigin,
+  asyncHandler(async (req: Request, res: Response) => {
+    const ip = extractClientIp(req);
+    const ua = String(req.headers["user-agent"] || "");
+    const body = parseZodBody(
+      z.object({
+        challengeId: z.string().trim().min(4).max(120),
+        response: z.record(z.string(), z.any()),
+        platform: z.enum(["android", "ios", "desktop", "unknown"]).optional(),
+      }),
+      req.body
+    );
+    const { rpID, origin } = resolveWebAuthnContext(req);
+    const verified = await finishPasskeyRegistration({
+      challengeId: body.challengeId,
+      response: body.response as any,
+      expectedOrigin: origin,
+      expectedRPID: rpID,
+      ip,
+      userAgent: ua,
+      platform: body.platform,
+    });
+    if (!verified.ok) {
+      res.status(400).json({ detail: verified.error });
+      return;
+    }
+    res.json({
+      ok: true,
+      passkey: verified.passkey,
+      devices: listCompanionDevices(),
+      passkeys: getPasskeySummary(),
+    });
+  })
+);
+
+app.delete(
+  "/api/companion/passkeys/:id",
+  requireAuth,
+  requireOwner,
+  requireCsrfHeaderOrSameOrigin,
+  (req: Request, res: Response) => {
+    const deleted = deletePasskeyById(String(req.params.id || "").trim(), extractClientIp(req));
+    res.json({
+      deleted,
+      passkeys: getPasskeySummary(),
+      devices: listCompanionDevices(),
+    });
+  }
+);
+
+app.post(
+  "/api/companion/safe-launch",
+  requireAuth,
+  requireOwner,
+  requireCsrfHeaderOrSameOrigin,
+  (req: Request, res: Response) => {
+    const body = parseZodBody(
+      z.object({
+        url: z.string().trim().min(1).max(1024),
+        native_url: z.string().trim().max(1024).optional(),
+      }),
+      req.body
+    );
+    try {
+      const safeUrl = assertSafeMobileDeepLink(body.url, "mobile_companion_launch");
+      const safeNative = body.native_url
+        ? assertSafeMobileDeepLink(body.native_url, "mobile_companion_native_launch")
+        : null;
+      res.json({ safe: true, url: safeUrl, native_url: safeNative });
+    } catch (err) {
+      res.status(403).json({
+        safe: false,
+        detail: err instanceof Error ? err.message : "Blocked by mobile security policy.",
+      });
+    }
+  }
+);
+
+app.post(
+  "/api/companion/remote-lock",
+  requireAuth,
+  requireOwner,
+  requireCsrfHeaderOrSameOrigin,
+  (req: Request, res: Response) => {
+    const ip = extractClientIp(req);
+    const { target } = parseZodBody(z.object({ target: z.enum(["pc", "all"]) }), req.body);
+    if (target === "pc") {
+      const closed = desktopAgentHub.disconnectAgent("Disconnected remotely from Mobile Companion");
+      recordSecurityAudit("remote_pc_lock", "warn", "owner", "owner", ip, `Owner remotely disconnected PC Desktop Agent (active=${closed})`);
+      res.json({ ok: true, target: "pc", pc_disconnected: closed, pc_connected: desktopAgentHub.isConnected() });
+      return;
+    }
+    setPanicLocked(true, ip);
+    clearRefreshCookie(req, res);
+    desktopAgentHub.disconnectAgent("Global Panic Lock activated");
+    manager.disconnectAll(4401, "Remote Panic Lock activated");
+    res.json({ ok: true, target: "all", panic_locked: true });
+  }
+);
 
 app.get("/api/security/overview", requireAuth, requireOwner, (_req: Request, res: Response) => {
   const sec = getSecurityStateSnapshot();
@@ -1042,6 +1582,7 @@ function buildDashboardPayload(trustLevel: TrustLevel = "owner"): Record<string,
   pending.forEach((t, idx) => {
     t.number = idx + 1;
     t.due_readable = tools.formatDueReadable(t.due_time);
+    t.snoozed_readable = t.snoozed_until ? tools.formatDueReadable(t.snoozed_until) : null;
   });
   const completed = isOwner ? memory.getCompletedHistory(30) : [];
   completed.forEach((c) => {
@@ -1052,6 +1593,8 @@ function buildDashboardPayload(trustLevel: TrustLevel = "owner"): Record<string,
     trust_level: trustLevel,
     todos: pending,
     completed_tasks: completed,
+    push_status: isOwner ? getPushPublicStatus() : null,
+    reminder_feed: isOwner ? getReminderFeed(false) : [],
     task_report_daily: isOwner ? memory.getTaskReport("daily") : { completed_today: 0, pending_count: 0 },
     task_report_weekly: isOwner ? memory.getTaskReport("weekly") : { completed_week: 0 },
     contacts: isOwner ? memory.listContacts() : [],
@@ -1082,6 +1625,7 @@ function buildDashboardPayload(trustLevel: TrustLevel = "owner"): Record<string,
     time_debug: contextManager.getDebugInfo(),
     quota_telemetry: keyManager.getQuotaTelemetry(),
     latency_telemetry: latencyTracker.getTelemetry(),
+    voice_config: voice.getVoiceConfig(),
     voice_diagnostics: voice.getVoiceDiagnosticsSnapshot(),
     build_version: getBuildVersionAndAssets().version,
   };
@@ -1305,8 +1849,9 @@ app.post("/api/keys/probe", requireAuth, requireOwner, async (_req: Request, res
 });
 
 app.get("/api/voice/config", requireAuth, (_req: Request, res: Response) => {
+  const cfg = voice.getVoiceConfig();
   res.json({
-    voiceName: voice.getConfiguredVoiceName(),
+    ...cfg,
     presets: voice.VOICE_PRESETS,
     diagnostics: voice.getVoiceDiagnosticsSnapshot(),
     build_version: getBuildVersionAndAssets().version,
@@ -1318,19 +1863,54 @@ app.post("/api/voice/config", requireAuth, requireOwner, (req: Request, res: Res
     z.object({
       voiceName: z.string().trim().max(60).optional(),
       voice: z.string().trim().max(60).optional(),
+      perLanguageVoiceEnabled: z.boolean().optional(),
+      englishVoiceName: z.string().trim().max(60).optional(),
+      urduVoiceName: z.string().trim().max(60).optional(),
     }),
     req.body
   );
-  const requested = String(body.voiceName || body.voice || "").trim();
-  const nextVoice = voice.setConfiguredVoiceName(requested);
-  memory.remember("__jarvis_voice_name", nextVoice, "system");
-  manager.broadcast({ type: "voice_config", voiceName: nextVoice }, false);
+  const nextCfg = voice.setVoiceConfig({
+    voiceName: body.voiceName || body.voice,
+    perLanguageVoiceEnabled: body.perLanguageVoiceEnabled,
+    englishVoiceName: body.englishVoiceName,
+    urduVoiceName: body.urduVoiceName,
+  });
+  memory.remember("__jarvis_voice_name", nextCfg.voiceName, "system");
+  memory.remember("__jarvis_voice_config", JSON.stringify(nextCfg), "system");
+  manager.broadcast({ type: "voice_config", voiceName: nextCfg.voiceName, config: nextCfg }, false);
   res.json({
-    voiceName: nextVoice,
+    ...nextCfg,
     presets: voice.VOICE_PRESETS,
     diagnostics: voice.getVoiceDiagnosticsSnapshot(),
   });
 });
+
+app.post("/api/voice/preview", requireAuth, requireOwner, aiRateLimiter, asyncHandler(async (req: Request, res: Response) => {
+  const body = parseZodBody(
+    z.object({
+      voiceName: z.string().trim().min(1).max(60),
+      language: z.string().trim().max(20).optional().default("en"),
+    }),
+    req.body
+  );
+  const lockedVoice = voice.normalizeVoiceName(body.voiceName);
+  const langNorm = body.language.toLowerCase();
+  const useUrdu = langNorm === "ur" || langNorm === "roman";
+  const sampleText = useUrdu
+    ? "Assalamualaikum, Sir. Main Jarvis hoon, aur yeh meri aawaz ka sample hai."
+    : "Hello Sir. I am Jarvis, and this is a preview of my Gemini voice.";
+  const tts = await voice.generateTtsAudio(sampleText, useUrdu ? "ur" : "en", { lockedVoiceName: lockedVoice });
+  res.json({
+    text: sampleText,
+    audio_base64: tts ? tts.audio.toString("base64") : null,
+    audio_mime: tts?.mimeType || null,
+    voice_name: tts?.voiceName || lockedVoice,
+    tts_source: tts ? "gemini" : "none",
+    tts_latency_ms: tts?.latencyMs ?? 0,
+    detected_language: tts?.detectedLanguage || (useUrdu ? "ur" : "en"),
+    tts_failed: !tts,
+  });
+}));
 
 app.get("/api/voice/greeting", requireAuth, asyncHandler(async (req: AuthedRequest, res: Response) => {
   const reqLang = req.query.language ? normalizeLanguagePreference(req.query.language) : jarvisAI.getPreferredLanguage();
@@ -1343,15 +1923,18 @@ app.get("/api/voice/greeting", requireAuth, asyncHandler(async (req: AuthedReque
       ? `${g.text} You have ${pendingCount} pending ${pendingCount === 1 ? "task" : "tasks"} today.`
       : g.text;
   const bucketKey = `${g.timeBucket}:${pendingCount}`;
+  const resolvedVoice = voice.resolveVoiceForLanguage(greetingText, g.effectiveLang);
   if (skipTts) {
     res.json({
       text: greetingText,
       audio_base64: null,
       audio_mime: null,
-      voice_name: voice.getConfiguredVoiceName(),
+      voice_name: resolvedVoice,
+      detected_language: g.effectiveLang,
       tts_source: "none",
       tts_latency_ms: 0,
       cached: false,
+      tts_failed: false,
       build_version: getBuildVersionAndAssets().version,
     });
     return;
@@ -1362,10 +1945,12 @@ app.get("/api/voice/greeting", requireAuth, asyncHandler(async (req: AuthedReque
     audio_base64: pre.audio ? pre.audio.toString("base64") : null,
     audio_mime: pre.mimeType,
     voice_name: pre.voiceName,
+    detected_language: g.effectiveLang,
     tts_source: pre.source,
     tts_latency_ms: pre.latencyMs,
     cached: pre.cached,
-    tts_fallback: !pre.audio,
+    tts_fallback: false,
+    tts_failed: !pre.audio,
     build_version: getBuildVersionAndAssets().version,
   });
 }));
@@ -1572,24 +2157,41 @@ app.post("/api/vision/analyze", requireAuth, aiRateLimiter, asyncHandler(async (
       return;
     }
     const pcRes = await visionEngine.captureAndAnalyzePcScreen(prompt, mode, effectiveLang);
+    if (pcRes.status === "blocked" || pcRes.blocked_financial) {
+      res.status(403).json({
+        detail: pcRes.message,
+        blocked_financial: true,
+        detected_mode: pcRes.detected_mode,
+      });
+      return;
+    }
     if (pcRes.status === "agent_offline") {
       throw new ValidationError(pcRes.message);
     }
     if (pcRes.status !== "success") {
       throw new ValidationError(pcRes.message);
     }
-    memory.saveChatMessage("user", `[PC Screenshot] ${prompt}`);
-    memory.saveChatMessage("assistant", pcRes.message);
-    const tts = wantTts ? await voice.generateTtsAudio(pcRes.message, effectiveLang) : null;
+    if (!pcRes.blocked_financial) {
+      memory.saveChatMessage("user", `[PC Screenshot] ${prompt}`);
+      memory.saveChatMessage("assistant", pcRes.message);
+    }
+    const lockedVoice = voice.resolveVoiceForLanguage(pcRes.message, effectiveLang);
+    const tts = wantTts ? await voice.generateTtsAudio(pcRes.message, effectiveLang, { lockedVoiceName: lockedVoice }) : null;
     res.json({
       reply: pcRes.message,
       extracted_text: pcRes.extracted_text || null,
       detected_mode: pcRes.detected_mode,
+      blocked_financial: Boolean(pcRes.blocked_financial),
       sentiment: "neutral",
       screenshot_base64: pcRes.screenshot_base64 || null,
       mime_type: pcRes.mime_type || "image/png",
       audio_base64: tts ? tts.audio.toString("base64") : null,
       audio_mime: tts?.mimeType || null,
+      voice_name: tts?.voiceName || lockedVoice,
+      tts_source: wantTts ? (tts ? "gemini" : "none") : "none",
+      tts_latency_ms: tts?.latencyMs ?? 0,
+      detected_language: tts?.detectedLanguage || voice.detectLanguage(pcRes.message),
+      tts_failed: wantTts && !tts,
     });
     return;
   }
@@ -1611,29 +2213,37 @@ app.post("/api/vision/analyze", requireAuth, aiRateLimiter, asyncHandler(async (
   }
 
   if (!result.ok) {
-    res.status(502).json({
+    res.status(result.blockedFinancial ? 403 : 502).json({
       detail: result.reply,
+      blocked_financial: Boolean(result.blockedFinancial),
       detected_mode: result.detectedMode,
       active_key: result.activeKey,
     });
     return;
   }
 
-  if (req.auth?.trustLevel === "owner") {
+  if (req.auth?.trustLevel === "owner" && !result.blockedFinancial) {
     memory.saveChatMessage("user", `[Vision:${result.detectedMode}] ${prompt}`);
     memory.saveChatMessage("assistant", result.reply);
     memory.logEpisode(`Vision (${result.detectedMode}): ${result.reply.slice(0, 120)}`, 1);
   }
 
-  const tts = wantTts ? await voice.generateTtsAudio(result.reply, effectiveLang) : null;
+  const lockedVoice = voice.resolveVoiceForLanguage(result.reply, effectiveLang);
+  const tts = wantTts ? await voice.generateTtsAudio(result.reply, effectiveLang, { lockedVoiceName: lockedVoice }) : null;
   res.json({
     reply: result.reply,
     extracted_text: result.extractedText || null,
     detected_mode: result.detectedMode,
+    blocked_financial: Boolean(result.blockedFinancial),
     sentiment: result.sentiment,
     active_key: result.activeKey,
     audio_base64: tts ? tts.audio.toString("base64") : null,
     audio_mime: tts?.mimeType || null,
+    voice_name: tts?.voiceName || lockedVoice,
+    tts_source: wantTts ? (tts ? "gemini" : "none") : "none",
+    tts_latency_ms: tts?.latencyMs ?? 0,
+    detected_language: tts?.detectedLanguage || voice.detectLanguage(result.reply),
+    tts_failed: wantTts && !tts,
   });
 }));
 
@@ -1660,13 +2270,61 @@ app.post("/api/voice/note", requireAuth, aiRateLimiter, uploadAudio.single("file
 const todoCreateSchema = z.object({
   task: z.string().trim().min(1, "Task cannot be empty").max(500),
   due_time: z.string().max(120).nullable().optional(),
-  recurrence: z.string().max(40).optional().default("once"),
-  remind_before_mins: z.coerce.number().int().min(0).max(1440).optional().default(30),
+  recurrence: z.enum(["once", "daily", "weekdays", "weekly", "monthly"]).optional().default("once"),
+  remind_before_mins: z.coerce.number().int().min(0).max(1440).optional(),
+  priority: z.enum(["normal", "high"]).optional().default("normal"),
+});
+
+const todoUpdateSchema = z.object({
+  task: z.string().trim().min(1).max(500).optional(),
+  due_time: z.string().max(120).nullable().optional(),
+  recurrence: z.enum(["once", "daily", "weekdays", "weekly", "monthly"]).optional(),
+  remind_before_mins: z.coerce.number().int().min(0).max(1440).optional(),
+  priority: z.enum(["normal", "high"]).optional(),
+});
+
+const todoSnoozeSchema = z.object({
+  minutes: z.coerce.number().int().min(1).max(1440).optional().default(15),
 });
 
 app.post("/api/todos", requireAuth, requireOwner, (req: Request, res: Response) => {
   const body = parseZodBody(todoCreateSchema, req.body);
-  const result = tools.addTodo(body.task, body.due_time ?? null, body.recurrence, body.remind_before_mins);
+  const result = tools.addTodo(
+    body.task,
+    body.due_time ?? null,
+    body.recurrence,
+    body.remind_before_mins,
+    body.priority
+  );
+  res.json(result);
+});
+
+app.patch("/api/todos/:todo_id", requireAuth, requireOwner, (req: Request, res: Response) => {
+  const todoId = Number(req.params.todo_id);
+  const body = parseZodBody(todoUpdateSchema, req.body);
+  const resUpdate = tools.updateTodoItem({
+    todo_id: todoId,
+    new_task: body.task,
+    due_time: body.due_time,
+    recurrence: body.recurrence,
+    remind_before_mins: body.remind_before_mins,
+    priority: body.priority,
+  });
+  if (resUpdate.status === "not_found") {
+    res.status(404).json(resUpdate);
+    return;
+  }
+  res.json(resUpdate);
+});
+
+app.post("/api/todos/:todo_id/snooze", requireAuth, requireOwner, (req: Request, res: Response) => {
+  const todoId = Number(req.params.todo_id);
+  const body = parseZodBody(todoSnoozeSchema, req.body || {});
+  const result = tools.snoozeTodo({ todo_id: todoId, minutes: body.minutes });
+  if (result.status === "not_found") {
+    res.status(404).json(result);
+    return;
+  }
   res.json(result);
 });
 
@@ -1677,7 +2335,157 @@ app.post("/api/todos/:todo_id/complete", requireAuth, requireOwner, (req: Reques
 
 app.delete("/api/todos/:todo_id", requireAuth, requireOwner, (req: Request, res: Response) => {
   const todoId = Number(req.params.todo_id);
+  acknowledgeReminderFeed(undefined, todoId);
   res.json({ deleted: memory.deleteTodo(todoId) });
+});
+
+// ------------------ Reliable Reminders & Self-Hosted Web Push (VAPID) ------------------
+const pushSubscribeSchema = z.object({
+  subscription: z.object({
+    endpoint: z.string().url().max(2048),
+    keys: z.object({
+      p256dh: z.string().min(10).max(512),
+      auth: z.string().min(6).max(256),
+    }),
+  }),
+  deviceLabel: z.string().max(80).optional(),
+});
+
+const pushUnsubscribeSchema = z.object({
+  endpoint: z.string().min(4).max(2048),
+});
+
+const pushPrefsSchema = z.object({
+  pushEnabled: z.boolean().optional(),
+  voiceAlarmsEnabled: z.boolean().optional(),
+  emailBackupEnabled: z.boolean().optional(),
+  defaultRemindBeforeMins: z.coerce.number().int().min(0).max(1440).optional(),
+  quietHoursEnabled: z.boolean().optional(),
+  quietStart: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
+  quietEnd: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
+});
+
+const reminderAckSchema = z.object({
+  ids: z.array(z.coerce.number().int()).max(100).optional(),
+  todoId: z.coerce.number().int().optional(),
+});
+
+const swNotifActionSchema = z.object({
+  action: z.enum(["done", "snooze_10", "snooze_60"]),
+  token: z.string().min(10).max(256),
+});
+
+app.get("/api/push/vapid-public-key", requireAuth, requireOwner, (_req: Request, res: Response) => {
+  res.json({ publicKey: getVapidPublicKey() });
+});
+
+app.get("/api/push/status", requireAuth, requireOwner, (_req: Request, res: Response) => {
+  res.json({
+    ...getPushPublicStatus(),
+    feed: getReminderFeed(false),
+  });
+});
+
+app.post(
+  "/api/push/subscribe",
+  requireAuth,
+  requireOwner,
+  requireCsrfHeaderOrSameOrigin,
+  asyncHandler(async (req: Request, res: Response) => {
+    const body = parseZodBody(pushSubscribeSchema, req.body);
+    const saved = await savePushSubscription({
+      endpoint: body.subscription.endpoint,
+      keys: body.subscription.keys,
+      deviceLabel: body.deviceLabel || "Browser HUD",
+      userAgent: String(req.headers["user-agent"] || ""),
+    });
+    res.json({ status: "subscribed", ...saved, push_status: getPushPublicStatus() });
+  })
+);
+
+app.post(
+  "/api/push/unsubscribe",
+  requireAuth,
+  requireOwner,
+  requireCsrfHeaderOrSameOrigin,
+  (req: Request, res: Response) => {
+    const body = parseZodBody(pushUnsubscribeSchema, req.body);
+    const removed = removePushSubscription(body.endpoint);
+    res.json({ status: "unsubscribed", removed, push_status: getPushPublicStatus() });
+  }
+);
+
+app.post(
+  "/api/push/preferences",
+  requireAuth,
+  requireOwner,
+  requireCsrfHeaderOrSameOrigin,
+  (req: Request, res: Response) => {
+    const body = parseZodBody(pushPrefsSchema, req.body);
+    const preferences = updateNotificationPreferences(body);
+    res.json({ status: "updated", preferences, push_status: getPushPublicStatus() });
+  }
+);
+
+app.post(
+  "/api/push/test",
+  requireAuth,
+  requireOwner,
+  requireCsrfHeaderOrSameOrigin,
+  asyncHandler(async (_req: Request, res: Response) => {
+    const pushRes = await sendWebPushToAll({
+      title: "J.A.R.V.I.S Push Verified",
+      body: "Reliable background reminders are active on this device, Sir.",
+      bucket: "test",
+      tag: `jarvis-test-${Date.now()}`,
+      urgent: true,
+    });
+    manager.broadcast(
+      {
+        type: "reminder",
+        todo_id: null,
+        bucket: "test",
+        title: "Test Reminder Alert",
+        text: "Sir, push notification and reminder audio pipeline test succeeded.",
+        sentiment: "joy",
+        can_snooze: false,
+      },
+      true
+    );
+    res.json({ status: "sent", push: pushRes, push_status: getPushPublicStatus() });
+  })
+);
+
+app.get("/api/reminders/feed", requireAuth, requireOwner, (_req: Request, res: Response) => {
+  res.json({ feed: getReminderFeed(false) });
+});
+
+app.post("/api/reminders/ack", requireAuth, requireOwner, (req: Request, res: Response) => {
+  const body = parseZodBody(reminderAckSchema, req.body || {});
+  const acknowledged = acknowledgeReminderFeed(body.ids, body.todoId);
+  res.json({ acknowledged, feed: getReminderFeed(false) });
+});
+
+app.post("/api/reminders/:todo_id/notif-action", (req: Request, res: Response) => {
+  if (isPanicLocked()) {
+    res.status(423).json({ detail: "Panic lock active." });
+    return;
+  }
+  const todoId = Number(req.params.todo_id);
+  const body = parseZodBody(swNotifActionSchema, req.body);
+  if (!Number.isFinite(todoId) || !verifyNotificationActionToken(body.token, todoId, body.action)) {
+    res.status(401).json({ detail: "Invalid or expired notification action token." });
+    return;
+  }
+  let result: Record<string, any>;
+  if (body.action === "done") {
+    result = tools.completeTodo({ todo_id: todoId });
+  } else {
+    const mins = body.action === "snooze_60" ? 60 : 10;
+    result = tools.snoozeTodo({ todo_id: todoId, minutes: mins });
+  }
+  manager.broadcast({ type: "reminder_sync", todo_id: todoId, action: body.action }, true);
+  res.json(result);
 });
 
 const contactSchema = z.object({
@@ -1964,11 +2772,20 @@ app.post("/api/proactive/briefing", requireAuth, requireOwner, aiRateLimiter, as
     newsTopic: body.news_topic,
     workspaceToken: wsTok,
   });
-  const tts = body.tts !== false ? await voice.generateTtsAudio(brief.message, body.language || "en") : null;
+  const briefVoice = voice.resolveVoiceForLanguage(brief.message, body.language || "en");
+  const tts =
+    body.tts !== false
+      ? await voice.generateTtsAudio(brief.message, body.language || "en", { lockedVoiceName: briefVoice })
+      : null;
   res.json({
     ...brief,
     audio_base64: tts ? tts.audio.toString("base64") : null,
     audio_mime: tts?.mimeType || null,
+    voice_name: tts?.voiceName || briefVoice,
+    tts_source: body.tts !== false ? (tts ? "gemini" : "none") : "none",
+    tts_latency_ms: tts?.latencyMs ?? 0,
+    detected_language: tts?.detectedLanguage || voice.detectLanguage(brief.message),
+    tts_failed: body.tts !== false && !tts,
   });
 }));
 
@@ -1993,11 +2810,20 @@ app.post("/api/agent/plan", requireAuth, requireOwner, aiRateLimiter, asyncHandl
     trustLevel: "owner",
     sessionId: (req as AuthedRequest).auth?.sessionId,
   });
-  const tts = body.tts !== false && result.message ? await voice.generateTtsAudio(result.message, "en") : null;
+  const planVoice = voice.resolveVoiceForLanguage(result.message || "", "en");
+  const tts =
+    body.tts !== false && result.message
+      ? await voice.generateTtsAudio(result.message, "en", { lockedVoiceName: planVoice })
+      : null;
   res.json({
     ...result,
     audio_base64: tts ? tts.audio.toString("base64") : null,
     audio_mime: tts?.mimeType || null,
+    voice_name: tts?.voiceName || planVoice,
+    tts_source: body.tts !== false ? (tts ? "gemini" : "none") : "none",
+    tts_latency_ms: tts?.latencyMs ?? 0,
+    detected_language: tts?.detectedLanguage || voice.detectLanguage(result.message || ""),
+    tts_failed: body.tts !== false && Boolean(result.message) && !tts,
   });
 }));
 
@@ -2029,7 +2855,11 @@ app.post("/api/chat", requireAuth, aiRateLimiter, asyncHandler(async (req: Authe
     return;
   }
   const safeReply = reply || "Done, Sir.";
-  const tts = reqOutputMode !== "text" ? await voice.generateTtsAudio(safeReply, replyLang) : null;
+  const lockedVoice = voice.resolveVoiceForLanguage(safeReply, replyLang);
+  const tts =
+    reqOutputMode !== "text"
+      ? await voice.generateTtsAudio(safeReply, replyLang, { lockedVoiceName: lockedVoice })
+      : null;
   if (tts) manager.setState("speaking", sentiment, safeReply);
   const audioBase64 = tts ? tts.audio.toString("base64") : null;
   manager.setState("idle");
@@ -2041,10 +2871,12 @@ app.post("/api/chat", requireAuth, aiRateLimiter, asyncHandler(async (req: Authe
     system_notice: system_notice || null,
     audio_base64: audioBase64,
     audio_mime: tts?.mimeType || null,
-    voice_name: tts?.voiceName || voice.getConfiguredVoiceName(),
-    tts_source: reqOutputMode === "text" ? "none" : tts?.source || "browser",
+    voice_name: tts?.voiceName || lockedVoice,
+    tts_source: reqOutputMode === "text" ? "none" : tts ? "gemini" : "none",
     tts_latency_ms: tts?.latencyMs ?? 0,
-    tts_fallback: reqOutputMode !== "text" && !tts,
+    detected_language: tts?.detectedLanguage || voice.detectLanguage(safeReply),
+    tts_fallback: false,
+    tts_failed: reqOutputMode !== "text" && !tts,
   });
 }));
 
@@ -2112,6 +2944,9 @@ const wsPayloadSchema = z
     mode: z.string().max(30).optional(),
     voiceName: z.string().max(60).optional(),
     voice: z.string().max(60).optional(),
+    perLanguageVoiceEnabled: z.boolean().optional(),
+    englishVoiceName: z.string().max(60).optional(),
+    urduVoiceName: z.string().max(60).optional(),
     state: z.string().max(40).optional(),
     sentiment: z.string().max(40).optional(),
     call_type: z.string().max(20).optional(),
@@ -2155,10 +2990,9 @@ async function processUserMessage(
   let turnKeyLabel = keyManager.getPublicStatus().activeLabel || "None";
 
   let emitChain: Promise<void> = Promise.resolve();
-  let turnTtsDecision: "undecided" | "gemini" | "browser_fallback" =
-    outputMode === "text" ? "browser_fallback" : "undecided";
-  let lastTurnTtsSource: "gemini" | "elevenlabs" | "browser" | "none" =
-    outputMode === "text" ? "none" : "gemini";
+  // Lock ONE Gemini voiceName at the start of the reply and reuse it across every sentence in this reply
+  let lockedReplyVoice: string | null = null;
+  let lastTurnTtsSource: "gemini" | "none" = "none";
 
   try {
     const stream = jarvisAI.processStream(userText, language, imageBase64, signal, {
@@ -2183,10 +3017,13 @@ async function processUserMessage(
           notice.kind === "key_switch" &&
           announceKeySwitches &&
           Boolean(notice.announcement);
+        const switchVoice = lockedReplyVoice || voice.resolveVoiceForLanguage(notice.announcement || "", chunk.language || language);
         let switchTts: Awaited<ReturnType<typeof voice.generateTtsAudio>> = null;
         if (shouldSpeakSwitch && notice.announcement) {
           try {
-            switchTts = await voice.generateTtsAudio(notice.announcement, chunk.language || language);
+            switchTts = await voice.generateTtsAudio(notice.announcement, chunk.language || language, {
+              lockedVoiceName: switchVoice,
+            });
           } catch {
             switchTts = null;
           }
@@ -2204,8 +3041,11 @@ async function processUserMessage(
           active_key: notice.active_key || chunk.active_key || null,
           audio_base64: switchTts ? switchTts.audio.toString("base64") : null,
           audio_mime: switchTts?.mimeType || null,
-          tts_source: switchTts?.source || (shouldSpeakSwitch ? "browser" : "none"),
-          voice_name: switchTts?.voiceName || voice.getConfiguredVoiceName(),
+          tts_source: switchTts ? "gemini" : "none",
+          voice_name: switchTts?.voiceName || switchVoice,
+          detected_language: switchTts?.detectedLanguage || voice.detectLanguage(notice.announcement || notice.text),
+          tts_latency_ms: switchTts?.latencyMs ?? 0,
+          tts_failed: Boolean(shouldSpeakSwitch && !switchTts),
           done: Boolean(chunk.done),
         });
         continue;
@@ -2226,11 +3066,18 @@ async function processUserMessage(
       }
       llmEndMs = performance.now();
 
-      if (sent) collectedReply.push(sent);
+      if (sent) {
+        collectedReply.push(sent);
+        if (!lockedReplyVoice) {
+          lockedReplyVoice = voice.resolveVoiceForLanguage(sent, chunk.language || language);
+        }
+      }
       if (chunk.open_url) lastOpenUrl = chunk.open_url;
 
       const sentiment = chunk.sentiment || "neutral";
       const action = chunk.action || "chat";
+      const sentenceLockedVoice = lockedReplyVoice || voice.getConfiguredVoiceName();
+      const detectedSentLang = sent ? voice.detectLanguage(sent) : String(chunk.language || language || "en");
 
       if (sent) {
         manager.sendJson(ws, {
@@ -2242,6 +3089,8 @@ async function processUserMessage(
           action,
           active_key: chunk.active_key || null,
           language: chunk.language || null,
+          detected_language: detectedSentLang,
+          voice_name: sentenceLockedVoice,
           extracted_text: chunk.extracted_text || null,
           vision_mode: chunk.vision_mode || null,
           open_url: chunk.open_url || null,
@@ -2253,23 +3102,14 @@ async function processUserMessage(
 
       const wantAudio = outputMode !== "text";
       const ttsStarted = performance.now();
-      const ttsPromise = sent && wantAudio ? voice.generateTtsSegments(sent, chunk.language) : Promise.resolve([]);
+      const ttsPromise =
+        sent && wantAudio
+          ? voice.generateTtsSegments(sent, chunk.language || language, sentenceLockedVoice)
+          : Promise.resolve([]);
 
       emitChain = emitChain.then(async () => {
-        let audioSegments = wantAudio && turnTtsDecision !== "browser_fallback" ? await ttsPromise : [];
+        const audioSegments = wantAudio ? await ttsPromise : [];
         if (signal.aborted) return;
-
-        if (wantAudio && turnTtsDecision === "gemini" && audioSegments.length === 0 && sent) {
-          audioSegments = await voice.generateTtsSegments(sent, chunk.language);
-          if (signal.aborted) return;
-        }
-
-        if (wantAudio && turnTtsDecision === "undecided" && sent) {
-          turnTtsDecision = audioSegments.length > 0 ? "gemini" : "browser_fallback";
-        }
-        if (turnTtsDecision === "browser_fallback") {
-          audioSegments = [];
-        }
 
         const ttsElapsed = wantAudio ? Math.round((performance.now() - ttsStarted) * 10) / 10 : 0;
         if (sent && wantAudio) {
@@ -2298,9 +3138,8 @@ async function processUserMessage(
             }
           : undefined;
 
-        const activeVoiceName = audioSegments[0]?.voiceName || voice.getConfiguredVoiceName();
         if (audioSegments.length) {
-          lastTurnTtsSource = audioSegments[0]?.source || "gemini";
+          lastTurnTtsSource = "gemini";
           audioSegments.forEach((seg, idx) => {
             manager.sendJson(ws, {
               type: "audio_sentence",
@@ -2311,11 +3150,14 @@ async function processUserMessage(
               spoken_segment: seg.text,
               audio_base64: seg.audio.toString("base64"),
               audio_mime: seg.mimeType,
-              voice_name: seg.voiceName || activeVoiceName,
-              tts_source: seg.source || "gemini",
+              voice_name: seg.voiceName || sentenceLockedVoice,
+              locked_voice: sentenceLockedVoice,
+              detected_language: seg.detectedLanguage || detectedSentLang,
+              tts_source: "gemini",
               tts_latency_ms: seg.latencyMs ?? ttsElapsed,
               tts_cached: Boolean(seg.cached),
               tts_fallback: false,
+              tts_failed: false,
               sentiment,
               action,
               output_mode: outputMode,
@@ -2330,22 +3172,22 @@ async function processUserMessage(
             });
           });
         } else {
-          const midReplyBlocked = wantAudio && turnTtsDecision === "gemini";
-          if (wantAudio && turnTtsDecision === "browser_fallback") {
-            lastTurnTtsSource = "browser";
-          }
+          // Never silently switch to browser fallback — skip speech and keep text visible
           manager.sendJson(ws, {
             type: "response",
             request_id: requestId,
             text: sent,
             text_already_shown: Boolean(sent),
             is_first_sentence: isFirst,
-            suppress_audio: !wantAudio || midReplyBlocked,
-            tts_mid_failure: midReplyBlocked,
-            tts_fallback: wantAudio && turnTtsDecision === "browser_fallback",
-            tts_source: !wantAudio ? "none" : midReplyBlocked ? "gemini" : "browser",
+            suppress_audio: true,
+            tts_mid_failure: wantAudio && !isFirst,
+            tts_fallback: false,
+            tts_failed: Boolean(wantAudio && sent),
+            tts_source: "none",
             tts_latency_ms: ttsElapsed,
-            voice_name: activeVoiceName,
+            voice_name: sentenceLockedVoice,
+            locked_voice: sentenceLockedVoice,
+            detected_language: detectedSentLang,
             output_mode: outputMode,
             sentiment,
             action,
@@ -2393,10 +3235,10 @@ async function processUserMessage(
         has_reply: collectedReply.length > 0,
         active_key: keyManager.getPublicStatus().activeLabel,
         latency: turnLatency,
-        voice_name: voice.getConfiguredVoiceName(),
+        voice_name: lockedReplyVoice || voice.getConfiguredVoiceName(),
         tts_source: lastTurnTtsSource,
         tts_first_ms: ttsFirstMs,
-        tts_fallback: turnTtsDecision === "browser_fallback" && outputMode !== "text",
+        tts_fallback: false,
       });
       if (collectedReply.length && trustLevel === "owner") {
         memory.saveChatMessage("assistant", collectedReply.join(" "), lastOpenUrl);
@@ -2442,6 +3284,10 @@ wss.on("connection", (ws: WebSocket, req: http.IncomingMessage) => {
   const expiryInterval = setInterval(() => {
     if (isPanicLocked()) {
       ws.close(4401, "Panic Lock active");
+      return;
+    }
+    if (authClaims?.deviceId && isCompanionDeviceRevoked(authClaims.deviceId)) {
+      ws.close(4401, "Companion device revoked");
       return;
     }
     if (authClaims?.exp && Date.now() > authClaims.exp * 1000) {
@@ -2493,12 +3339,14 @@ wss.on("connection", (ws: WebSocket, req: http.IncomingMessage) => {
       }
       authClaims = claims;
       clearTimeout(authTimeout);
-      manager.connect(ws, authClaims.trustLevel);
+      if (authClaims.deviceId) touchCompanionDevice(authClaims.deviceId, clientIp);
+      manager.connect(ws, authClaims.trustLevel, authClaims.sessionId, authClaims.deviceId);
       manager.sendJson(ws, {
         type: "auth_ok",
         role: authClaims.role,
         trust_level: authClaims.trustLevel,
         session_id: authClaims.sessionId,
+        device_id: authClaims.deviceId || null,
       });
       manager.sendJson(ws, {
         type: "context_update",
@@ -2508,7 +3356,11 @@ wss.on("connection", (ws: WebSocket, req: http.IncomingMessage) => {
       return;
     }
 
-    if (isPanicLocked() || (authClaims.exp && Date.now() > authClaims.exp * 1000)) {
+    if (
+      isPanicLocked() ||
+      (authClaims.deviceId && isCompanionDeviceRevoked(authClaims.deviceId)) ||
+      (authClaims.exp && Date.now() > authClaims.exp * 1000)
+    ) {
       if (msgType === "auth_refresh" && payload.token && !isPanicLocked()) {
         const refreshed = verifyAccessToken(payload.token);
         if (refreshed) {
@@ -2622,7 +3474,11 @@ wss.on("connection", (ws: WebSocket, req: http.IncomingMessage) => {
           ? "Video call connected, Sir. I am listening."
           : "Audio call connected, Sir. I am listening.";
       manager.currentState = "idle";
-      const tts = wsOutputMode !== "text" ? await voice.generateTtsAudio(announcement, "en") : null;
+      const callVoice = voice.resolveVoiceForLanguage(announcement, "en");
+      const tts =
+        wsOutputMode !== "text"
+          ? await voice.generateTtsAudio(announcement, "en", { lockedVoiceName: callVoice })
+          : null;
       manager.sendJson(ws, {
         type: "call_status",
         status: "connected",
@@ -2630,18 +3486,34 @@ wss.on("connection", (ws: WebSocket, req: http.IncomingMessage) => {
         text: announcement,
         audio_base64: tts ? tts.audio.toString("base64") : null,
         audio_mime: tts?.mimeType || null,
+        voice_name: tts?.voiceName || callVoice,
+        tts_source: wsOutputMode !== "text" ? (tts ? "gemini" : "none") : "none",
+        tts_latency_ms: tts?.latencyMs ?? 0,
+        detected_language: tts?.detectedLanguage || "en",
+        tts_failed: wsOutputMode !== "text" && !tts,
+        suppress_audio: wsOutputMode === "text" || !tts,
         sentiment: "joy",
       });
     } else if (msgType === "end_call") {
       const farewell = "Goodbye Sir. Call ended.";
       manager.currentState = "idle";
-      const tts = wsOutputMode !== "text" ? await voice.generateTtsAudio(farewell, "en") : null;
+      const callVoice = voice.resolveVoiceForLanguage(farewell, "en");
+      const tts =
+        wsOutputMode !== "text"
+          ? await voice.generateTtsAudio(farewell, "en", { lockedVoiceName: callVoice })
+          : null;
       manager.sendJson(ws, {
         type: "call_status",
         status: "ended",
         text: farewell,
         audio_base64: tts ? tts.audio.toString("base64") : null,
         audio_mime: tts?.mimeType || null,
+        voice_name: tts?.voiceName || callVoice,
+        tts_source: wsOutputMode !== "text" ? (tts ? "gemini" : "none") : "none",
+        tts_latency_ms: tts?.latencyMs ?? 0,
+        detected_language: tts?.detectedLanguage || "en",
+        tts_failed: wsOutputMode !== "text" && !tts,
+        suppress_audio: wsOutputMode === "text" || !tts,
         sentiment: "neutral",
       });
     } else if (msgType === "interrupt") {
@@ -2653,17 +3525,21 @@ wss.on("connection", (ws: WebSocket, req: http.IncomingMessage) => {
       manager.sendJson(ws, { type: "state", state: "idle", sentiment: manager.currentSentiment, text: "" });
     } else if (msgType === "test_audio") {
       const testPhrase = "Audio system online, Sir. Single voice telemetry is optimal.";
-      const tts = await voice.generateTtsAudio(testPhrase, "en");
+      const testVoice = voice.resolveVoiceForLanguage(testPhrase, "en");
+      const tts = await voice.generateTtsAudio(testPhrase, "en", { lockedVoiceName: testVoice });
       manager.sendJson(ws, {
         type: tts ? "audio_sentence" : "response",
         is_test_audio: true,
         text: testPhrase,
         audio_base64: tts ? tts.audio.toString("base64") : null,
         audio_mime: tts?.mimeType || null,
-        voice_name: tts?.voiceName || voice.getConfiguredVoiceName(),
-        tts_source: tts?.source || "browser",
+        voice_name: tts?.voiceName || testVoice,
+        tts_source: tts ? "gemini" : "none",
         tts_latency_ms: tts?.latencyMs ?? 0,
-        tts_fallback: !tts,
+        detected_language: tts?.detectedLanguage || "en",
+        tts_fallback: false,
+        tts_failed: !tts,
+        suppress_audio: !tts,
         sentiment: "joy",
       });
     } else if (msgType === "intro_greeting") {
@@ -2677,27 +3553,36 @@ wss.on("connection", (ws: WebSocket, req: http.IncomingMessage) => {
       const turnMode = payload.output_mode !== undefined ? normalizeOutputMode(payload.output_mode) : wsOutputMode;
       const bucketKey = `${g.timeBucket}:${pendingCount}`;
       const pre = turnMode !== "text" ? await voice.prewarmGreetingTts(greeting, g.effectiveLang, bucketKey) : null;
+      const introVoice = pre?.voiceName || voice.resolveVoiceForLanguage(greeting, g.effectiveLang);
       manager.currentState = "idle";
       manager.sendJson(ws, {
         type: pre?.audio ? "audio_sentence" : "response",
         text: greeting,
         audio_base64: pre?.audio ? pre.audio.toString("base64") : null,
         audio_mime: pre?.mimeType || null,
-        voice_name: pre?.voiceName || voice.getConfiguredVoiceName(),
-        tts_source: turnMode === "text" ? "none" : pre?.source || "browser",
+        voice_name: introVoice,
+        tts_source: turnMode === "text" ? "none" : pre?.source || "none",
         tts_latency_ms: pre?.latencyMs ?? 0,
+        detected_language: g.effectiveLang,
         tts_cached: Boolean(pre?.cached),
-        tts_fallback: turnMode !== "text" && !pre?.audio,
-        suppress_audio: turnMode === "text",
+        tts_fallback: false,
+        tts_failed: turnMode !== "text" && !pre?.audio,
+        suppress_audio: turnMode === "text" || !pre?.audio,
         output_mode: turnMode,
         sentiment: "neutral",
         action: "intro",
       });
-    } else if (msgType === "set_voice_name") {
+    } else if (msgType === "set_voice_name" || msgType === "set_voice_config") {
       if (!isOwner) return;
-      const nextVoice = voice.setConfiguredVoiceName(String(payload.voiceName || payload.voice || ""));
-      memory.remember("__jarvis_voice_name", nextVoice, "system");
-      manager.broadcast({ type: "voice_config", voiceName: nextVoice }, false);
+      const nextCfg = voice.setVoiceConfig({
+        voiceName: typeof payload.voiceName === "string" ? payload.voiceName : typeof payload.voice === "string" ? payload.voice : undefined,
+        perLanguageVoiceEnabled: typeof payload.perLanguageVoiceEnabled === "boolean" ? payload.perLanguageVoiceEnabled : undefined,
+        englishVoiceName: typeof payload.englishVoiceName === "string" ? payload.englishVoiceName : undefined,
+        urduVoiceName: typeof payload.urduVoiceName === "string" ? payload.urduVoiceName : undefined,
+      });
+      memory.remember("__jarvis_voice_name", nextCfg.voiceName, "system");
+      memory.remember("__jarvis_voice_config", JSON.stringify(nextCfg), "system");
+      manager.broadcast({ type: "voice_config", voiceName: nextCfg.voiceName, config: nextCfg }, false);
     } else if (msgType === "set_language") {
       if (!isOwner) return;
       jarvisAI.setPreferredLanguage(payload.language ?? "auto");
@@ -2729,7 +3614,11 @@ wssLive.on("connection", (ws: WebSocket, req: http.IncomingMessage) => {
   }, 5000);
 
   const expiryInterval = setInterval(() => {
-    if (isPanicLocked() || (authClaims?.exp && Date.now() > authClaims.exp * 1000)) {
+    if (
+      isPanicLocked() ||
+      (authClaims?.deviceId && isCompanionDeviceRevoked(authClaims.deviceId)) ||
+      (authClaims?.exp && Date.now() > authClaims.exp * 1000)
+    ) {
       ws.close(4401, "Live session expired or locked");
     }
   }, 30_000);
@@ -2778,8 +3667,8 @@ wssLive.on("connection", (ws: WebSocket, req: http.IncomingMessage) => {
       return;
     }
 
-    if (isPanicLocked()) {
-      ws.close(4401, "Panic Lock active");
+    if (isPanicLocked() || (authClaims.deviceId && isCompanionDeviceRevoked(authClaims.deviceId))) {
+      ws.close(4401, "Panic Lock or device revocation active");
       return;
     }
 
@@ -2829,34 +3718,169 @@ wssAgent.on("connection", (ws: WebSocket, req: http.IncomingMessage) => {
   });
 });
 
-async function announceReminder(text: string, sentiment: string): Promise<void> {
+async function announceReminder(params: {
+  todoId: number;
+  task: string;
+  bucket: ReminderBucket;
+  title: string;
+  text: string;
+  dueTime: string | null;
+  dueReadable: string;
+  priority?: "normal" | "high";
+  sentiment: string;
+}): Promise<void> {
   if (isPanicLocked()) return;
+
+  const feedEvt = recordReminderFeedEvent({
+    todoId: params.todoId,
+    task: params.task,
+    bucket: params.bucket,
+    title: params.title,
+    body: params.text,
+    dueTime: params.dueTime,
+    dueReadable: params.dueReadable,
+  });
+
+  // 1. Always dispatch background Web Push (delivered even if browser tab/app is closed)
+  void sendWebPushToAll({
+    title: params.title,
+    body: params.text,
+    todoId: params.todoId,
+    bucket: params.bucket,
+    dueTime: params.dueTime,
+    urgent: params.bucket === "due" || params.bucket === "missed" || params.priority === "high",
+  });
+
+  // 2. Optional free Gmail SMTP backup for due / missed / snoozed alerts
+  if (params.bucket === "due" || params.bucket === "missed" || params.bucket === "snoozed") {
+    void sendBackupEmailReminder(params.title, `${params.text}\nDue: ${params.dueReadable}`);
+  }
+
+  // 3. Respect Quiet Hours & voice alarm preference for live HUD spoken audio
+  const prefs = getPushPublicStatus().preferences;
+  const quietNow = isWithinQuietHours();
+  const allowVoice = prefs.voiceAlarmsEnabled && (!quietNow || params.priority === "high");
+
+  let b64: string | null = null;
+  let audioMime: string | null = null;
   const pref = jarvisAI.getPreferredLanguage();
-  const tts = await voice.generateTtsAudio(text, pref || "en");
-  const b64 = tts ? tts.audio.toString("base64") : null;
-  manager.setState("speaking", sentiment, text);
-  manager.broadcast({ type: "reminder", text, audio_base64: b64, audio_mime: tts?.mimeType || null, sentiment }, true);
+  const remLang = pref || "en";
+  const remVoice = voice.resolveVoiceForLanguage(params.text, remLang);
+  let remTts: Awaited<ReturnType<typeof voice.generateTtsAudio>> = null;
+  if (allowVoice && manager.activeConnections.size > 0) {
+    remTts = await voice.generateTtsAudio(params.text, remLang, { lockedVoiceName: remVoice });
+    b64 = remTts ? remTts.audio.toString("base64") : null;
+    audioMime = remTts?.mimeType || null;
+  }
+
+  if (allowVoice && b64) {
+    manager.setState("speaking", params.sentiment, params.text);
+  }
+
+  manager.broadcast(
+    {
+      type: "reminder",
+      todo_id: params.todoId,
+      feed_id: feedEvt.id,
+      bucket: params.bucket,
+      title: params.title,
+      text: params.text,
+      due_readable: params.dueReadable,
+      silent_quiet_hours: !allowVoice,
+      can_snooze: true,
+      audio_base64: b64,
+      audio_mime: audioMime,
+      voice_name: remTts?.voiceName || remVoice,
+      tts_source: allowVoice ? (remTts ? "gemini" : "none") : "none",
+      tts_latency_ms: remTts?.latencyMs ?? 0,
+      detected_language: remTts?.detectedLanguage || voice.detectLanguage(params.text),
+      tts_failed: allowVoice && manager.activeConnections.size > 0 && !remTts,
+      sentiment: params.sentiment,
+    },
+    true
+  );
 }
 
 setInterval(async () => {
   try {
     if (isPanicLocked()) return;
     const buckets = memory.getUpcomingAndDueReminders();
-    for (const item of buckets.pre_30) {
+    for (const item of buckets.pre_custom) {
       memory.markTodoPreReminded30(item.id);
-      const mins = Math.round(item.mins_left || 30);
+      const mins = Math.round(item.mins_left || item.remind_before_mins || 30);
       const readable = tools.formatDueReadable(item.due_time);
-      await announceReminder(`Sir, reminder: in ${mins} minutes you have ${item.task} (${readable}).`, "neutral");
+      await announceReminder({
+        todoId: item.id,
+        task: item.task,
+        bucket: "pre",
+        title: `Upcoming in ${mins}m: ${item.task}`,
+        text: `Sir, reminder: in ${mins} minutes you have ${item.task} (${readable}).`,
+        dueTime: item.due_time,
+        dueReadable: readable,
+        priority: item.priority,
+        sentiment: "neutral",
+      });
     }
     for (const item of buckets.pre_5) {
       memory.markTodoPreReminded5(item.id);
       const mins = Math.round(item.mins_left || 5);
       const readable = tools.formatDueReadable(item.due_time);
-      await announceReminder(`Sir, 5 minute alert: ${item.task} starts in ${mins} minutes (${readable}).`, "neutral");
+      await announceReminder({
+        todoId: item.id,
+        task: item.task,
+        bucket: "pre_5",
+        title: `In ${mins}m: ${item.task}`,
+        text: `Sir, 5 minute alert: ${item.task} starts in ${mins} minutes (${readable}).`,
+        dueTime: item.due_time,
+        dueReadable: readable,
+        priority: item.priority,
+        sentiment: "neutral",
+      });
+    }
+    for (const item of buckets.snoozed_due) {
+      memory.markTodoSnoozedFired(item.id);
+      const readable = tools.formatDueReadable(item.due_time);
+      await announceReminder({
+        todoId: item.id,
+        task: item.task,
+        bucket: "snoozed",
+        title: `Snoozed Reminder: ${item.task}`,
+        text: `Sir, snooze ended for: ${item.task}${item.due_time ? ` (${readable})` : ""}.`,
+        dueTime: item.due_time,
+        dueReadable: readable,
+        priority: item.priority,
+        sentiment: "neutral",
+      });
     }
     for (const item of buckets.due_now) {
       memory.markTodoReminded(item.id, item.recurrence || "once", item.due_time);
-      await announceReminder(`Sir, it is time for your scheduled task: ${item.task}.`, "joy");
+      const readable = tools.formatDueReadable(item.due_time);
+      await announceReminder({
+        todoId: item.id,
+        task: item.task,
+        bucket: "due",
+        title: `Reminder Due: ${item.task}`,
+        text: `Sir, it is time for your scheduled task: ${item.task}.`,
+        dueTime: item.due_time,
+        dueReadable: readable,
+        priority: item.priority,
+        sentiment: "joy",
+      });
+    }
+    for (const item of buckets.missed) {
+      memory.markTodoReminded(item.id, item.recurrence || "once", item.due_time);
+      const readable = tools.formatDueReadable(item.due_time);
+      await announceReminder({
+        todoId: item.id,
+        task: item.task,
+        bucket: "missed",
+        title: `Missed Reminder: ${item.task}`,
+        text: `Sir, missed reminder from ${readable}: ${item.task}.`,
+        dueTime: item.due_time,
+        dueReadable: readable,
+        priority: item.priority,
+        sentiment: "neutral",
+      });
     }
     void virtualLife.maybeAutonomousTick();
     void proactiveEngine.tick(manager.activeConnections.size);
@@ -2876,12 +3900,24 @@ setInterval(() => {
 async function startServer(): Promise<void> {
   await db.init();
   memory.hydrateFromDatabase();
+  ensureVapidKeys();
   const secStartup = verifyStartupSecrets();
+  const recalledCfg = memory.recall("__jarvis_voice_config");
+  const savedCfgRaw = Array.isArray(recalledCfg)
+    ? recalledCfg.find((m) => m.key === "__jarvis_voice_config")?.value
+    : recalledCfg?.value;
   const recalledVoice = memory.recall("__jarvis_voice_name");
   const savedVoice = Array.isArray(recalledVoice)
     ? recalledVoice.find((m) => m.key === "__jarvis_voice_name")?.value
     : recalledVoice?.value;
-  if (savedVoice) {
+  if (savedCfgRaw) {
+    try {
+      const parsedCfg = JSON.parse(savedCfgRaw);
+      voice.setVoiceConfig(parsedCfg);
+    } catch {
+      if (savedVoice) voice.setConfiguredVoiceName(savedVoice);
+    }
+  } else if (savedVoice) {
     voice.setConfiguredVoiceName(savedVoice);
   }
   contextManager.hydrateFromMemory();

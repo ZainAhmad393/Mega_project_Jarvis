@@ -10,6 +10,7 @@ import {
   maskSensitivePii,
   recordSecurityAudit,
 } from "./core/security.js";
+import { attachPushPersistence } from "./core/pushService.js";
 import {
   APP_TIMEZONE,
   type ZonedTimeParts,
@@ -40,22 +41,28 @@ export function parseStoredTimestamp(raw?: string | null, fallbackTz: string = g
   return parseWallTimeInZone(String(raw).trim(), fallbackTz);
 }
 
+export type TodoRecurrence = "once" | "daily" | "weekdays" | "weekly" | "monthly";
+
 export interface TodoItem {
   id: number;
   task: string;
   status: "pending" | "completed";
   due_time: string | null;
-  recurrence: "once" | "daily";
+  recurrence: TodoRecurrence;
   reminded: number;
   pre_reminded: number;
   pre_reminded_30: number;
   pre_reminded_5: number;
   remind_before_mins: number;
+  snoozed_until?: string | null;
+  priority?: "normal" | "high";
   created_at: string;
   completed_at: string | null;
   mins_left?: number;
+  late_mins?: number;
   number?: number;
   due_readable?: string;
+  snoozed_readable?: string | null;
 }
 
 export interface TaskCompletion {
@@ -218,6 +225,9 @@ export class MemoryManager {
     attachSecurityPersistence(s.securityState, (nextSec) => {
       db.saveSecurityState(nextSec);
     });
+    attachPushPersistence(s.pushConfig, (nextPush) => {
+      db.savePushConfig(nextPush);
+    });
 
     // Share underlying arrays so local JSON flush always captures latest state
     this.todos = s.todos;
@@ -271,14 +281,61 @@ export class MemoryManager {
   }
 
   // ------------------ To-Do & Scheduled Task Management ------------------
+  private normalizeRecurrence(raw?: string | null): TodoRecurrence {
+    const v = String(raw || "once").trim().toLowerCase();
+    if (v === "daily" || v === "weekdays" || v === "weekly" || v === "monthly") return v;
+    return "once";
+  }
+
+  private advanceRecurringDate(dueDt: Date, recurrence: TodoRecurrence, tz: string, nowDt: Date): Date {
+    let cursor = new Date(dueDt.getTime());
+    let guard = 0;
+    const stepOnce = (d: Date): Date => {
+      if (recurrence === "daily") return new Date(d.getTime() + 24 * 3600_000);
+      if (recurrence === "weekly") return new Date(d.getTime() + 7 * 24 * 3600_000);
+      if (recurrence === "weekdays") {
+        let next = new Date(d.getTime() + 24 * 3600_000);
+        for (let i = 0; i < 4; i++) {
+          const wd = getZonedParts(tz, next).weekday.toLowerCase();
+          if (wd !== "saturday" && wd !== "sunday") break;
+          next = new Date(next.getTime() + 24 * 3600_000);
+        }
+        return next;
+      }
+      if (recurrence === "monthly") {
+        const z = getZonedParts(tz, d);
+        const targetYear = z.month === 12 ? z.year + 1 : z.year;
+        const targetMonth = z.month === 12 ? 1 : z.month + 1;
+        const maxDays = new Date(Date.UTC(targetYear, targetMonth, 0)).getUTCDate();
+        const clampedDay = Math.min(z.day, maxDays);
+        const pad = (n: number) => String(n).padStart(2, "0");
+        const parsed = parseWallTimeInZone(
+          `${targetYear}-${pad(targetMonth)}-${pad(clampedDay)}T${pad(z.hour)}:${pad(z.minute)}:${pad(z.second)}`,
+          tz
+        );
+        return parsed || new Date(d.getTime() + 30 * 24 * 3600_000);
+      }
+      return new Date(d.getTime() + 24 * 3600_000);
+    };
+
+    do {
+      cursor = stepOnce(cursor);
+      guard++;
+    } while (cursor <= nowDt && guard < 400);
+    return cursor;
+  }
+
   addTodo(
     task: string,
     dueTime: string | null = null,
     recurrence: string = "once",
-    remindBeforeMins: number = 30
+    remindBeforeMins: number = 30,
+    priority: "normal" | "high" = "normal"
   ): TodoItem {
-    const cleanRec: "once" | "daily" = recurrence === "daily" ? "daily" : "once";
-    const mins = Number.isFinite(Number(remindBeforeMins)) ? Math.max(0, Math.floor(Number(remindBeforeMins))) : 30;
+    const cleanRec = this.normalizeRecurrence(recurrence);
+    const mins = Number.isFinite(Number(remindBeforeMins))
+      ? Math.max(0, Math.min(1440, Math.floor(Number(remindBeforeMins))))
+      : 30;
     const item: TodoItem = {
       id: this.nextTodoId++,
       task: task.trim(),
@@ -290,6 +347,8 @@ export class MemoryManager {
       pre_reminded_30: 0,
       pre_reminded_5: 0,
       remind_before_mins: mins,
+      snoozed_until: null,
+      priority: priority === "high" ? "high" : "normal",
       created_at: toUtcIsoSeconds(),
       completed_at: null,
     };
@@ -304,43 +363,85 @@ export class MemoryManager {
     return list.map((t) => ({ ...t }));
   }
 
+  getTodoById(todoId: number): TodoItem | null {
+    const found = this.todos.find((t) => t.id === Number(todoId));
+    return found ? { ...found } : null;
+  }
+
   getCompletedHistory(limit: number = 30): TaskCompletion[] {
     return [...this.taskCompletions].reverse().slice(0, limit).map((c) => ({ ...c }));
   }
 
   getUpcomingAndDueReminders(nowInput?: Date): {
+    pre_custom: TodoItem[];
     pre_30: TodoItem[];
     pre_5: TodoItem[];
     pre_due: TodoItem[];
     due_now: TodoItem[];
+    missed: TodoItem[];
+    snoozed_due: TodoItem[];
   } {
     const now = nowInput || new Date();
     const tz = getActiveTimezone();
-    const pre_30: TodoItem[] = [];
+    const pre_custom: TodoItem[] = [];
     const pre_5: TodoItem[] = [];
     const due_now: TodoItem[] = [];
+    const missed: TodoItem[] = [];
+    const snoozed_due: TodoItem[] = [];
 
     for (const row of this.todos) {
-      if (row.status !== "pending" || !row.due_time) continue;
+      if (row.status !== "pending") continue;
+
+      if (row.snoozed_until) {
+        const snzDt = parseStoredTimestamp(row.snoozed_until, tz);
+        if (snzDt) {
+          if (snzDt <= now) {
+            snoozed_due.push({ ...row });
+          }
+          continue; // Suppress regular buckets while actively snoozed
+        }
+      }
+
+      if (!row.due_time) continue;
       const dueDt = parseStoredTimestamp(row.due_time, tz);
       if (!dueDt) continue;
 
-      const t30 = new Date(dueDt.getTime() - 30 * 60_000);
-      const t5 = new Date(dueDt.getTime() - 5 * 60_000);
+      const leadMins = Number.isFinite(Number(row.remind_before_mins)) ? Math.max(0, Number(row.remind_before_mins)) : 30;
+      const tLead = leadMins > 0 ? new Date(dueDt.getTime() - leadMins * 60_000) : null;
+      const t5 = leadMins > 5 ? new Date(dueDt.getTime() - 5 * 60_000) : null;
       const item = { ...row };
 
       if ((item.reminded || 0) === 0 && dueDt <= now) {
-        due_now.push(item);
-      } else if ((item.pre_reminded_5 || 0) === 0 && t5 <= now && now < dueDt) {
+        const lateMins = Math.max(0, Math.round((now.getTime() - dueDt.getTime()) / 60_000));
+        item.late_mins = lateMins;
+        if (lateMins > 15) {
+          missed.push(item);
+        } else {
+          due_now.push(item);
+        }
+      } else if (t5 && (item.pre_reminded_5 || 0) === 0 && t5 <= now && now < dueDt) {
         item.mins_left = Math.max(1, Math.round((dueDt.getTime() - now.getTime()) / 60_000));
         pre_5.push(item);
-      } else if ((item.pre_reminded_30 || 0) === 0 && t30 <= now && now < t5) {
+      } else if (
+        tLead &&
+        (item.pre_reminded_30 || 0) === 0 &&
+        tLead <= now &&
+        now < (t5 || dueDt)
+      ) {
         item.mins_left = Math.max(1, Math.round((dueDt.getTime() - now.getTime()) / 60_000));
-        pre_30.push(item);
+        pre_custom.push(item);
       }
     }
 
-    return { pre_30, pre_5, pre_due: [...pre_30, ...pre_5], due_now };
+    return {
+      pre_custom,
+      pre_30: pre_custom,
+      pre_5,
+      pre_due: [...pre_custom, ...pre_5],
+      due_now,
+      missed,
+      snoozed_due,
+    };
   }
 
   markTodoPreReminded30(todoId: number): void {
@@ -361,19 +462,77 @@ export class MemoryManager {
     }
   }
 
+  markTodoSnoozedFired(todoId: number): void {
+    const item = this.todos.find((t) => t.id === todoId);
+    if (!item) return;
+    item.snoozed_until = null;
+    item.reminded = 1;
+    db.saveTodo(item);
+  }
+
+  snoozeTodo(todoId: number, minutes: number = 15): TodoItem | null {
+    const item = this.todos.find((t) => t.id === Number(todoId) && t.status === "pending");
+    if (!item) return null;
+    const tz = getActiveTimezone();
+    const clamped = Math.max(1, Math.min(1440, Math.round(Number(minutes) || 15)));
+    const targetDt = new Date(Date.now() + clamped * 60_000);
+    item.snoozed_until = formatIsoWithOffset(targetDt, tz);
+    item.reminded = 0;
+    db.saveTodo(item);
+    return { ...item };
+  }
+
+  updateTodo(
+    todoId: number,
+    patch: {
+      task?: string;
+      due_time?: string | null;
+      recurrence?: string;
+      remind_before_mins?: number;
+      priority?: "normal" | "high";
+    }
+  ): TodoItem | null {
+    const item = this.todos.find((t) => t.id === Number(todoId));
+    if (!item) return null;
+    if (typeof patch.task === "string" && patch.task.trim()) {
+      item.task = patch.task.trim();
+    }
+    if (patch.due_time !== undefined) {
+      item.due_time = patch.due_time;
+      item.reminded = 0;
+      item.pre_reminded = 0;
+      item.pre_reminded_30 = 0;
+      item.pre_reminded_5 = 0;
+      item.snoozed_until = null;
+    }
+    if (patch.recurrence !== undefined) {
+      item.recurrence = this.normalizeRecurrence(patch.recurrence);
+    }
+    if (patch.remind_before_mins !== undefined && Number.isFinite(Number(patch.remind_before_mins))) {
+      item.remind_before_mins = Math.max(0, Math.min(1440, Math.floor(Number(patch.remind_before_mins))));
+    }
+    if (patch.priority === "high" || patch.priority === "normal") {
+      item.priority = patch.priority;
+    }
+    db.saveTodo(item);
+    return { ...item };
+  }
+
   markTodoReminded(todoId: number, recurrence: string = "once", currentDue: string | null = null): void {
     const item = this.todos.find((t) => t.id === todoId);
     if (!item) return;
-    if (recurrence === "daily" && currentDue) {
+    const cleanRec = this.normalizeRecurrence(recurrence || item.recurrence);
+    if (cleanRec !== "once" && currentDue) {
       const tz = getActiveTimezone();
       const dueDt = parseStoredTimestamp(currentDue, tz);
       if (dueDt) {
-        const nextDt = new Date(dueDt.getTime() + 24 * 3600_000);
+        const nextDt = this.advanceRecurringDate(dueDt, cleanRec, tz, new Date());
         item.due_time = formatIsoWithOffset(nextDt, tz);
         item.reminded = 0;
         item.pre_reminded = 0;
         item.pre_reminded_30 = 0;
         item.pre_reminded_5 = 0;
+        item.snoozed_until = null;
         db.saveTodo(item);
         return;
       }
@@ -381,6 +540,7 @@ export class MemoryManager {
     item.reminded = 1;
     item.pre_reminded_30 = 1;
     item.pre_reminded_5 = 1;
+    item.snoozed_until = null;
     db.saveTodo(item);
   }
 
@@ -409,15 +569,14 @@ export class MemoryManager {
     this.syncMapArraysToDbState();
     db.saveCompletion(comp);
 
-    if (item.recurrence === "daily") {
+    const cleanRec = this.normalizeRecurrence(item.recurrence);
+    if (cleanRec !== "once") {
       let nextDue: string | null = null;
       if (item.due_time) {
-        let dueDt = parseStoredTimestamp(item.due_time, tz);
+        const dueDt = parseStoredTimestamp(item.due_time, tz);
         if (dueDt) {
-          while (dueDt <= nowDt) {
-            dueDt = new Date(dueDt.getTime() + 24 * 3600_000);
-          }
-          nextDue = formatIsoWithOffset(dueDt, tz);
+          const nextDt = this.advanceRecurringDate(dueDt, cleanRec, tz, nowDt);
+          nextDue = formatIsoWithOffset(nextDt, tz);
         }
       }
       item.due_time = nextDue;
@@ -425,9 +584,11 @@ export class MemoryManager {
       item.pre_reminded = 0;
       item.pre_reminded_30 = 0;
       item.pre_reminded_5 = 0;
+      item.snoozed_until = null;
       item.completed_at = nowIso;
     } else {
       item.status = "completed";
+      item.snoozed_until = null;
       item.completed_at = nowIso;
     }
 

@@ -245,6 +245,18 @@ class DesktopAgentHub {
     this.emitStatusChange();
   }
 
+  disconnectAgent(reason = "Disconnected remotely by owner"): boolean {
+    const ws = this.agentWs;
+    if (!ws) return false;
+    try {
+      ws.close(4401, reason);
+    } catch {
+      // ignore
+    }
+    this.detachAgent(ws);
+    return true;
+  }
+
   async executeAction(
     action: DesktopCommandType,
     payload: Record<string, any>,

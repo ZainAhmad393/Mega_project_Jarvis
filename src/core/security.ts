@@ -13,6 +13,7 @@ export interface AccessTokenClaims {
   role: "owner" | "guest";
   trustLevel: TrustLevel;
   sessionId: string;
+  deviceId?: string;
   guestExpiresAt?: number;
   iat?: number;
   exp?: number;
@@ -23,6 +24,7 @@ export interface RefreshTokenRecord {
   tokenHash: string;
   familyId: string;
   sessionId: string;
+  deviceId?: string;
   role: "owner" | "guest";
   trustLevel: TrustLevel;
   createdAt: string;
@@ -31,6 +33,32 @@ export interface RefreshTokenRecord {
   replacedByHash: string | null;
   userAgent: string;
   ip: string;
+}
+
+export interface CompanionDeviceRecord {
+  deviceId: string;
+  label: string;
+  platform: "android" | "ios" | "desktop" | "unknown";
+  pairedAt: string;
+  lastActiveAt: string;
+  lastIp: string;
+  userAgent: string;
+  revokedAt: string | null;
+  biometricEnabled: boolean;
+  scopes: string[];
+}
+
+export interface StoredPasskeyRecord {
+  id: string;
+  publicKeyB64Url: string;
+  counter: number;
+  transports: string[];
+  deviceType: string;
+  backedUp: boolean;
+  deviceId: string;
+  label: string;
+  createdAt: string;
+  lastUsedAt: string | null;
 }
 
 export interface SecurityAuditRecord {
@@ -60,6 +88,8 @@ export interface PersistedSecurityState {
   totpSecretEnc: string | null;
   totpRecoveryHashes: string[];
   refreshTokens: RefreshTokenRecord[];
+  companionDevices: CompanionDeviceRecord[];
+  webauthnCredentials: StoredPasskeyRecord[];
   panicLocked: boolean;
   retentionDays: number;
   auditLog: SecurityAuditRecord[];
@@ -75,6 +105,8 @@ export function createDefaultSecurityState(): PersistedSecurityState {
     totpSecretEnc: null,
     totpRecoveryHashes: [],
     refreshTokens: [],
+    companionDevices: [],
+    webauthnCredentials: [],
     panicLocked: false,
     retentionDays: 90,
     auditLog: [],
@@ -104,12 +136,22 @@ export function attachSecurityPersistence(
   state: PersistedSecurityState,
   onPersist: (next: PersistedSecurityState) => void
 ): void {
+  if (!Array.isArray(state.companionDevices)) state.companionDevices = [];
+  if (!Array.isArray(state.webauthnCredentials)) state.webauthnCredentials = [];
   activeSecurityState = state;
   persistHook = onPersist;
 }
 
 export function getSecurityStateSnapshot(): PersistedSecurityState {
   return activeSecurityState;
+}
+
+export function persistSecurityState(): void {
+  flushSecurityState();
+}
+
+export function markSessionRevoked(sessionId: string): void {
+  if (sessionId) revokedSessionIds.add(sessionId);
 }
 
 function flushSecurityState(): void {
@@ -501,11 +543,18 @@ export function hashOpaqueToken(raw: string): string {
   return crypto.createHash("sha256").update(raw).digest("hex");
 }
 
+export function isCompanionDeviceRevoked(deviceId?: string | null): boolean {
+  if (!deviceId) return false;
+  const dev = (activeSecurityState.companionDevices || []).find((d) => d.deviceId === deviceId);
+  return Boolean(dev && dev.revokedAt);
+}
+
 export function issueAccessToken(params: {
   sub?: string;
   role: "owner" | "guest";
   trustLevel: TrustLevel;
   sessionId: string;
+  deviceId?: string;
   guestExpiresAt?: number;
 }): string {
   const payload: AccessTokenClaims = {
@@ -513,6 +562,7 @@ export function issueAccessToken(params: {
     role: params.role,
     trustLevel: params.trustLevel,
     sessionId: params.sessionId,
+    ...(params.deviceId ? { deviceId: params.deviceId } : {}),
     ...(params.guestExpiresAt ? { guestExpiresAt: params.guestExpiresAt } : {}),
   };
   return jwt.sign(payload, getJwtAccessSecret(), {
@@ -527,6 +577,7 @@ export function verifyAccessToken(token?: string | null): AccessTokenClaims | nu
     const decoded = jwt.verify(token.trim(), getJwtAccessSecret(), { algorithms: ["HS256"] }) as AccessTokenClaims;
     if (!decoded || !decoded.sessionId) return null;
     if (revokedSessionIds.has(decoded.sessionId)) return null;
+    if (decoded.deviceId && isCompanionDeviceRevoked(decoded.deviceId)) return null;
     if (decoded.role === "guest" && decoded.guestExpiresAt && Date.now() > decoded.guestExpiresAt) {
       return null;
     }
@@ -542,6 +593,7 @@ export function createRefreshTokenSession(params: {
   userAgent?: string;
   ip?: string;
   sessionId?: string;
+  deviceId?: string;
   ttlMs?: number;
 }): { rawRefreshToken: string; sessionId: string; record: RefreshTokenRecord } {
   const rawRefreshToken = crypto.randomBytes(32).toString("base64url");
@@ -554,6 +606,7 @@ export function createRefreshTokenSession(params: {
     tokenHash: hashOpaqueToken(rawRefreshToken),
     familyId,
     sessionId,
+    ...(params.deviceId ? { deviceId: params.deviceId } : {}),
     role: params.role,
     trustLevel: params.trustLevel,
     createdAt: new Date(now).toISOString(),
@@ -587,6 +640,12 @@ export function rotateRefreshToken(
     return { ok: false, reason: "Unknown refresh token" };
   }
   const now = Date.now();
+  if (existing.deviceId && isCompanionDeviceRevoked(existing.deviceId)) {
+    existing.revokedAt = new Date(now).toISOString();
+    revokedSessionIds.add(existing.sessionId);
+    flushSecurityState();
+    return { ok: false, reason: "This companion device was revoked. Re-authenticate required." };
+  }
   if (existing.revokedAt) {
     // Token reuse detected — revoke entire token family & all active sessions
     for (const tok of activeSecurityState.refreshTokens) {
@@ -621,6 +680,7 @@ export function rotateRefreshToken(
     tokenHash: nextHash,
     familyId: existing.familyId,
     sessionId: existing.sessionId,
+    ...(existing.deviceId ? { deviceId: existing.deviceId } : {}),
     role: existing.role,
     trustLevel: existing.trustLevel,
     createdAt: new Date(now).toISOString(),
@@ -638,6 +698,7 @@ export function rotateRefreshToken(
     role: existing.role,
     trustLevel: existing.trustLevel,
     sessionId: existing.sessionId,
+    ...(existing.deviceId ? { deviceId: existing.deviceId } : {}),
     ...(existing.role === "guest" ? { guestExpiresAt: Date.parse(existing.expiresAt) } : {}),
   });
   const claims = verifyAccessToken(accessToken)!;
@@ -804,6 +865,32 @@ export function verifyVaultDownloadToken(token: string, fileId: string): boolean
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
+// ------------------------------------------------------------------ Actionable Push Notification Tokens
+export function issueNotificationActionToken(
+  todoId: number,
+  action: "done" | "snooze_10" | "snooze_60",
+  ttlSec = 12 * 3600
+): string {
+  const exp = Math.floor(Date.now() / 1000) + Math.max(60, ttlSec);
+  const payload = `notif:${todoId}:${action}:${exp}`;
+  const sig = crypto.createHmac("sha256", getVaultSecretKey()).update(payload).digest("hex");
+  return `${exp}.${sig}`;
+}
+
+export function verifyNotificationActionToken(token: string, todoId: number, action: string): boolean {
+  if (!["done", "snooze_10", "snooze_60"].includes(action)) return false;
+  const parts = String(token || "").split(".");
+  if (parts.length !== 2) return false;
+  const [expStr, sig] = parts;
+  const exp = Number(expStr);
+  if (!Number.isFinite(exp) || exp < Math.floor(Date.now() / 1000)) return false;
+  const payload = `notif:${todoId}:${action}:${exp}`;
+  const expected = crypto.createHmac("sha256", getVaultSecretKey()).update(payload).digest("hex");
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
 // ------------------------------------------------------------------ Hard Financial / Banking / Wallet / 2FA Blocklist
 const EXACT_BLOCKED_FINANCIAL_BRANDS = [
   "hbl", "habib bank", "meezan bank", "meezanbank", "ubl", "united bank",
@@ -874,6 +961,80 @@ export function assertSafeAppOrTarget(target: string, contextLabel = "action"): 
     );
     throw new Error(check.reason || "Financial and banking apps are strictly blocked.");
   }
+}
+
+const ALLOWED_MOBILE_DEEP_LINK_SCHEMES = new Set([
+  "https:",
+  "http:",
+  "whatsapp:",
+  "tel:",
+  "mailto:",
+  "vnd.youtube:",
+  "instagram:",
+  "fb:",
+  "tiktok:",
+  "twitter:",
+  "linkedin:",
+  "geo:",
+]);
+
+export function assertSafeMobileDeepLink(rawUrl: string, contextLabel = "mobile_launch"): string {
+  const clean = String(rawUrl || "").trim();
+  if (!clean) {
+    throw new Error("Target URL is empty.");
+  }
+  assertSafeAppOrTarget(clean, contextLabel);
+  const schemeMatch = clean.match(/^([a-z][a-z0-9+.-]*:)/i);
+  if (!schemeMatch) {
+    throw new Error("Only explicit http(s) or approved mobile app links are allowed.");
+  }
+  const scheme = schemeMatch[1].toLowerCase();
+  if (!ALLOWED_MOBILE_DEEP_LINK_SCHEMES.has(scheme)) {
+    recordSecurityAlert(
+      "blocked_mobile_scheme",
+      "warn",
+      "Blocked unapproved mobile URI scheme",
+      `Blocked ${contextLabel} scheme '${scheme}'`
+    );
+    throw new Error(`Deep-link scheme '${scheme}' is not permitted by mobile security policy.`);
+  }
+  return clean;
+}
+
+export function redactFinancialScreenOutput(rawText: string): {
+  safeText: string;
+  blocked: boolean;
+  sensitiveType: string | null;
+} {
+  const clean = String(rawText || "");
+  if (!clean) return { safeText: "", blocked: false, sensitiveType: null };
+
+  const fin = isBlockedFinancialTarget(clean);
+  const sens = detectSensitiveDataType(clean);
+  if (
+    fin.blocked ||
+    sens === "payment_card_number" ||
+    sens === "banking_or_otp_credential" ||
+    sens === "api_key_or_private_key"
+  ) {
+    recordSecurityAlert(
+      "vision_financial_shield",
+      "warn",
+      "Financial or credential screen redacted in Vision",
+      `Protected visual output (${sens || fin.matched || "financial_context"})`
+    );
+    return {
+      safeText:
+        "Security Shield: That screen appears to show banking, payment card, or authentication credentials. To prevent data leaks, I will not read, extract, or store those details, Sir.",
+      blocked: true,
+      sensitiveType: sens || fin.matched || "financial",
+    };
+  }
+  return {
+    safeText: maskSensitivePii(clean),
+    blocked: false,
+    sensitiveType: sens,
+  };
 }
 
 // ------------------------------------------------------------------ PII & Secrets Firewall

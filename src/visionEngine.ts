@@ -4,6 +4,7 @@ import { keyManager, ApiKeySlot } from "./keyManager.js";
 import { memory } from "./memory.js";
 import { desktopAgentHub } from "./desktopAgentHub.js";
 import { logger } from "./core/logger.js";
+import { isBlockedFinancialTarget, redactFinancialScreenOutput } from "./core/security.js";
 
 export type VisionMode = "auto" | "screen_summary" | "ocr" | "document" | "debug" | "objects" | "general";
 
@@ -18,6 +19,7 @@ export interface VisionAnalyzeInput {
 
 export interface VisionAnalyzeResult {
   ok: boolean;
+  blockedFinancial?: boolean;
   reply: string;
   extractedText?: string | null;
   detectedMode: Exclude<VisionMode, "auto">;
@@ -315,6 +317,19 @@ class VisionEngine {
   async analyzeImage(input: VisionAnalyzeInput): Promise<VisionAnalyzeResult> {
     const lang = input.language === "ur" || input.language === "mix" ? input.language : "en";
     const detectedMode = inferVisionMode(input.prompt || "", input.mode);
+    const promptBlock = isBlockedFinancialTarget(input.prompt || "");
+    if (promptBlock.blocked) {
+      return {
+        ok: false,
+        blockedFinancial: true,
+        reply: "Security Shield: Banking, wallet, card, and credential-manager targets are permanently blocked, Sir.",
+        extractedText: null,
+        detectedMode,
+        sentiment: "neutral",
+        activeKey: null,
+      };
+    }
+
     const { mimeType, data } = parseImagePayload(input.imageBase64);
     const modePrompt = buildModePrompt(detectedMode, input.prompt || "", lang);
     const sysPrompt =
@@ -356,20 +371,39 @@ class VisionEngine {
       if (res.ok) {
         keyManager.markKeySuccess(slot.id);
         const { reply, extractedText } = splitSpokenAndExtracted(res.rawText);
+        const redReply = redactFinancialScreenOutput(reply || "");
+        const redExt = extractedText
+          ? redactFinancialScreenOutput(extractedText)
+          : { safeText: "", blocked: false, sensitiveType: null };
+
+        if (redReply.blocked || redExt.blocked) {
+          return {
+            ok: true,
+            blockedFinancial: true,
+            reply: redReply.blocked ? redReply.safeText : redExt.safeText,
+            extractedText: null,
+            detectedMode,
+            sentiment: "neutral",
+            activeKey: slot.label,
+            firstFailedLabel,
+          };
+        }
+
         const finalReply =
-          reply ||
+          redReply.safeText ||
           (lang === "ur" || lang === "mix"
             ? "معذرت سر، اس تصویر میں مجھے کچھ واضح نظر نہیں آیا۔"
             : "I could not make out clear details in that image, Sir.");
+        const safeExtracted = extractedText ? redExt.safeText || null : null;
         logger.info("vision", "Analyzed visual frame", {
           mode: detectedMode,
           provider: slot.provider,
-          hasExtractedText: Boolean(extractedText),
+          hasExtractedText: Boolean(safeExtracted),
         });
         return {
           ok: true,
           reply: finalReply,
-          extractedText,
+          extractedText: safeExtracted,
           detectedMode,
           sentiment: detectVisionSentiment(finalReply),
           activeKey: slot.label,
@@ -404,12 +438,21 @@ class VisionEngine {
   ): Promise<{
     status: string;
     message: string;
+    blocked_financial?: boolean;
     extracted_text?: string | null;
     detected_mode: Exclude<VisionMode, "auto">;
     screenshot_base64?: string;
     mime_type?: string;
   }> {
     const inferred = inferVisionMode(prompt, mode);
+    if (isBlockedFinancialTarget(prompt || "").blocked) {
+      return {
+        status: "blocked",
+        detected_mode: inferred,
+        blocked_financial: true,
+        message: "Security Shield: Banking, wallet, card, and credential-manager targets are permanently blocked, Sir.",
+      };
+    }
     if (!desktopAgentHub.isConnected()) {
       return {
         status: "agent_offline",
@@ -434,6 +477,17 @@ class VisionEngine {
       mode: inferred,
       language,
     });
+
+    if (analysis.blockedFinancial) {
+      memory.logEpisode("PC Screen Vision redacted by Security Shield", 1);
+      return {
+        status: "success",
+        blocked_financial: true,
+        message: analysis.reply,
+        extracted_text: null,
+        detected_mode: analysis.detectedMode,
+      };
+    }
 
     memory.logEpisode(`PC Screen Vision (${analysis.detectedMode}): ${analysis.reply.slice(0, 120)}`, 1);
 

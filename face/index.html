@@ -6,9 +6,12 @@
   <meta name="theme-color" content="#050914">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="JARVIS">
   <title>J.A.R.V.I.S — Stark Holographic Command HUD</title>
   <link rel="manifest" href="/face/manifest.json">
-  <link rel="icon" type="image/jpeg" href="/favicon.jpg">
+  <link rel="icon" type="image/png" sizes="192x192" href="/face/icons/icon-192.png">
+  <link rel="apple-touch-icon" href="/face/icons/apple-touch-icon.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=JetBrains+Mono:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -181,6 +184,46 @@
     }
     #auth-error { color: #fca5a5; font-size: 12px; min-height: 16px; }
     #setup-hint { display: none; font-size: 11px; color: var(--accent-cyan); line-height: 1.4; }
+    .auth-btn-row { display: flex; gap: 8px; flex-wrap: wrap; }
+    .auth-btn-row > button { flex: 1 1 140px; }
+    #passkey-login-btn {
+      display: none; background: linear-gradient(135deg, rgba(16,185,129,0.22), rgba(34,211,238,0.22));
+      border: 1px solid rgba(16,185,129,0.55); color: #6ee7b7; font-size: 13px; padding: 10px 12px;
+    }
+
+    /* ======================== SECURE MOBILE COMPANION MODAL ======================== */
+    .shield-banner {
+      display: flex; align-items: flex-start; gap: 9px; padding: 10px 12px; border-radius: 12px;
+      background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(16, 185, 129, 0.45);
+      color: #a7f3d0; font-size: 11.5px; line-height: 1.45;
+    }
+    html[data-theme="light"] .shield-banner { color: #065f46; }
+    .companion-qr-box {
+      display: none; flex-direction: column; align-items: center; gap: 8px; padding: 12px;
+      border-radius: 12px; background: rgba(2, 6, 23, 0.72); border: 1px solid rgba(34, 211, 238, 0.35);
+    }
+    .companion-qr-box img {
+      width: 176px; height: 176px; border-radius: 10px; background: #fff; padding: 6px;
+      border: 1px solid rgba(34, 211, 238, 0.4);
+    }
+    .companion-code-chip {
+      font-family: var(--font-mono); font-size: 13px; font-weight: 700; letter-spacing: 1px;
+      color: var(--accent-cyan); background: rgba(34, 211, 238, 0.12); border: 1px solid var(--border-glass);
+      border-radius: 9px; padding: 6px 12px; user-select: all;
+    }
+    .companion-dev-row {
+      display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;
+      padding: 8px 10px; border-radius: 10px; background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.09); font-size: 11.5px;
+    }
+    .companion-badge {
+      display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 6px;
+      font-family: var(--font-mono); font-size: 9.5px; font-weight: 700; text-transform: uppercase;
+      background: rgba(34, 211, 238, 0.14); border: 1px solid rgba(34, 211, 238, 0.35); color: var(--accent-cyan);
+    }
+    .companion-badge.revoked { background: rgba(239, 68, 68, 0.14); border-color: rgba(239, 68, 68, 0.4); color: #fca5a5; }
+    .companion-badge.bio { background: rgba(16, 185, 129, 0.14); border-color: rgba(16, 185, 129, 0.4); color: #6ee7b7; }
+    .safe-launch-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
 
     /* ======================== QUICK WHATSAPP MODAL ======================== */
     #wa-modal {
@@ -497,6 +540,11 @@
       background: rgba(239, 68, 68, 0.92); color: #fff; text-align: center;
       padding: 6px; font-size: 12px; font-weight: 600;
     }
+    #offline-banner {
+      display: none; position: fixed; top: 0; left: 0; right: 0; z-index: 905;
+      background: rgba(217, 119, 6, 0.95); color: #fff; text-align: center;
+      padding: 6px 12px; font-size: 11.5px; font-weight: 600; font-family: var(--font-mono);
+    }
     #call-banner {
       position: absolute; top: calc(var(--topbar-h, 58px) + 12px); left: 50%; transform: translateX(-50%);
       background: rgba(16,185,129,0.2); border: 1px solid var(--accent-green); color: #6ee7b7;
@@ -540,6 +588,10 @@
       background: rgba(15, 23, 42, 0.88); border: 1px solid rgba(245, 194, 107, 0.65);
       color: var(--accent-gold); font-family: var(--font-mono); font-size: 10.5px; font-weight: 700;
       box-shadow: var(--shadow-hud); cursor: pointer;
+    }
+    #backup-voice-chip.loading {
+      border-color: rgba(34, 211, 238, 0.65);
+      color: var(--accent-cyan);
     }
     #backup-voice-chip.open { display: inline-flex; }
     .sw-reload-btn {
@@ -760,6 +812,33 @@
     }
     .small-btn.danger { background: rgba(239,68,68,0.14); border-color: rgba(239,68,68,0.4); color: #fca5a5; }
     .small-btn.green { background: rgba(16,185,129,0.16); border-color: rgba(16,185,129,0.4); color: #34d399; }
+    .small-btn.gold { background: rgba(245,194,107,0.14); border-color: rgba(245,194,107,0.42); color: var(--accent-gold); }
+
+    .push-bar {
+      flex-shrink: 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 6px; padding: 7px 12px; border-bottom: 1px solid rgba(255,255,255,0.08);
+      background: rgba(5, 9, 20, 0.28); font-size: 11px;
+    }
+    .push-bar-status { font-family: var(--font-mono); font-size: 10.5px; color: var(--text-muted); display: flex; align-items: center; gap: 6px; }
+    .push-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--text-muted); flex-shrink: 0; }
+    .push-dot.on { background: var(--accent-green); box-shadow: 0 0 8px var(--accent-green); }
+    .push-dot.warn { background: var(--accent-gold); }
+    #push-prefs-panel {
+      flex-shrink: 0; display: none; flex-direction: column; gap: 7px; padding: 9px 12px;
+      border-bottom: 1px solid rgba(34,211,238,0.2); background: rgba(8, 16, 36, 0.55); font-size: 11.5px;
+    }
+    #push-prefs-panel.open { display: flex; }
+    #push-prefs-panel label.chk-row { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-size: 11.5px; color: var(--text-primary); }
+    #reminder-feed-box {
+      flex-shrink: 0; display: none; flex-direction: column; gap: 6px; max-height: 175px; overflow-y: auto;
+      padding: 8px 12px; border-bottom: 1px solid rgba(245,194,107,0.28); background: rgba(245,194,107,0.06);
+    }
+    #reminder-feed-box.open { display: flex; }
+    .priority-pill {
+      display: inline-block; padding: 1px 6px; border-radius: 999px; font-family: var(--font-mono);
+      font-size: 9.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.4px;
+      background: rgba(239,68,68,0.18); border: 1px solid rgba(239,68,68,0.45); color: #fca5a5;
+    }
 
     .stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
     .stat-box { background: var(--surface-card); border: 1px solid var(--border-glass); border-radius: 12px; padding: 10px; text-align: center; min-width: 0; }
@@ -777,6 +856,7 @@
 
     #toast-container { position: fixed; top: calc(var(--topbar-h, 58px) + 14px); right: 20px; z-index: 950; display: flex; flex-direction: column; gap: 8px; pointer-events: none; max-width: calc(100vw - 24px); }
     .toast {
+      pointer-events: auto; display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
       background: var(--surface-solid); border: 1px solid var(--accent-cyan); color: var(--text-primary);
       padding: 9px 14px; border-radius: 12px; font-size: 12px; box-shadow: var(--shadow-hud); animation: fadeIn 0.2s ease;
     }
@@ -1050,11 +1130,11 @@
         font-size: 16px;
       }
       #task-add-form .card-row {
-        display: grid; grid-template-columns: 1fr auto; gap: 7px; align-items: stretch;
+        display: grid; grid-template-columns: 1fr 1fr; gap: 7px; align-items: stretch;
       }
-      #new-task-time { grid-column: 1 / -1; width: 100%; min-height: 40px; }
-      #new-task-rec { width: 100%; min-height: 42px; }
-      #add-task-btn { min-width: 96px; min-height: 42px; font-size: 13px; }
+      #new-task-time, #new-task-when { grid-column: 1 / -1; width: 100%; min-height: 40px; }
+      #new-task-rec, #new-task-lead, #new-task-priority { width: 100%; min-height: 40px; }
+      #add-task-btn { grid-column: 1 / -1; min-width: 96px; min-height: 42px; font-size: 13px; justify-content: center; }
 
       #contact-form-fields .card-row > input,
       #tab-socials .mini-form .card-row > input,
@@ -1283,9 +1363,10 @@
   <button type="button" class="hud-btn" id="boot-skip-btn">Skip Sequence ⏭</button>
 </div>
 <div id="conn-banner" role="alert">Connection lost. Reconnecting to JARVIS core...</div>
+<div id="offline-banner" role="status" aria-live="polite">📡 Offline Mode — Cached HUD available; live AI &amp; voice resume when online</div>
 <div id="toast-container" aria-live="polite"></div>
 
-<!-- MANDATORY AUTH / SETUP / TOTP / GUEST OVERLAY -->
+<!-- MANDATORY AUTH / SETUP / TOTP / PASSKEY / QR PAIRING / GUEST OVERLAY -->
 <div id="auth-overlay">
   <div class="auth-card">
     <h2 id="auth-title">🔒 J.A.R.V.I.S</h2>
@@ -1299,10 +1380,18 @@
     <div id="guest-code-wrap" style="display:none;flex-direction:column;gap:6px;">
       <input type="text" id="guest-code-input" class="auth-text-in" maxlength="48" placeholder="One-time Guest Passcode" autocomplete="off" aria-label="Guest Passcode">
     </div>
+    <div id="pair-code-wrap" style="display:none;flex-direction:column;gap:7px;">
+      <input type="text" id="pair-code-input" class="auth-text-in" maxlength="32" placeholder="JRV-XXXX-XXXX-XXXX" autocomplete="off" aria-label="Companion Pairing Code">
+      <input type="text" id="pair-device-label" class="auth-text-in" maxlength="48" placeholder="Device label (e.g. Zain's Pixel)" autocomplete="off" aria-label="Device Label">
+    </div>
     <div id="setup-hint">First-time setup: Choose a strong 6+ character passphrase. It will be hashed with bcrypt on the server.</div>
     <div id="auth-error"></div>
     <button type="button" id="pin-submit-btn">Unlock Access</button>
-    <button type="button" id="guest-mode-btn" class="auth-secondary-btn">Use Guest Passcode</button>
+    <button type="button" id="passkey-login-btn">🔐 Unlock with FaceID / Fingerprint</button>
+    <div class="auth-btn-row">
+      <button type="button" id="pair-mode-btn" class="auth-secondary-btn">📱 Pair Phone with Code</button>
+      <button type="button" id="guest-mode-btn" class="auth-secondary-btn">Use Guest Passcode</button>
+    </div>
   </div>
 </div>
 
@@ -1364,6 +1453,7 @@
       <button type="button" class="cmd-tile" data-cmd="briefing"><strong>☀️ Morning Briefing</strong><span>Local time, weather &amp; plan</span></button>
       <button type="button" class="cmd-tile" data-cmd="auto_skill"><strong>✨ Auto-Learn Skill</strong><span>Train Jarvis a new capability</span></button>
       <button type="button" class="cmd-tile" data-cmd="office"><strong>💼 Home &amp; Office</strong><span>Inspect Jarvis virtual life</span></button>
+      <button type="button" class="cmd-tile" data-cmd="companion"><strong>📱 Mobile Companion</strong><span>QR Pair, Passkeys, Safe Apps &amp; Lock</span></button>
     </div>
     <span style="font-size:11px;color:var(--text-muted);font-family:var(--font-mono);">Shortcut: Ctrl+K Command • Ctrl+V Paste Screenshot • Voice: "What's on my screen?"</span>
   </div>
@@ -1595,6 +1685,95 @@
       <button type="submit" class="small-btn green" style="flex:1;justify-content:center;min-height:40px;">💾 Create &amp; Save to Documents</button>
     </div>
   </form>
+</div>
+
+<!-- SECURE MOBILE COMPANION MODAL -->
+<div id="companion-modal" class="ent-modal" role="dialog" aria-label="Secure Mobile Companion Hub">
+  <div class="ent-card" style="max-width:560px;">
+    <div class="ent-card-hdr">
+      <h3>📱 Secure Mobile Companion</h3>
+      <div style="display:flex;gap:6px;">
+        <button type="button" class="small-btn" id="comp-refresh-btn">↻ Refresh</button>
+        <button type="button" class="small-btn danger" id="comp-close-btn">✕</button>
+      </div>
+    </div>
+
+    <div class="shield-banner">
+      <span>🛡️</span>
+      <div>
+        <strong>Financial &amp; Banking Shield: PERMANENTLY ACTIVE</strong><br>
+        Banking apps, digital wallets, crypto seed/exchanges, password managers, <code>intent://</code> URIs, and sensitive screen/card data are permanently blocked across mobile actions and Vision analysis.
+      </div>
+    </div>
+
+    <div class="pro-section">
+      <div class="pro-section-hdr">
+        <h4>📲 PWA INSTALL &amp; CURRENT DEVICE</h4>
+        <button type="button" class="small-btn green" id="comp-install-btn" style="display:none;">📲 Install App</button>
+      </div>
+      <div id="comp-current-status" style="font-size:11.5px;color:var(--text-muted);line-height:1.45;">Loading device telemetry...</div>
+      <div id="comp-ios-hint" style="display:none;font-size:11px;color:var(--accent-gold);line-height:1.4;">
+        iPhone / iPad Safari: tap the <strong>Share</strong> button and choose <strong>Add to Home Screen</strong> to install the J.A.R.V.I.S Companion app.
+      </div>
+      <div class="card-row">
+        <input type="text" id="comp-current-label" placeholder="Name this device (e.g. Zain's Phone)" style="flex:1;">
+        <button type="button" class="small-btn" id="comp-register-current-btn">Register This Device</button>
+      </div>
+    </div>
+
+    <div class="pro-section">
+      <div class="pro-section-hdr">
+        <h4>📷 SINGLE-USE QR / CODE PHONE PAIRING (3 MIN)</h4>
+      </div>
+      <div class="card-row">
+        <input type="text" id="comp-pair-label" placeholder="Optional phone label (e.g. Zain Pixel)" style="flex:1;">
+        <button type="button" class="small-btn green" id="comp-pair-create-btn">📱 Generate 3m QR</button>
+      </div>
+      <div id="comp-pair-result" class="companion-qr-box">
+        <img id="comp-pair-qr" alt="Companion Pairing QR Code">
+        <div class="companion-code-chip" id="comp-pair-code-val">JRV-XXXX-XXXX-XXXX</div>
+        <div id="comp-pair-expiry" style="font-family:var(--font-mono);font-size:11px;color:var(--accent-gold);">Expires in 03:00</div>
+        <div class="card-row" style="width:100%;justify-content:center;">
+          <button type="button" class="small-btn" id="comp-copy-code-btn">📋 Copy Code</button>
+          <button type="button" class="small-btn" id="comp-copy-link-btn">🔗 Copy Pair Link</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="pro-section">
+      <div class="pro-section-hdr">
+        <h4>🔐 BIOMETRIC PASSKEYS (FACEID / FINGERPRINT)</h4>
+      </div>
+      <div class="card-row">
+        <input type="text" id="comp-passkey-label" placeholder="Passkey label (e.g. Pixel Fingerprint)" style="flex:1;">
+        <button type="button" class="small-btn green" id="comp-passkey-enroll-btn">🔐 Enroll Biometrics</button>
+      </div>
+      <div id="comp-passkeys-list" style="display:flex;flex-direction:column;gap:6px;"></div>
+    </div>
+
+    <div class="pro-section">
+      <div class="pro-section-hdr">
+        <h4>📱 PAIRED DEVICES &amp; ACTIVE SESSIONS</h4>
+      </div>
+      <div id="comp-devices-list" style="display:flex;flex-direction:column;gap:6px;max-height:190px;overflow-y:auto;"></div>
+    </div>
+
+    <div class="pro-section">
+      <div class="pro-section-hdr">
+        <h4>🚀 SAFE MOBILE LAUNCHER &amp; REMOTE LOCK</h4>
+      </div>
+      <div class="safe-launch-grid">
+        <button type="button" class="small-btn green" data-safe-launch="whatsapp">💬 WhatsApp</button>
+        <button type="button" class="small-btn" data-safe-launch="maps">🗺️ Google Maps</button>
+        <button type="button" class="small-btn" data-safe-launch="youtube">▶️ YouTube</button>
+        <button type="button" class="small-btn" data-safe-launch="gmail">✉️ Gmail</button>
+      </div>
+      <div class="card-row" style="margin-top:4px;">
+        <button type="button" class="small-btn gold" id="comp-lock-pc-btn" style="flex:1;">🖥️ Disconnect PC Agent</button>
+        <button type="button" class="small-btn danger" id="comp-lock-all-btn" style="flex:1;">🛡️ Global Panic Lock</button>
+      </div>
+    </div>
+  </div>
 </div>
 
 <div class="app-shell">
@@ -1872,7 +2051,7 @@
         <button type="button" class="output-seg-btn active" data-output-mode="voice_text">🔊 Voice+Text</button>
         <button type="button" class="output-seg-btn" data-output-mode="voice">🎧 Voice only</button>
       </div>
-      <div class="pop-hdr" style="margin-top:2px;">Voice Identity</div>
+      <div class="pop-hdr" style="margin-top:2px;">Voice Identity (Gemini TTS)</div>
       <div class="card-row">
         <select id="voice-select" class="lang-select" style="flex:1;" aria-label="Jarvis Voice Identity">
           <option value="Charon">🎙️ Charon (Deep Male • Default)</option>
@@ -1883,12 +2062,53 @@
           <option value="Aoede">🎙️ Aoede (Soft Female)</option>
           <option value="Kore">🎙️ Kore (Clear Female)</option>
         </select>
+        <button type="button" class="small-btn" id="voice-preview-btn" title="Preview selected Gemini voice">▶ Preview</button>
       </div>
+      <label class="setting-toggle-row" title="Use separate Gemini voices for English vs Urdu/Roman Urdu (default OFF)">
+        <input type="checkbox" id="per-lang-voice-toggle">
+        <span>🌐 Different voice per language</span>
+      </label>
+      <div id="per-lang-voice-box" style="display:none;flex-direction:column;gap:6px;padding:7px 9px;border-radius:10px;background:rgba(15,23,42,0.45);border:1px solid rgba(56,189,248,0.18);">
+        <div class="card-row" style="gap:5px;">
+          <span style="font-size:10.5px;color:var(--text-muted);min-width:52px;">English:</span>
+          <select id="voice-en-select" class="lang-select" style="flex:1;" aria-label="English Gemini Voice">
+            <option value="Charon">🎙️ Charon (Default)</option>
+            <option value="Fenrir">🎙️ Fenrir (Bold Male)</option>
+            <option value="Orus">🎙️ Orus (Crisp Male)</option>
+            <option value="Puck">🎙️ Puck (Upbeat Male)</option>
+            <option value="Zephyr">🎙️ Zephyr (Bright)</option>
+            <option value="Aoede">🎙️ Aoede (Soft Female)</option>
+            <option value="Kore">🎙️ Kore (Clear Female)</option>
+          </select>
+          <button type="button" class="small-btn" id="voice-en-preview-btn" title="Preview English voice">▶</button>
+        </div>
+        <div class="card-row" style="gap:5px;">
+          <span style="font-size:10.5px;color:var(--text-muted);min-width:52px;">Urdu/Rom:</span>
+          <select id="voice-ur-select" class="lang-select" style="flex:1;" aria-label="Urdu Gemini Voice">
+            <option value="Charon">🎙️ Charon (Default)</option>
+            <option value="Fenrir">🎙️ Fenrir (Bold Male)</option>
+            <option value="Orus">🎙️ Orus (Crisp Male)</option>
+            <option value="Puck">🎙️ Puck (Upbeat Male)</option>
+            <option value="Zephyr">🎙️ Zephyr (Bright)</option>
+            <option value="Aoede">🎙️ Aoede (Soft Female)</option>
+            <option value="Kore">🎙️ Kore (Clear Female)</option>
+          </select>
+          <button type="button" class="small-btn" id="voice-ur-preview-btn" title="Preview Urdu/Roman voice">▶</button>
+        </div>
+      </div>
+      <label class="setting-toggle-row" title="Use browser speechSynthesis fallback when Gemini TTS fails (default OFF — stays silent with text when OFF)">
+        <input type="checkbox" id="backup-voice-toggle">
+        <span>🔊 Backup voice (browser fallback)</span>
+      </label>
       <label class="setting-toggle-row" title="Speak key switch notices aloud (default OFF)">
         <input type="checkbox" id="pop-announce-toggle">
         <span>🔊 Announce key switches</span>
       </label>
-      <div class="pop-hdr" style="margin-top:2px;">Security &amp; Session</div>
+      <div class="pop-hdr" style="margin-top:2px;">Security &amp; Mobile Companion</div>
+      <div class="card-row">
+        <button type="button" class="hud-btn" id="btn-companion-hub" style="flex:1;justify-content:center;">📱 Companion</button>
+        <button type="button" class="hud-btn" id="btn-install-pwa" style="display:none;flex:1;justify-content:center;">📲 Install App</button>
+      </div>
       <div class="card-row">
         <button type="button" class="hud-btn danger" id="mob-panic-lock" style="flex:1;justify-content:center;">🛡️ Panic Lock</button>
         <button type="button" class="hud-btn" id="btn-logout-session" style="flex:1;justify-content:center;">🚪 Sign Out</button>
@@ -1897,9 +2117,9 @@
 
     <div id="audio-prompt" role="button" tabindex="0" aria-label="Tap to activate Jarvis voice">
       <span>🔊 Tap to activate Jarvis</span>
-      <span class="audio-prompt-sub" id="audio-prompt-sub">Enable audio</span>
+      <span class="audio-prompt-sub" id="audio-prompt-sub">Unlock Gemini voice • silent until tapped</span>
     </div>
-    <button type="button" id="backup-voice-chip" title="Gemini TTS unavailable for this reply — using male browser backup voice">🔊 Backup voice</button>
+    <button type="button" id="backup-voice-chip" title="Voice status — click to open Voice Diagnostics">⏳ Voice loading</button>
     <div id="call-banner"><span id="call-type-label">CALL</span><span id="call-timer">00:00</span></div>
     <div id="hud-notice-chip" role="status" aria-live="polite">
       <span id="hud-notice-icon">ℹ️</span>
@@ -2018,13 +2238,70 @@
         <button class="subtab-btn" data-subtab="completed">Done</button>
         <button class="subtab-btn" data-subtab="reports">Reports</button>
       </div>
+      <div class="push-bar" id="push-status-bar">
+        <div class="push-bar-status">
+          <span class="push-dot" id="push-dot"></span>
+          <span id="push-status-text">Alerts: Checking...</span>
+        </div>
+        <div style="display:flex;gap:5px;flex-wrap:wrap;">
+          <button class="small-btn" id="push-toggle-btn">🔔 Enable Push</button>
+          <button class="small-btn gold" id="push-test-btn" style="display:none;">Test</button>
+          <button class="small-btn" id="push-prefs-toggle-btn" title="Reminder &amp; Quiet Hours Settings">⚙️</button>
+        </div>
+      </div>
+      <div id="push-prefs-panel" class="mini-form">
+        <div class="card-row">
+          <label for="pref-default-lead" style="font-size:11px;color:var(--text-muted);">Default Alert Lead</label>
+          <select id="pref-default-lead" aria-label="Default Alert Lead">
+            <option value="0">At due time</option>
+            <option value="5">5 mins before</option>
+            <option value="15">15 mins before</option>
+            <option value="30">30 mins before</option>
+            <option value="60">60 mins before</option>
+          </select>
+        </div>
+        <div class="card-row">
+          <label class="chk-row"><input type="checkbox" id="pref-voice-alarms" checked> Spoken Voice Alarms</label>
+          <label class="chk-row"><input type="checkbox" id="pref-email-backup"> Gmail Backup</label>
+        </div>
+        <div class="card-row">
+          <label class="chk-row"><input type="checkbox" id="pref-quiet-hours"> Quiet Hours</label>
+          <div style="display:flex;align-items:center;gap:5px;">
+            <input type="time" id="pref-quiet-start" value="23:00" aria-label="Quiet Hours Start">
+            <span style="color:var(--text-muted);font-size:11px;">to</span>
+            <input type="time" id="pref-quiet-end" value="07:00" aria-label="Quiet Hours End">
+          </div>
+        </div>
+        <div class="card-row" style="justify-content:flex-end;">
+          <button class="small-btn green" id="save-push-prefs-btn">💾 Save Alert Settings</button>
+        </div>
+      </div>
+      <div id="reminder-feed-box"></div>
       <div class="mini-form" id="task-add-form">
         <input type="text" id="new-task-text" placeholder="Task (e.g. Client call)" aria-label="New task name">
         <div class="card-row">
           <input type="datetime-local" id="new-task-time" style="flex:1;" aria-label="Task due date and time">
+          <input type="text" id="new-task-when" style="flex:1;" placeholder="or type: in 15m, kal 9am" aria-label="Natural language due time">
+        </div>
+        <div class="card-row">
           <select id="new-task-rec" aria-label="Recurrence">
             <option value="once">Once</option>
             <option value="daily">Daily</option>
+            <option value="weekdays">Weekdays</option>
+            <option value="weekly">Weekly</option>
+            <option value="monthly">Monthly</option>
+          </select>
+          <select id="new-task-lead" aria-label="Reminder Lead Time">
+            <option value="default">Default lead</option>
+            <option value="0">At due</option>
+            <option value="5">5m before</option>
+            <option value="15">15m before</option>
+            <option value="30">30m before</option>
+            <option value="60">60m before</option>
+          </select>
+          <select id="new-task-priority" aria-label="Priority">
+            <option value="normal">Normal</option>
+            <option value="high">High</option>
           </select>
           <button class="small-btn green" id="add-task-btn">+ Add</button>
         </div>

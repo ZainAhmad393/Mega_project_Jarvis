@@ -16,6 +16,7 @@ import { getPcEnvironmentPlugin } from "./plugins/getPcEnvironment.js";
 import { addTodoPlugin } from "./plugins/addTodo.js";
 import { getTodoPlugin } from "./plugins/getTodo.js";
 import { completeTodoPlugin } from "./plugins/completeTodo.js";
+import { manageReminderPlugin } from "./plugins/manageReminder.js";
 import { dailyPlanPlugin } from "./plugins/dailyPlan.js";
 import { getTaskReportPlugin } from "./plugins/getTaskReport.js";
 import { getJarvisReportPlugin } from "./plugins/getJarvisReport.js";
@@ -58,6 +59,7 @@ const TOOL_REQUIRED_TRUST: Record<string, TrustLevel> = {
   add_todo: "owner",
   get_todo: "owner",
   complete_todo: "owner",
+  manage_reminder: "owner",
   daily_plan: "owner",
   get_task_report: "owner",
   get_jarvis_report: "owner",
@@ -205,6 +207,7 @@ const DEFAULT_PLUGINS: ToolPlugin[] = [
   addTodoPlugin,
   getTodoPlugin,
   completeTodoPlugin,
+  manageReminderPlugin,
   dailyPlanPlugin,
   getTaskReportPlugin,
   getJarvisReportPlugin,

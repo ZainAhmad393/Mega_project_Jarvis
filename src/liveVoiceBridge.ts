@@ -10,7 +10,7 @@ import { logger } from "./core/logger.js";
 import { desktopAgentHub } from "./desktopAgentHub.js";
 import { LanguagePreference, normalizeLanguagePreference } from "./core/language.js";
 import { jarvisAI } from "./aiClient.js";
-import { getConfiguredVoiceName } from "./voiceService.js";
+import { resolveVoiceForLanguage } from "./voiceService.js";
 import { detectSensitiveDataType, isPanicLocked, type TrustLevel } from "./core/security.js";
 
 export interface LiveBridgeOptions {
@@ -188,7 +188,7 @@ export class LiveVoiceSessionManager {
                   responseModalities: [Modality.AUDIO],
                   speechConfig: {
                     voiceConfig: {
-                      prebuiltVoiceConfig: { voiceName: getConfiguredVoiceName() },
+                      prebuiltVoiceConfig: { voiceName: resolveVoiceForLanguage(null, this.language) },
                     },
                   },
                   inputAudioTranscription: {},

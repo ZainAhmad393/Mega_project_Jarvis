@@ -10,6 +10,7 @@ import {
   encryptString,
   type PersistedSecurityState,
 } from "../core/security.js";
+import { createDefaultPushConfig, type PersistedPushConfig } from "../core/pushService.js";
 import type {
   TodoItem,
   TaskCompletion,
@@ -76,6 +77,7 @@ export interface PersistedDatabaseState {
   monitors: MonitorRuleRecord[];
   agentPlanRuns: AgentPlanRunRecord[];
   securityState: PersistedSecurityState;
+  pushConfig: PersistedPushConfig;
   counters: {
     nextTodoId: number;
     nextCompletionId: number;
@@ -155,6 +157,7 @@ function emptyState(): PersistedDatabaseState {
     monitors: [],
     agentPlanRuns: [],
     securityState: createDefaultSecurityState(),
+    pushConfig: createDefaultPushConfig(),
     counters: {
       nextTodoId: 1,
       nextCompletionId: 1,
@@ -287,9 +290,14 @@ export class JarvisDatabase {
         pre_reminded_30 INTEGER NOT NULL DEFAULT 0,
         pre_reminded_5 INTEGER NOT NULL DEFAULT 0,
         remind_before_mins INTEGER NOT NULL DEFAULT 30,
+        snoozed_until TEXT,
+        priority TEXT NOT NULL DEFAULT 'normal',
         created_at TEXT NOT NULL,
         completed_at TEXT
       );
+
+      ALTER TABLE jarvis_todos ADD COLUMN IF NOT EXISTS snoozed_until TEXT;
+      ALTER TABLE jarvis_todos ADD COLUMN IF NOT EXISTS priority TEXT NOT NULL DEFAULT 'normal';
 
       CREATE TABLE IF NOT EXISTS jarvis_task_completions (
         id INTEGER PRIMARY KEY,
@@ -399,6 +407,12 @@ export class JarvisDatabase {
         payload TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS jarvis_push_state (
+        id INTEGER PRIMARY KEY DEFAULT 1,
+        payload TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
     `);
 
     if (this.pgVectorEnabled) {
@@ -449,6 +463,7 @@ export class JarvisDatabase {
       monRes,
       planRes,
       secRes,
+      pushRes,
     ] = await Promise.all([
       this.pool.query("SELECT * FROM jarvis_todos ORDER BY id ASC"),
       this.pool.query("SELECT * FROM jarvis_task_completions ORDER BY id ASC"),
@@ -466,6 +481,7 @@ export class JarvisDatabase {
       this.pool.query("SELECT * FROM jarvis_monitors ORDER BY id ASC"),
       this.pool.query("SELECT * FROM jarvis_agent_runs ORDER BY id ASC"),
       this.pool.query("SELECT payload FROM jarvis_security_state WHERE id = 1"),
+      this.pool.query("SELECT payload FROM jarvis_push_state WHERE id = 1"),
     ]);
 
     s.todos = todosRes.rows;
@@ -530,6 +546,12 @@ export class JarvisDatabase {
         ...decryptJson<Partial<PersistedSecurityState>>(secRes.rows[0].payload, {}),
       };
     }
+    if (pushRes.rows[0]?.payload) {
+      s.pushConfig = {
+        ...createDefaultPushConfig(),
+        ...decryptJson<Partial<PersistedPushConfig>>(pushRes.rows[0].payload, {}),
+      };
+    }
 
     s.counters = {
       nextTodoId: this.maxId(s.todos) + 1,
@@ -570,7 +592,10 @@ export class JarvisDatabase {
         return;
       }
       const raw = fs.readFileSync(this.localFilePath, "utf8");
-      const parsed = JSON.parse(raw) as Partial<PersistedDatabaseState> & { securityStateEnc?: string };
+      const parsed = JSON.parse(raw) as Partial<PersistedDatabaseState> & {
+        securityStateEnc?: string;
+        pushConfigEnc?: string;
+      };
       const s = emptyState();
       if (Array.isArray(parsed.todos)) s.todos = parsed.todos;
       if (Array.isArray(parsed.taskCompletions)) s.taskCompletions = parsed.taskCompletions;
@@ -613,6 +638,14 @@ export class JarvisDatabase {
         };
       } else if (parsed.securityState) {
         s.securityState = { ...createDefaultSecurityState(), ...parsed.securityState };
+      }
+      if (typeof parsed.pushConfigEnc === "string") {
+        s.pushConfig = {
+          ...createDefaultPushConfig(),
+          ...decryptJson<Partial<PersistedPushConfig>>(parsed.pushConfigEnc, {}),
+        };
+      } else if (parsed.pushConfig) {
+        s.pushConfig = { ...createDefaultPushConfig(), ...parsed.pushConfig };
       }
       s.counters = {
         nextTodoId: Math.max(parsed.counters?.nextTodoId || 1, this.maxId(s.todos) + 1),
@@ -672,6 +705,7 @@ export class JarvisDatabase {
         monitors: this.state.monitors,
         agentPlanRuns: this.state.agentPlanRuns,
         securityStateEnc: encryptJson(this.state.securityState),
+        pushConfigEnc: encryptJson(this.state.pushConfig),
         counters: this.state.counters,
       };
       const tmp = `${this.localFilePath}.tmp`;
@@ -704,8 +738,8 @@ export class JarvisDatabase {
     this.enqueuePg("saveTodo", async (pool) => {
       await pool.query(
         `INSERT INTO jarvis_todos
-          (id, task, status, due_time, recurrence, reminded, pre_reminded, pre_reminded_30, pre_reminded_5, remind_before_mins, created_at, completed_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+          (id, task, status, due_time, recurrence, reminded, pre_reminded, pre_reminded_30, pre_reminded_5, remind_before_mins, snoozed_until, priority, created_at, completed_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
          ON CONFLICT (id) DO UPDATE SET
           task = EXCLUDED.task,
           status = EXCLUDED.status,
@@ -716,6 +750,8 @@ export class JarvisDatabase {
           pre_reminded_30 = EXCLUDED.pre_reminded_30,
           pre_reminded_5 = EXCLUDED.pre_reminded_5,
           remind_before_mins = EXCLUDED.remind_before_mins,
+          snoozed_until = EXCLUDED.snoozed_until,
+          priority = EXCLUDED.priority,
           completed_at = EXCLUDED.completed_at`,
         [
           item.id,
@@ -728,6 +764,8 @@ export class JarvisDatabase {
           item.pre_reminded_30,
           item.pre_reminded_5,
           item.remind_before_mins,
+          item.snoozed_until || null,
+          item.priority || "normal",
           item.created_at,
           item.completed_at,
         ]
@@ -929,10 +967,30 @@ export class JarvisDatabase {
     });
   }
 
+  savePushConfig(cfg: PersistedPushConfig): void {
+    this.state.pushConfig = cfg;
+    this.enqueuePg("savePushConfig", async (pool) => {
+      await pool.query(
+        `INSERT INTO jarvis_push_state (id, payload, updated_at)
+         VALUES (1, $1, $2)
+         ON CONFLICT (id) DO UPDATE SET payload = EXCLUDED.payload, updated_at = EXCLUDED.updated_at`,
+        [encryptJson(cfg), new Date().toISOString()]
+      );
+    });
+  }
+
   wipeAllUserTables(preserveSecurityAuth = true): void {
     const keptSec = preserveSecurityAuth ? this.state.securityState : createDefaultSecurityState();
     const s = emptyState();
     s.securityState = keptSec;
+    if (preserveSecurityAuth && this.state.pushConfig) {
+      s.pushConfig = {
+        ...createDefaultPushConfig(),
+        vapidPublicKey: this.state.pushConfig.vapidPublicKey,
+        vapidPrivateKeyEnc: this.state.pushConfig.vapidPrivateKeyEnc,
+        vapidSubject: this.state.pushConfig.vapidSubject,
+      };
+    }
     this.state = s;
     if (this.mode !== "postgres") {
       this.flushLocalSync();
@@ -956,7 +1014,14 @@ export class JarvisDatabase {
           jarvis_virtual_life
       `);
       if (!preserveSecurityAuth) {
-        await pool.query("TRUNCATE TABLE jarvis_security_state");
+        await pool.query("TRUNCATE TABLE jarvis_security_state, jarvis_push_state");
+      } else {
+        await pool.query(
+          `INSERT INTO jarvis_push_state (id, payload, updated_at)
+           VALUES (1, $1, $2)
+           ON CONFLICT (id) DO UPDATE SET payload = EXCLUDED.payload, updated_at = EXCLUDED.updated_at`,
+          [encryptJson(s.pushConfig), new Date().toISOString()]
+        );
       }
     });
   }

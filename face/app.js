@@ -35,9 +35,54 @@
   let pendingImageBase64 = null, historyLoaded = false;
   let authToken = '', authRole = 'guest', authTrustLevel = 'guest', isAuthed = false;
   let authSetupRequired = false, authTotpEnabled = false, authPanicLocked = false, authGuestMode = false;
+  let authPasskeyEnabled = false, authPairMode = false, authDeviceId = '';
+  let deferredInstallPrompt = null, companionPairTimer = null, companionStateCache = null, pendingPairCodeFromUrl = '';
   let refreshPromise = null, authRefreshTimer = null;
   let securityOverviewCache = null, totpPendingSetup = null, wipeConfirmExpanded = false;
   try { localStorage.removeItem('jarvis_token'); } catch {}
+
+  function getOrCreateCompanionDeviceId() {
+    if (authDeviceId) return authDeviceId;
+    try {
+      const saved = String(localStorage.getItem('jarvis_companion_device_id') || '').trim();
+      if (saved && /^[a-zA-Z0-9._-]{8,64}$/.test(saved)) {
+        authDeviceId = saved;
+        return authDeviceId;
+      }
+      const rand = (window.crypto?.randomUUID ? window.crypto.randomUUID().replace(/-/g, '').slice(0, 14) : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`);
+      authDeviceId = `dev-${rand}`;
+      localStorage.setItem('jarvis_companion_device_id', authDeviceId);
+    } catch {
+      authDeviceId = `dev-${Date.now().toString(36)}`;
+    }
+    return authDeviceId;
+  }
+
+  function detectCompanionPlatform() {
+    const ua = String(navigator.userAgent || '');
+    if (/Android/i.test(ua)) return 'android';
+    if (/iPhone|iPad|iPod/i.test(ua)) return 'ios';
+    return 'desktop';
+  }
+
+  function isPwaStandalone() {
+    try {
+      return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || Boolean(window.navigator.standalone);
+    } catch {
+      return false;
+    }
+  }
+
+  try {
+    const urlParams = new URLSearchParams(window.location.search);
+    const rawPair = urlParams.get('pair');
+    if (rawPair && rawPair.trim()) {
+      pendingPairCodeFromUrl = rawPair.trim().toUpperCase();
+      urlParams.delete('pair');
+      const nextQs = urlParams.toString();
+      window.history.replaceState({}, document.title, `${window.location.pathname}${nextQs ? '?' + nextQs : ''}${window.location.hash || ''}`);
+    }
+  } catch {}
 
   let latestDash = null, activeTaskSubtab = 'pending', activeMindSubtab = 'learned', editingContactKey = null;
   let selectedLifeRoom = null, isLifeActionPending = false;
@@ -85,6 +130,14 @@
   const chatOutputBanner = document.getElementById('chat-output-banner');
   const chatOutputBannerText = document.getElementById('chat-output-banner-text');
   const voiceSelectEl = document.getElementById('voice-select');
+  const voicePreviewBtn = document.getElementById('voice-preview-btn');
+  const perLangVoiceToggle = document.getElementById('per-lang-voice-toggle');
+  const perLangVoiceBox = document.getElementById('per-lang-voice-box');
+  const voiceEnSelectEl = document.getElementById('voice-en-select');
+  const voiceEnPreviewBtn = document.getElementById('voice-en-preview-btn');
+  const voiceUrSelectEl = document.getElementById('voice-ur-select');
+  const voiceUrPreviewBtn = document.getElementById('voice-ur-preview-btn');
+  const backupVoiceToggle = document.getElementById('backup-voice-toggle');
   const audioPrompt = document.getElementById('audio-prompt');
   const backupVoiceChip = document.getElementById('backup-voice-chip');
   const sidebar = document.getElementById('sidebar');
@@ -102,36 +155,113 @@
   let outputMode = normalizeOutputModeClient(localStorage.getItem('jarvis_output_mode') || 'voice_text');
   let hudNoticeTimer = null;
 
-  // FIX 14: Voice consistency, silent-buffer AudioContext lock, greeting pre-warm cache, & diagnostics
+  // Voice consistency, silent-buffer AudioContext lock, IndexedDB greeting cache (2s cap), & dev assertion
+  const IS_DEV_MODE = ['localhost', '127.0.0.1'].includes(location.hostname) || location.protocol === 'http:';
   let audioUnlocked = false;
   let greetingPrewarmed = false;
   let greetingPrewarmPromise = null;
   let pendingUnlockGreeting = null;
+  let backupVoiceEnabled = localStorage.getItem('jarvis_backup_voice_enabled') === 'true'; // Default OFF
+  let backupVoiceChipTimer = null;
   let swControllerStatus = 'serviceWorker' in navigator ? 'registering' : 'unsupported';
   const clientBuildVersion = document.querySelector('meta[name="jarvis-build"]')?.getAttribute('content') || 'dev';
   const clientGreetingCache = new Map();
-  const turnVoiceSourceMap = new Map();
+  const turnLockedVoiceMap = new Map();
+  const voiceConfig = {
+    provider: 'gemini',
+    voiceName: localStorage.getItem('jarvis_voice_name') || 'Charon',
+    model: 'gemini-3.8-flash-lite-tts',
+    perLanguageVoiceEnabled: localStorage.getItem('jarvis_per_lang_voice') === 'true',
+    englishVoiceName: localStorage.getItem('jarvis_voice_en') || localStorage.getItem('jarvis_voice_name') || 'Charon',
+    urduVoiceName: localStorage.getItem('jarvis_voice_ur') || localStorage.getItem('jarvis_voice_name') || 'Charon',
+  };
   const voiceDiagnostics = {
-    configuredVoice: localStorage.getItem('jarvis_voice_name') || 'Charon',
+    configuredVoice: voiceConfig.voiceName,
     lastSource: 'none',
-    lastVoiceUsed: localStorage.getItem('jarvis_voice_name') || 'Charon',
-    lastLang: 'en-GB',
+    lastVoiceUsed: voiceConfig.voiceName,
+    lastLang: 'en',
     lastLatencyMs: 0,
     lastCached: false,
     backupActive: false,
+    loadingActive: false,
+    anomalyCount: 0,
     greetingStatus: 'pending',
     buildVersion: clientBuildVersion,
     events: [],
   };
 
+  function resolveExpectedVoiceClient(langHint = '', textHint = '') {
+    if (!voiceConfig.perLanguageVoiceEnabled) {
+      return voiceConfig.voiceName || 'Charon';
+    }
+    const lh = String(langHint || '').trim().toLowerCase();
+    const isUrdu =
+      lh === 'ur' ||
+      lh === 'roman' ||
+      lh === 'mix' ||
+      lh === 'mixed' ||
+      /[\u0600-\u06FF]/.test(String(textHint || '')) ||
+      looksLikeRomanUrduClient(textHint || '');
+    return isUrdu ? (voiceConfig.urduVoiceName || voiceConfig.voiceName || 'Charon') : (voiceConfig.englishVoiceName || voiceConfig.voiceName || 'Charon');
+  }
+
+  function assertVoiceConsistency(entry) {
+    const src = String(entry?.source || 'none');
+    const usedVoice = String(entry?.voice || '');
+    const expectedVoice = entry?.expectedVoice || resolveExpectedVoiceClient(entry?.lang, entry?.text);
+    const badProvider = src !== 'gemini' && !(src === 'browser' && backupVoiceEnabled);
+    const badVoice = src === 'gemini' && Boolean(expectedVoice) && usedVoice !== expectedVoice;
+    const isAnomaly = Boolean(badProvider || badVoice);
+    if (isAnomaly && IS_DEV_MODE) {
+      console.error(
+        `[Jarvis Voice Consistency Assertion] Unexpected audio source="${src}" voice="${usedVoice}" (expected provider="gemini", voice="${expectedVoice}", backupVoiceEnabled=${backupVoiceEnabled})`,
+        new Error('Voice consistency assertion trace').stack
+      );
+    }
+    return { isAnomaly, expectedVoice };
+  }
+
+  function applyVoiceConfigClient(cfg = {}) {
+    if (typeof cfg.voiceName === 'string' && cfg.voiceName.trim()) {
+      voiceConfig.voiceName = cfg.voiceName.trim();
+      localStorage.setItem('jarvis_voice_name', voiceConfig.voiceName);
+    }
+    if (typeof cfg.model === 'string' && cfg.model.trim()) {
+      voiceConfig.model = cfg.model.trim();
+    }
+    if (typeof cfg.perLanguageVoiceEnabled === 'boolean') {
+      voiceConfig.perLanguageVoiceEnabled = cfg.perLanguageVoiceEnabled;
+      localStorage.setItem('jarvis_per_lang_voice', cfg.perLanguageVoiceEnabled ? 'true' : 'false');
+    }
+    if (typeof cfg.englishVoiceName === 'string' && cfg.englishVoiceName.trim()) {
+      voiceConfig.englishVoiceName = cfg.englishVoiceName.trim();
+      localStorage.setItem('jarvis_voice_en', voiceConfig.englishVoiceName);
+    }
+    if (typeof cfg.urduVoiceName === 'string' && cfg.urduVoiceName.trim()) {
+      voiceConfig.urduVoiceName = cfg.urduVoiceName.trim();
+      localStorage.setItem('jarvis_voice_ur', voiceConfig.urduVoiceName);
+    }
+    voiceDiagnostics.configuredVoice = voiceConfig.voiceName;
+    if (voiceSelectEl) voiceSelectEl.value = voiceConfig.voiceName;
+    if (perLangVoiceToggle) perLangVoiceToggle.checked = Boolean(voiceConfig.perLanguageVoiceEnabled);
+    if (perLangVoiceBox) perLangVoiceBox.style.display = voiceConfig.perLanguageVoiceEnabled ? 'flex' : 'none';
+    if (voiceEnSelectEl) voiceEnSelectEl.value = voiceConfig.englishVoiceName || voiceConfig.voiceName;
+    if (voiceUrSelectEl) voiceUrSelectEl.value = voiceConfig.urduVoiceName || voiceConfig.voiceName;
+    if (backupVoiceToggle) backupVoiceToggle.checked = Boolean(backupVoiceEnabled);
+  }
+
   function recordVoiceDiagEvent(entry) {
+    const check = entry.skipAssert ? { isAnomaly: false, expectedVoice: entry.voice } : assertVoiceConsistency(entry);
     const item = {
       time: new Date().toISOString().slice(11, 19),
       source: entry.source || 'none',
-      voice: entry.voice || voiceDiagnostics.configuredVoice,
+      voice: entry.voice || voiceConfig.voiceName,
+      expectedVoice: check.expectedVoice || voiceConfig.voiceName,
       lang: entry.lang || 'en',
+      acState: audioCtx ? audioCtx.state : 'uninitialized',
       latencyMs: Number(entry.latencyMs || 0),
       cached: Boolean(entry.cached),
+      anomaly: Boolean(check.isAnomaly || entry.anomaly),
       note: entry.note || '',
     };
     voiceDiagnostics.lastSource = item.source;
@@ -139,22 +269,38 @@
     voiceDiagnostics.lastLang = item.lang;
     voiceDiagnostics.lastLatencyMs = item.latencyMs;
     voiceDiagnostics.lastCached = item.cached;
+    if (item.anomaly) voiceDiagnostics.anomalyCount += 1;
     voiceDiagnostics.events.unshift(item);
-    if (voiceDiagnostics.events.length > 10) voiceDiagnostics.events.length = 10;
+    if (voiceDiagnostics.events.length > 20) voiceDiagnostics.events.length = 20;
     if (activeTabName === 'memory' && activeMindSubtab === 'issues') {
       renderMindPane();
+    }
+    return item;
+  }
+
+  function setVoiceStatusChip(mode, label = '') {
+    clearTimeout(backupVoiceChipTimer);
+    voiceDiagnostics.backupActive = mode === 'backup';
+    voiceDiagnostics.loadingActive = mode === 'loading';
+    if (!backupVoiceChip) return;
+    backupVoiceChip.classList.remove('loading', 'open');
+    if (mode === 'backup') {
+      backupVoiceChip.textContent = label ? `🔊 Backup voice (${label.slice(0, 18)})` : '🔊 Backup voice';
+      backupVoiceChip.title = 'Backup browser speech active (user-enabled fallback)';
+      backupVoiceChip.classList.add('open');
+    } else if (mode === 'loading') {
+      backupVoiceChip.textContent = label || '⏳ Voice loading';
+      backupVoiceChip.title = 'Gemini voice unavailable — staying silent with text';
+      backupVoiceChip.classList.add('loading', 'open');
+      backupVoiceChipTimer = setTimeout(() => {
+        backupVoiceChip.classList.remove('open', 'loading');
+        voiceDiagnostics.loadingActive = false;
+      }, 4000);
     }
   }
 
   function setBackupVoiceChip(active, voiceLabel = '') {
-    voiceDiagnostics.backupActive = Boolean(active);
-    if (!backupVoiceChip) return;
-    if (active) {
-      backupVoiceChip.textContent = voiceLabel ? `🔊 Backup voice (${voiceLabel.slice(0, 18)})` : '🔊 Backup voice';
-      backupVoiceChip.classList.add('open');
-    } else {
-      backupVoiceChip.classList.remove('open');
-    }
+    setVoiceStatusChip(active ? 'backup' : 'off', voiceLabel);
   }
 
   function updateVoiceStatusLabel() {
@@ -919,16 +1065,21 @@
     const t = document.createElement('div');
     t.className = variant === 'warn' ? 'toast warn' : variant === 'error' ? 'toast error' : 'toast';
     t.appendChild(document.createTextNode(msg));
-    if (actionBtn && actionBtn.label && typeof actionBtn.onClick === 'function') {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'sw-reload-btn';
-      btn.textContent = actionBtn.label;
-      btn.onclick = actionBtn.onClick;
-      t.appendChild(btn);
-    }
+    const buttons = Array.isArray(actionBtn) ? actionBtn : (actionBtn ? [actionBtn] : []);
+    buttons.forEach((act) => {
+      if (act && act.label && typeof act.onClick === 'function') {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'sw-reload-btn';
+        btn.textContent = act.label;
+        btn.onclick = () => {
+          try { act.onClick(); } finally { t.remove(); }
+        };
+        t.appendChild(btn);
+      }
+    });
     box.appendChild(t);
-    setTimeout(() => t.remove(), actionBtn ? 12000 : 3400);
+    setTimeout(() => t.remove(), buttons.length ? 14000 : 3400);
   }
 
   function showHudNoticeChip(text, severity = 'info', kind = 'info') {
@@ -956,12 +1107,18 @@
     showHudNoticeChip(noticeText, severity, kind);
     if (kind === 'key_switch') refreshDashboard();
 
-    // Only announce key switch by voice if enabled AND output mode allows voice
+    // Only announce key switch by voice if enabled AND output mode allows voice (never silent browser fallback)
     if (kind === 'key_switch' && announceKeySwitches && shouldSpeakOutput()) {
-      if (msg.audio_base64) {
-        playAudioBase64(msg.audio_base64, '', false, msg.audio_mime || 'audio/mpeg');
-      } else if (msg.announcement || noticeText) {
-        speakBrowserFallback(msg.announcement || noticeText, false);
+      if (msg.audio_base64 && (msg.tts_source || 'gemini') === 'gemini') {
+        playAudioBase64(msg.audio_base64, '', false, msg.audio_mime || 'audio/wav', false, {
+          requestId: msg.request_id,
+          source: 'gemini',
+          voiceName: msg.voice_name,
+          language: msg.detected_language || 'en',
+          latencyMs: msg.tts_latency_ms || 0,
+        });
+      } else if (backupVoiceEnabled && (msg.announcement || noticeText)) {
+        speakBrowserFallback(msg.announcement || noticeText, false, false, { requestId: msg.request_id });
       }
     }
 
@@ -997,20 +1154,44 @@
 
   let handledAutoFiles = new Set();
 
+  const BLOCKED_FINANCIAL_SCHEMES_RE = /^(sadapay|nayapay|easypaisa|jazzcash|raast|paypal|venmo|cashapp|metamask|trust|phantom|binance|coinbase|1password|bitwarden|lastpass|dashlane|keepass):/i;
+  const BLOCKED_FINANCIAL_KEYWORDS_RE = /\b(hbl|meezan|meezanbank|ubl|ubldigital|mcb|alfalah|bankalfalah|alliedbank|abl|askari|faysalbank|jsbl|soneribank|habibmetro|nayapay|sadapay|easypaisa|jazzcash|raast|zindigi|upaisa|paypal|stripe|wise|revolut|payoneer|binance|coinbase|kraken|okx|bybit|metamask|trustwallet|phantom|ledger|trezor|1password|bitwarden|lastpass|dashlane|keepass|chase|bankofamerica|wellsfargo|citibank|hsbc|barclays|lloyds|monzo|starlingbank|netbanking|seed\s*phrase|wallet\s*connect|bank\s*login)\b/i;
+
+  function isBlockedFinancialClient(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return false;
+    if (BLOCKED_FINANCIAL_SCHEMES_RE.test(s)) return true;
+    try {
+      const parsed = new URL(s);
+      const hostAndPath = `${parsed.hostname} ${parsed.pathname}`.toLowerCase();
+      if (BLOCKED_FINANCIAL_KEYWORDS_RE.test(hostAndPath)) return true;
+    } catch {}
+    return BLOCKED_FINANCIAL_KEYWORDS_RE.test(s);
+  }
+
   function isSafeClientUrl(rawUrl, allowNative = false) {
     const u = String(rawUrl || '').trim();
     if (!u) return false;
+    if (/^(intent|file|content|javascript|data|vbscript):/i.test(u)) return false;
+    if (isBlockedFinancialClient(u)) return false;
     if (u.startsWith('/api/files/') || u.startsWith('/face/')) return true;
     if (/^https?:\/\//i.test(u)) return true;
-    if (allowNative && /^(tel:|sms:|mailto:|whatsapp:|vnd\.youtube:|instagram:|fb:|tiktok:|twitter:|linkedin:|geo:)/i.test(u)) {
+    if (allowNative && /^(tel:|mailto:|whatsapp:|vnd\.youtube:|instagram:|fb:|tiktok:|twitter:|linkedin:|geo:)/i.test(u)) {
       return true;
     }
     return false;
   }
 
   function openRawUrl(url) {
-    if (!isSafeClientUrl(url, true)) return;
-    if (/^(tel:|sms:|mailto:|whatsapp:|vnd\.youtube:|instagram:|fb:|tiktok:|twitter:|linkedin:|geo:)/i.test(url)) {
+    if (isBlockedFinancialClient(url)) {
+      showToast('🛡️ Blocked by Jarvis Financial App Shield', 'error');
+      return;
+    }
+    if (!isSafeClientUrl(url, true)) {
+      showToast('🛡️ Unsafe or unsupported link blocked', 'warn');
+      return;
+    }
+    if (/^(tel:|mailto:|whatsapp:|vnd\.youtube:|instagram:|fb:|tiktok:|twitter:|linkedin:|geo:)/i.test(url)) {
       try { window.location.href = url; } catch {}
       return;
     }
@@ -1027,6 +1208,10 @@
   }
 
   function showActionBanner(url, altLabel = null, altHandler = null) {
+    if (isBlockedFinancialClient(url)) {
+      showToast('🛡️ Blocked by Jarvis Financial App Shield', 'error');
+      return;
+    }
     if (!isSafeClientUrl(url, true)) return;
     const link = document.getElementById('action-banner-link');
     const sep = document.getElementById('action-banner-sep');
@@ -1206,14 +1391,20 @@
     const confirmEl = document.getElementById('setup-pin-confirm');
     const totpWrap = document.getElementById('totp-wrap');
     const guestWrap = document.getElementById('guest-code-wrap');
+    const pairWrap = document.getElementById('pair-code-wrap');
     const setupHint = document.getElementById('setup-hint');
     const panicBanner = document.getElementById('panic-lock-banner');
     const submitBtn = document.getElementById('pin-submit-btn');
+    const passkeyBtn = document.getElementById('passkey-login-btn');
+    const pairBtn = document.getElementById('pair-mode-btn');
     const guestBtn = document.getElementById('guest-mode-btn');
     const errEl = document.getElementById('auth-error');
 
     if (panicBanner) panicBanner.style.display = authPanicLocked ? 'block' : 'none';
     if (errEl && errorText !== undefined) errEl.textContent = errorText;
+
+    const canShowPasskey = !authSetupRequired && !authPanicLocked && !authGuestMode && !authPairMode && authPasskeyEnabled && typeof window.PublicKeyCredential !== 'undefined';
+    if (passkeyBtn) passkeyBtn.style.display = canShowPasskey ? 'block' : 'none';
 
     if (authSetupRequired) {
       if (titleEl) titleEl.textContent = '🛡️ Owner Passphrase Setup';
@@ -1222,8 +1413,25 @@
       if (confirmEl) confirmEl.style.display = 'block';
       if (totpWrap) totpWrap.style.display = 'none';
       if (guestWrap) guestWrap.style.display = 'none';
+      if (pairWrap) pairWrap.style.display = 'none';
       if (setupHint) setupHint.style.display = 'block';
       if (submitBtn) submitBtn.textContent = 'Create Owner Passphrase';
+      if (pairBtn) pairBtn.style.display = 'none';
+      if (guestBtn) guestBtn.style.display = 'none';
+      return;
+    }
+
+    if (authPairMode && !authPanicLocked) {
+      if (titleEl) titleEl.textContent = '📱 Pair Mobile Companion';
+      if (subEl) subEl.textContent = 'Enter the 3-minute single-use pairing code generated on your Owner HUD.';
+      if (pinEl) pinEl.style.display = 'none';
+      if (confirmEl) confirmEl.style.display = 'none';
+      if (totpWrap) totpWrap.style.display = 'none';
+      if (guestWrap) guestWrap.style.display = 'none';
+      if (pairWrap) pairWrap.style.display = 'flex';
+      if (setupHint) setupHint.style.display = 'none';
+      if (submitBtn) submitBtn.textContent = 'Pair & Unlock Phone';
+      if (pairBtn) { pairBtn.style.display = 'block'; pairBtn.textContent = 'Back to Owner Login'; }
       if (guestBtn) guestBtn.style.display = 'none';
       return;
     }
@@ -1235,8 +1443,10 @@
       if (confirmEl) confirmEl.style.display = 'none';
       if (totpWrap) totpWrap.style.display = 'none';
       if (guestWrap) guestWrap.style.display = 'flex';
+      if (pairWrap) pairWrap.style.display = 'none';
       if (setupHint) setupHint.style.display = 'none';
       if (submitBtn) submitBtn.textContent = 'Enter Guest Mode';
+      if (pairBtn) pairBtn.style.display = 'none';
       if (guestBtn) { guestBtn.style.display = 'block'; guestBtn.textContent = 'Back to Owner Login'; }
       return;
     }
@@ -1247,8 +1457,10 @@
     if (confirmEl) confirmEl.style.display = 'none';
     if (totpWrap) totpWrap.style.display = authTotpEnabled ? 'flex' : 'none';
     if (guestWrap) guestWrap.style.display = 'none';
+    if (pairWrap) pairWrap.style.display = 'none';
     if (setupHint) setupHint.style.display = 'none';
     if (submitBtn) submitBtn.textContent = 'Unlock Access';
+    if (pairBtn) { pairBtn.style.display = authPanicLocked ? 'none' : 'block'; pairBtn.textContent = '📱 Pair Phone with Code'; }
     if (guestBtn) { guestBtn.style.display = authPanicLocked ? 'none' : 'block'; guestBtn.textContent = 'Use Guest Passcode'; }
   }
 
@@ -1256,6 +1468,7 @@
     if (typeof opts.setupRequired === 'boolean') authSetupRequired = opts.setupRequired;
     if (typeof opts.totpEnabled === 'boolean') authTotpEnabled = opts.totpEnabled;
     if (typeof opts.panicLocked === 'boolean') authPanicLocked = opts.panicLocked;
+    if (typeof opts.passkeyEnabled === 'boolean') authPasskeyEnabled = opts.passkeyEnabled;
     isAuthed = false;
     authToken = '';
     authRole = 'guest';
@@ -1295,6 +1508,10 @@
         authToken = data.token;
         authRole = data.role || 'owner';
         authTrustLevel = data.trust_level || 'owner';
+        if (data.device_id) {
+          authDeviceId = String(data.device_id);
+          try { localStorage.setItem('jarvis_companion_device_id', authDeviceId); } catch {}
+        }
         isAuthed = true;
         updateAuthRoleUi();
         scheduleAuthRefresh(data.expires_in || 900);
@@ -2227,17 +2444,117 @@
   }
 
   // =========================================================================
-  // FIXED AUDIO ENGINE (Single Voice Identity + Gesture Unlock + Greeting Cache)
+  // FIXED AUDIO ENGINE (Single Gemini Voice Identity + IndexedDB Greeting Cache + Gesture Unlock)
   // =========================================================================
+  const GREETING_IDB_NAME = 'jarvis-tts-cache';
+  const GREETING_IDB_STORE = 'greetings';
+  const GREETING_IDB_TTL_MS = 6 * 60 * 60_000;
+
+  function openGreetingIdb() {
+    return new Promise((resolve) => {
+      if (!('indexedDB' in window)) { resolve(null); return; }
+      try {
+        const req = indexedDB.open(GREETING_IDB_NAME, 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(GREETING_IDB_STORE)) {
+            db.createObjectStore(GREETING_IDB_STORE, { keyPath: 'key' });
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => resolve(null);
+      } catch {
+        resolve(null);
+      }
+    });
+  }
+
+  async function readGreetingIdb(cacheKey) {
+    const db = await openGreetingIdb();
+    if (!db) return null;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(GREETING_IDB_STORE, 'readonly');
+        const store = tx.objectStore(GREETING_IDB_STORE);
+        const req = store.get(cacheKey);
+        req.onsuccess = () => {
+          const row = req.result;
+          if (!row || !row.audio_base64 || Date.now() > Number(row.expiresAt || 0) || row.buildVersion !== clientBuildVersion) {
+            resolve(null);
+            return;
+          }
+          resolve(row);
+        };
+        req.onerror = () => resolve(null);
+      } catch {
+        resolve(null);
+      }
+    });
+  }
+
+  async function writeGreetingIdb(cacheKey, record) {
+    if (!record || !record.audio_base64) return;
+    const db = await openGreetingIdb();
+    if (!db) return;
+    await new Promise((resolve) => {
+      try {
+        const tx = db.transaction(GREETING_IDB_STORE, 'readwrite');
+        const store = tx.objectStore(GREETING_IDB_STORE);
+        store.put({
+          key: cacheKey,
+          text: record.text,
+          audio_base64: record.audio_base64,
+          audio_mime: record.audio_mime || 'audio/wav',
+          voice_name: record.voice_name,
+          detected_language: record.detected_language || 'en',
+          tts_source: 'gemini',
+          buildVersion: clientBuildVersion,
+          expiresAt: Date.now() + GREETING_IDB_TTL_MS,
+        });
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      } catch {
+        resolve();
+      }
+    });
+  }
+
+  function withClientTimeout(promise, ms) {
+    return Promise.race([
+      promise,
+      new Promise((resolve) => setTimeout(() => resolve(null), ms)),
+    ]);
+  }
+
   async function prewarmGreetingBeforeReady(force = false) {
     const curLang = langMode.value || 'auto';
-    const curVoice = voiceDiagnostics.configuredVoice || 'Charon';
+    const curVoice = resolveExpectedVoiceClient(curLang === 'auto' ? 'en' : curLang, '');
     const cacheKey = `${curVoice}:${curLang}`;
     if (!force && clientGreetingCache.has(cacheKey)) {
       greetingPrewarmed = true;
       voiceDiagnostics.greetingStatus = 'cached';
       updateVoiceStatusLabel();
       return clientGreetingCache.get(cacheKey);
+    }
+    if (!force) {
+      const idbHit = await readGreetingIdb(cacheKey);
+      if (idbHit) {
+        const normalized = {
+          text: idbHit.text,
+          audio_base64: idbHit.audio_base64,
+          audio_mime: idbHit.audio_mime || 'audio/wav',
+          voice_name: idbHit.voice_name,
+          detected_language: idbHit.detected_language || curLang,
+          tts_source: 'gemini',
+          tts_latency_ms: 0,
+          cached: true,
+        };
+        clientGreetingCache.set(cacheKey, normalized);
+        greetingPrewarmed = true;
+        voiceDiagnostics.greetingStatus = 'cached (idb)';
+        updateVoiceStatusLabel();
+        return normalized;
+      }
     }
     if (greetingPrewarmPromise && !force) return greetingPrewarmPromise;
 
@@ -2248,18 +2565,23 @@
         const res = await apiFetch(`/api/voice/greeting?language=${encodeURIComponent(curLang)}&tts=${shouldSpeakOutput() ? '1' : '0'}`);
         if (res.ok) {
           const data = await res.json();
-          if (data.voice_name) {
+          if (data.voice_name && !voiceConfig.perLanguageVoiceEnabled) {
+            voiceConfig.voiceName = data.voice_name;
             voiceDiagnostics.configuredVoice = data.voice_name;
             if (voiceSelectEl) voiceSelectEl.value = data.voice_name;
           }
-          clientGreetingCache.set(cacheKey, data);
+          if (data.audio_base64 && data.tts_source === 'gemini') {
+            clientGreetingCache.set(cacheKey, data);
+            await writeGreetingIdb(cacheKey, data);
+          }
           greetingPrewarmed = true;
-          voiceDiagnostics.greetingStatus = data.audio_base64 ? (data.cached ? 'cached' : 'prewarmed') : 'fallback';
+          voiceDiagnostics.greetingStatus = data.audio_base64 ? (data.cached ? 'cached' : 'prewarmed') : 'text-only';
           if (data.audio_base64) {
             recordVoiceDiagEvent({
-              source: data.tts_source || 'gemini',
+              source: 'gemini',
               voice: data.voice_name || curVoice,
-              lang: curLang,
+              expectedVoice: data.voice_name || curVoice,
+              lang: data.detected_language || curLang,
               latencyMs: data.tts_latency_ms || 0,
               cached: Boolean(data.cached),
               note: 'Greeting prewarm',
@@ -2282,68 +2604,132 @@
   async function triggerIntroGreetingOnce() {
     if (!isAuthed || introSent) return;
     introSent = true;
-    const pre = await prewarmGreetingBeforeReady(false);
+    const pre = await withClientTimeout(prewarmGreetingBeforeReady(false), 2000);
     if (pre && pre.text) {
       const introReqId = `intro-${++requestSeq}`;
+      const expectedVoice = pre.voice_name || resolveExpectedVoiceClient(pre.detected_language || langMode.value, pre.text);
+      turnLockedVoiceMap.set(introReqId, expectedVoice);
       if (shouldShowAssistantText()) {
         appendJarvisLine(pre.text, true);
       }
       if (shouldSpeakOutput()) {
-        if (pre.audio_base64) {
-          turnVoiceSourceMap.set(introReqId, pre.tts_source || 'gemini');
+        if (pre.audio_base64 && pre.tts_source === 'gemini') {
           if (!audioUnlocked) {
             pendingUnlockGreeting = {
               requestId: introReqId,
               text: pre.text,
               audio_base64: pre.audio_base64,
               audio_mime: pre.audio_mime || 'audio/wav',
-              voice_name: pre.voice_name,
-              tts_source: pre.tts_source || 'gemini',
+              voice_name: expectedVoice,
+              detected_language: pre.detected_language || 'en',
+              tts_source: 'gemini',
               tts_latency_ms: pre.tts_latency_ms || 0,
               cached: Boolean(pre.cached),
             };
           } else {
             playAudioBase64(pre.audio_base64, pre.text, true, pre.audio_mime || 'audio/wav', false, {
               requestId: introReqId,
-              source: pre.tts_source || 'gemini',
-              voiceName: pre.voice_name,
+              source: 'gemini',
+              voiceName: expectedVoice,
+              expectedVoice,
+              language: pre.detected_language || 'en',
               latencyMs: pre.tts_latency_ms || 0,
               cached: Boolean(pre.cached),
               isAutoIntro: true,
             });
           }
         } else {
-          turnVoiceSourceMap.set(introReqId, 'browser');
+          // Audio not ready within 2s — skip speaking greeting and keep text only (never use browser speech)
           if (!audioUnlocked) {
             pendingUnlockGreeting = {
               requestId: introReqId,
               text: pre.text,
               audio_base64: null,
-              tts_source: 'browser',
-              voice_name: pre.voice_name,
+              tts_source: 'none',
+              voice_name: expectedVoice,
+              detected_language: pre.detected_language || 'en',
+              alreadyShownText: true,
             };
           } else {
-            speakBrowserFallback(pre.text, true, false, { requestId: introReqId });
+            setVoiceStatusChip('loading', '⏳ Voice loading');
+            recordVoiceDiagEvent({
+              source: 'none',
+              voice: expectedVoice,
+              expectedVoice,
+              lang: pre.detected_language || 'en',
+              latencyMs: pre.tts_latency_ms || 0,
+              skipAssert: true,
+              note: 'Greeting skipped speech (2s cap / unavailable)',
+            });
           }
         }
       }
       return;
     }
-    if (ws?.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ type: 'intro_greeting', language: langMode.value || 'auto', output_mode: outputMode }));
+    // Timed out >2s on greeting prewarm: fetch text-only greeting silently without auto-speaking
+    try {
+      const curLang = langMode.value || 'auto';
+      const txtRes = await apiFetch(`/api/voice/greeting?language=${encodeURIComponent(curLang)}&tts=0`);
+      if (txtRes.ok) {
+        const d = await txtRes.json();
+        if (d.text && shouldShowAssistantText()) appendJarvisLine(d.text, true);
+      }
+    } catch {}
+    if (!audioUnlocked) {
+      pendingUnlockGreeting = { text: '', audio_base64: null, alreadyShownText: true };
+    }
+  }
+
+  async function runActivatedGreetingAfterUnlock() {
+    if (!shouldSpeakOutput() || !audioUnlocked) return;
+    if (pendingUnlockGreeting) {
+      const g = pendingUnlockGreeting;
+      pendingUnlockGreeting = null;
+      if (g.audio_base64 && g.tts_source === 'gemini') {
+        playAudioBase64(g.audio_base64, g.text || '', true, g.audio_mime || 'audio/wav', false, {
+          requestId: g.requestId,
+          source: 'gemini',
+          voiceName: g.voice_name,
+          expectedVoice: g.voice_name,
+          language: g.detected_language || 'en',
+          latencyMs: g.tts_latency_ms || 0,
+          cached: Boolean(g.cached),
+        });
+        return;
+      }
+    }
+    // Wait up to 2s for Gemini greeting audio if intro hasn't already spoken
+    if (!introSent || isPlayingAudio || audioQueue.length > 0) return;
+    const pre = await withClientTimeout(prewarmGreetingBeforeReady(false), 2000);
+    if (!pre) {
+      setVoiceStatusChip('loading', '⏳ Voice loading');
+      return;
+    }
+    if (pre.audio_base64 && pre.tts_source === 'gemini') {
+      const gid = `intro-act-${++requestSeq}`;
+      turnLockedVoiceMap.set(gid, pre.voice_name);
+      playAudioBase64(pre.audio_base64, pre.text || '', true, pre.audio_mime || 'audio/wav', false, {
+        requestId: gid,
+        source: 'gemini',
+        voiceName: pre.voice_name,
+        expectedVoice: pre.voice_name,
+        language: pre.detected_language || 'en',
+        latencyMs: pre.tts_latency_ms || 0,
+        cached: Boolean(pre.cached),
+      });
     }
   }
 
   async function ensureAudioUnlocked(fromGesture = false) {
     const wasUnlocked = audioUnlocked;
+    // Never silently unlock audio on background/non-gesture calls while mobile gate is locked
+    if (!fromGesture && !wasUnlocked) {
+      updateVoiceStatusLabel();
+      return false;
+    }
     if (!audioCtx) {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (AC) audioCtx = new AC();
-    }
-    if (audioCtx && audioCtx.state === 'suspended' && (fromGesture || !IS_MOBILE)) {
-      try {
-        await Promise.race([audioCtx.resume(), new Promise(r => setTimeout(r, 120))]);
-      } catch {}
     }
     if (audioCtx && !isAudioInit) {
       analyser = audioCtx.createAnalyser(); analyser.fftSize = 512; analyser.smoothingTimeConstant = 0.12;
@@ -2351,7 +2737,9 @@
       analyser.connect(audioGainNode); audioGainNode.connect(audioCtx.destination);
       isAudioInit = true;
     }
-    if (audioCtx && audioCtx.state === 'running' && !audioUnlocked) {
+    // Play silent 1-sample buffer & resume synchronously inside the user tap gesture
+    let resumePromise = null;
+    if (audioCtx) {
       try {
         const silentBuf = audioCtx.createBuffer(1, 1, 22050);
         const silentSrc = audioCtx.createBufferSource();
@@ -2359,29 +2747,24 @@
         silentSrc.connect(audioCtx.destination);
         silentSrc.start(0);
       } catch {}
-      try { window.speechSynthesis?.getVoices?.(); } catch {}
+      if (audioCtx.state === 'suspended') {
+        try { resumePromise = audioCtx.resume(); } catch {}
+      }
     }
+    if (resumePromise) {
+      try { await Promise.race([resumePromise, new Promise(r => setTimeout(r, 250))]); } catch {}
+    }
+    if (backupVoiceEnabled && 'speechSynthesis' in window) {
+      try { window.speechSynthesis.getVoices(); } catch {}
+    }
+
     const ok = Boolean(audioCtx && audioCtx.state === 'running');
     audioUnlocked = ok;
     updateVoiceStatusLabel();
 
     if (ok && !wasUnlocked) {
       if (pendingUnlockGreeting) {
-        const g = pendingUnlockGreeting;
-        pendingUnlockGreeting = null;
-        if (shouldSpeakOutput()) {
-          if (g.audio_base64) {
-            playAudioBase64(g.audio_base64, g.text || '', true, g.audio_mime || 'audio/wav', false, {
-              requestId: g.requestId,
-              source: g.tts_source || 'gemini',
-              voiceName: g.voice_name,
-              latencyMs: g.tts_latency_ms || 0,
-              cached: Boolean(g.cached),
-            });
-          } else if (g.text) {
-            speakBrowserFallback(g.text, false, false, { requestId: g.requestId });
-          }
-        }
+        await runActivatedGreetingAfterUnlock();
       } else if (audioQueue.length && !isPlayingAudio && !isPreparingAudio) {
         processAudioQueue();
       }
@@ -2415,10 +2798,21 @@
     isPlayingAudio = false; isPreparingAudio = false; currentVoiceRms = 0;
   }
 
-  function playViaHtmlAudio(bytes, mimeType = 'audio/mpeg', captionText = '') {
+  function playViaHtmlAudio(bytes, mimeType = 'audio/wav', captionText = '', meta = {}) {
     return new Promise((resolve) => {
+      const check = assertVoiceConsistency({
+        source: meta.source || 'gemini',
+        voice: meta.voiceName || voiceConfig.voiceName,
+        expectedVoice: meta.expectedVoice,
+        lang: meta.language || 'en',
+        text: captionText,
+      });
+      if (check.isAnomaly && !backupVoiceEnabled) {
+        resolve();
+        return;
+      }
       try {
-        const blob = new Blob([bytes], { type: mimeType || 'audio/mpeg' });
+        const blob = new Blob([bytes], { type: mimeType || 'audio/wav' });
         const url = URL.createObjectURL(blob);
         const audio = new Audio(url);
         audio.volume = masterVolume;
@@ -2438,13 +2832,6 @@
         audio.play().catch(() => { updateVoiceStatusLabel(); finish(); });
       } catch { resolve(); }
     });
-  }
-
-  if ('speechSynthesis' in window) {
-    try { window.speechSynthesis.getVoices(); } catch {}
-    window.speechSynthesis.onvoiceschanged = () => {
-      try { window.speechSynthesis.getVoices(); } catch {}
-    };
   }
 
   function looksLikeRomanUrduClient(text) {
@@ -2495,27 +2882,31 @@
   }
 
   function speakBrowserFallback(text, isAutoIntro = false, forceAudio = false, meta = {}) {
+    // STRICT RULE: Browser speechSynthesis is ONLY allowed if user explicitly turned on "Backup voice" in Settings.
+    if (!backupVoiceEnabled) {
+      if (meta.expectedVoice || meta.latencyMs || meta.wasTtsFailure) {
+        setVoiceStatusChip('loading', '⏳ Voice loading');
+        recordVoiceDiagEvent({
+          source: 'none',
+          voice: meta.expectedVoice || voiceConfig.voiceName,
+          expectedVoice: meta.expectedVoice || voiceConfig.voiceName,
+          lang: meta.language || 'en',
+          latencyMs: meta.latencyMs || 0,
+          anomaly: Boolean(meta.wasTtsFailure),
+          skipAssert: true,
+          note: 'Skipped speech (Gemini TTS unavailable; Backup voice OFF)',
+        });
+      }
+      isPlayingAudio = false;
+      setState(activeCallType ? 'listening' : 'idle');
+      return;
+    }
     if (!text || !('speechSynthesis' in window) || masterVolume <= 0.02 || (!forceAudio && !shouldSpeakOutput())) {
       isPlayingAudio = false;
       setState(activeCallType ? 'listening' : 'idle');
       return;
     }
-    // Never switch to browser fallback mid-reply if this requestId already spoke with Gemini
-    if (meta.requestId && turnVoiceSourceMap.get(meta.requestId) === 'gemini') {
-      console.info('[VoiceConsistency] Blocked mid-reply switch to browser voice for', meta.requestId);
-      return;
-    }
-    // Never auto-speak before first user gesture unlocked audio
-    if (!audioUnlocked && !forceAudio) {
-      if (isAutoIntro) {
-        pendingUnlockGreeting = {
-          requestId: meta.requestId || `intro-${Date.now()}`,
-          text,
-          audio_base64: null,
-          tts_source: 'browser',
-          voice_name: voiceDiagnostics.configuredVoice,
-        };
-      }
+    if (!audioUnlocked) {
       updateVoiceStatusLabel();
       setState('idle');
       return;
@@ -2546,17 +2937,17 @@
       const chosen = pickMaleBrowserVoice(langGroup);
       if (chosen) utter.voice = chosen;
       const chosenName = chosen ? `${chosen.name} (${chosen.lang})` : `Browser default (${utter.lang})`;
-      console.info('[Jarvis Voice] Backup voice:', chosenName, 'lang:', utter.lang);
 
-      if (meta.requestId) turnVoiceSourceMap.set(meta.requestId, 'browser');
-      setBackupVoiceChip(true, chosen?.name || utter.lang);
+      setVoiceStatusChip('backup', chosen?.name || utter.lang);
       recordVoiceDiagEvent({
         source: 'browser',
         voice: chosenName,
+        expectedVoice: meta.expectedVoice || voiceConfig.voiceName,
         lang: utter.lang,
         latencyMs: meta.latencyMs || 0,
         cached: false,
-        note: 'Backup browser TTS',
+        anomaly: true,
+        note: 'User-enabled backup browser TTS',
       });
 
       const finish = () => {
@@ -2589,38 +2980,84 @@
     }
   }
 
-  function playAudioBase64(b64, text = '', isFirst = false, mimeType = 'audio/mpeg', forceAudio = false, meta = {}) {
+  function playAudioBase64(b64, text = '', isFirst = false, mimeType = 'audio/wav', forceAudio = false, meta = {}) {
     if (!b64 || (!forceAudio && !shouldSpeakOutput())) return;
-    if (meta.isAutoIntro && !audioUnlocked && !forceAudio) {
-      pendingUnlockGreeting = {
-        requestId: meta.requestId || `intro-${Date.now()}`,
-        text,
-        audio_base64: b64,
-        audio_mime: mimeType || 'audio/wav',
-        voice_name: meta.voiceName || voiceDiagnostics.configuredVoice,
-        tts_source: meta.source || 'gemini',
-        tts_latency_ms: meta.latencyMs || 0,
+    const reqId = meta.requestId || '';
+    const srcType = meta.source || 'gemini';
+    const langTag = meta.language || langMode.value || 'en';
+    const lockedForTurn = reqId ? turnLockedVoiceMap.get(reqId) : null;
+    const expectedVoice = meta.expectedVoice || lockedForTurn || resolveExpectedVoiceClient(langTag, text);
+    const actualVoice = meta.voiceName || expectedVoice;
+    if (reqId && !lockedForTurn && expectedVoice) {
+      turnLockedVoiceMap.set(reqId, expectedVoice);
+    }
+
+    const check = assertVoiceConsistency({
+      source: srcType,
+      voice: actualVoice,
+      expectedVoice,
+      lang: langTag,
+      text,
+    });
+    if (check.isAnomaly) {
+      recordVoiceDiagEvent({
+        source: srcType,
+        voice: actualVoice,
+        expectedVoice,
+        lang: langTag,
+        latencyMs: meta.latencyMs || 0,
         cached: Boolean(meta.cached),
-      };
+        anomaly: true,
+        note: 'Blocked non-consistent audio playback',
+      });
+      if (!backupVoiceEnabled) {
+        setVoiceStatusChip('loading', '⏳ Voice blocked');
+        return;
+      }
+    }
+
+    if (!audioUnlocked && !forceAudio) {
+      if (meta.isAutoIntro) {
+        pendingUnlockGreeting = {
+          requestId: reqId || `intro-${Date.now()}`,
+          text,
+          audio_base64: b64,
+          audio_mime: mimeType || 'audio/wav',
+          voice_name: actualVoice,
+          detected_language: langTag,
+          tts_source: srcType,
+          tts_latency_ms: meta.latencyMs || 0,
+          cached: Boolean(meta.cached),
+        };
+      }
       updateVoiceStatusLabel();
       return;
     }
+
     try {
-      const srcType = meta.source || 'gemini';
-      if (meta.requestId) turnVoiceSourceMap.set(meta.requestId, srcType);
-      setBackupVoiceChip(false);
+      setVoiceStatusChip('off');
       recordVoiceDiagEvent({
         source: srcType,
-        voice: meta.voiceName || voiceDiagnostics.configuredVoice,
-        lang: meta.language || langMode.value || 'en',
+        voice: actualVoice,
+        expectedVoice,
+        lang: langTag,
         latencyMs: meta.latencyMs || 0,
         cached: Boolean(meta.cached),
-        note: isFirst ? 'First chunk' : 'Stream chunk',
+        note: meta.note || (isFirst ? 'First chunk' : 'Stream chunk'),
       });
       const bin = atob(b64);
       const bytes = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      audioQueue.push({ bytes, mime: mimeType || 'audio/mpeg', text, isFirst });
+      audioQueue.push({
+        bytes,
+        mime: mimeType || 'audio/wav',
+        text,
+        isFirst,
+        source: srcType,
+        voiceName: actualVoice,
+        expectedVoice,
+        language: langTag,
+      });
       if (!isPlayingAudio && !isPreparingAudio) processAudioQueue();
     } catch (err) { console.error('Invalid audio base64:', err); }
   }
@@ -2683,7 +3120,7 @@
       audioSourceNode.start(0);
     } catch (err) {
       console.warn('WebAudio decode failed, using HTMLAudio fallback:', err);
-      await playViaHtmlAudio(item.bytes, item.mime, item.text || '');
+      await playViaHtmlAudio(item.bytes, item.mime, item.text || '', item);
       if (myGen !== audioPlaybackGen) return;
       isPreparingAudio = false;
       isPlayingAudio = false;
@@ -2960,10 +3397,8 @@
         return;
       }
       if (msg.active_key) updateActiveKeyBadge(msg.active_key);
-      if (msg.type === 'voice_config' && msg.voiceName) {
-        voiceDiagnostics.configuredVoice = msg.voiceName;
-        localStorage.setItem('jarvis_voice_name', msg.voiceName);
-        if (voiceSelectEl) voiceSelectEl.value = msg.voiceName;
+      if (msg.type === 'voice_config') {
+        applyVoiceConfigClient(msg.config || { voiceName: msg.voiceName });
         return;
       }
       if (msg.type === 'system_notice') {
@@ -3009,7 +3444,22 @@
         else recordLiveTranscript('jarvis', textMsg);
         showToast(msg.title ? `📌 ${msg.title}` : '📌 Proactive Alert');
         playHudSfx('alert');
-        if (msg.audio_base64 && shouldSpeakOutput()) playAudioBase64(msg.audio_base64, msg.text || '', true, msg.audio_mime || 'audio/mpeg');
+        if (shouldSpeakOutput()) {
+          if (msg.audio_base64 && (msg.tts_source || 'gemini') === 'gemini') {
+            playAudioBase64(msg.audio_base64, msg.text || '', true, msg.audio_mime || 'audio/wav', false, {
+              source: 'gemini',
+              voiceName: msg.voice_name,
+              language: msg.detected_language || 'en',
+              latencyMs: msg.tts_latency_ms || 0,
+            });
+          } else if (msg.tts_failed) {
+            speakBrowserFallback(msg.text || '', false, false, {
+              expectedVoice: msg.voice_name,
+              language: msg.detected_language || 'en',
+              wasTtsFailure: true,
+            });
+          }
+        }
         if (document.getElementById('proactive-modal')?.classList.contains('open')) void refreshProactiveInsights();
         renderHudThoughtStream();
         return;
@@ -3022,8 +3472,34 @@
         activeJarvisBubble = null;
         if (shouldShowAssistantText()) addChatBubble('jarvis', `⏰ ${msg.text}`);
         else recordLiveTranscript('jarvis', `⏰ ${msg.text}`);
-        if (msg.audio_base64 && shouldSpeakOutput()) playAudioBase64(msg.audio_base64, msg.text, true, msg.audio_mime || 'audio/mpeg');
-        else if (shouldSpeakOutput()) speakBrowserFallback(msg.text);
+        if (!msg.silent_quiet_hours && shouldSpeakOutput()) {
+          if (msg.audio_base64 && (msg.tts_source || 'gemini') === 'gemini') {
+            playAudioBase64(msg.audio_base64, msg.text, true, msg.audio_mime || 'audio/wav', false, {
+              source: 'gemini',
+              voiceName: msg.voice_name,
+              language: msg.detected_language || 'en',
+              latencyMs: msg.tts_latency_ms || 0,
+            });
+          } else {
+            speakBrowserFallback(msg.text, false, false, {
+              expectedVoice: msg.voice_name,
+              language: msg.detected_language || 'en',
+              latencyMs: msg.tts_latency_ms || 0,
+              wasTtsFailure: true,
+            });
+          }
+        }
+        const remActions = (msg.todo_id && msg.can_snooze)
+          ? [
+              { label: '✓ Done', onClick: () => void completeTaskById(msg.todo_id) },
+              { label: '⏰ +10m', onClick: () => void snoozeTask(msg.todo_id, 10) },
+            ]
+          : null;
+        showToast(`⏰ ${msg.title || msg.text}`, msg.bucket === 'missed' ? 'warn' : 'info', remActions);
+        playHudSfx('alert');
+        refreshDashboard(); return;
+      }
+      if (msg.type === 'reminder_sync') {
         refreshDashboard(); return;
       }
       if (msg.request_id && msg.request_id !== latestReqId) return;
@@ -3045,6 +3521,9 @@
 
       if (msg.type === 'text_preview' && (sentenceText || msg.file_created || msg.extracted_text)) {
         markFirstTokenArrived();
+        if (msg.request_id && (msg.voice_name || msg.locked_voice)) {
+          turnLockedVoiceMap.set(msg.request_id, msg.locked_voice || msg.voice_name);
+        }
         if (msg.latency && clientTurnTiming) {
           clientTurnTiming.serverMeta = { ...(clientTurnTiming.serverMeta || {}), ...msg.latency };
         }
@@ -3104,20 +3583,28 @@
         setState(msg.state, msg.sentiment);
       } else if (msg.audio_base64 && (isTestAudio || shouldSpeakOutput())) {
         const captionForAudio = sentenceText || lastPreviewSentence || '';
-        playAudioBase64(msg.audio_base64, captionForAudio, isFirst, msg.audio_mime || 'audio/mpeg', isTestAudio, {
+        const lockedV = msg.locked_voice || (msg.request_id ? turnLockedVoiceMap.get(msg.request_id) : null) || msg.voice_name;
+        playAudioBase64(msg.audio_base64, captionForAudio, isFirst, msg.audio_mime || 'audio/wav', isTestAudio, {
           requestId: msg.request_id || (msg.action === 'intro' ? 'intro' : null),
           source: msg.tts_source || 'gemini',
-          voiceName: msg.voice_name,
+          voiceName: msg.voice_name || lockedV,
+          expectedVoice: lockedV,
           latencyMs: msg.tts_latency_ms || 0,
           cached: Boolean(msg.tts_cached),
-          language: msg.language,
+          language: msg.detected_language || msg.language || 'en',
           isAutoIntro: msg.action === 'intro',
         });
-      } else if (msg.type === 'response' && sentenceText && !msg.suppress_audio && (isTestAudio || shouldSpeakOutput())) {
-        speakBrowserFallback(sentenceText, msg.action === 'intro', isTestAudio, {
-          requestId: msg.request_id || (msg.action === 'intro' ? 'intro' : null),
-          latencyMs: msg.tts_latency_ms || 0,
-        });
+      } else if (msg.type === 'response' && sentenceText && (isTestAudio || shouldSpeakOutput())) {
+        const expectedV = msg.locked_voice || msg.voice_name || resolveExpectedVoiceClient(msg.detected_language || msg.language, sentenceText);
+        if (msg.tts_failed || !msg.suppress_audio) {
+          speakBrowserFallback(sentenceText, msg.action === 'intro', isTestAudio, {
+            requestId: msg.request_id || (msg.action === 'intro' ? 'intro' : null),
+            expectedVoice: expectedV,
+            language: msg.detected_language || msg.language || 'en',
+            latencyMs: msg.tts_latency_ms || 0,
+            wasTtsFailure: Boolean(msg.tts_failed),
+          });
+        }
       }
     };
     ws.onerror = () => {
@@ -3127,6 +3614,13 @@
     };
     ws.onclose = async (e) => {
       ws = null;
+      if (e.code === 4403) {
+        clearThinkingTimers();
+        clearErrorTimer();
+        setState('idle');
+        showAuthScreen({ error: e.reason || 'This companion device was revoked by owner.' });
+        return;
+      }
       if (e.code === 4401) {
         clearThinkingTimers();
         clearErrorTimer();
@@ -3200,9 +3694,22 @@
         if (res.ok && data.reply) {
           markFirstTokenArrived();
           appendJarvisLine(data.reply, true, null);
-          if (data.audio_base64 && shouldSpeakOutput()) playAudioBase64(data.audio_base64, data.reply, true, data.audio_mime || 'audio/mpeg');
-          else if (shouldSpeakOutput()) speakBrowserFallback(data.reply);
-          else setState('idle');
+          if (data.audio_base64 && shouldSpeakOutput()) {
+            playAudioBase64(data.audio_base64, data.reply, true, data.audio_mime || 'audio/wav', false, {
+              source: data.tts_source || 'gemini',
+              voiceName: data.voice_name,
+              expectedVoice: data.voice_name,
+              language: data.detected_language || selectedLang,
+              latencyMs: data.tts_latency_ms || 0,
+            });
+          } else if (shouldSpeakOutput()) {
+            speakBrowserFallback(data.reply, false, false, {
+              expectedVoice: data.voice_name,
+              language: data.detected_language || selectedLang,
+              latencyMs: data.tts_latency_ms || 0,
+              wasTtsFailure: Boolean(data.tts_failed),
+            });
+          } else setState('idle');
         } else {
           transitionError(data?.detail || 'Could not analyze photo right now.');
         }
@@ -3534,6 +4041,7 @@
     };
 
     liveWs.onclose = (e) => {
+      if (e.code === 4403) { showAuthScreen({ error: e.reason || 'Companion device revoked.' }); endCall(false); return; }
       if (e.code === 4401) { showAuthScreen({ error: 'Live voice session expired.' }); endCall(false); return; }
       if (myCallGen === callGen && activeCallType && !liveReady) {
         fallbackLiveCallToClassic(stream, myCallGen, 'Gemini Live unavailable — Classic VAD active.');
@@ -3807,10 +4315,328 @@
   }
 
   // =========================================================================
-  // DASHBOARD RENDERING
+  // DASHBOARD RENDERING & RELIABLE WEB PUSH REMINDERS (FIX 19)
   // =========================================================================
+  let pushSyncBusy = false;
+  let pushPrefsHydrated = false;
+
+  function urlBase64ToUint8Array(base64String) {
+    const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+    const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+    const rawData = atob(base64);
+    const out = new Uint8Array(rawData.length);
+    for (let i = 0; i < rawData.length; i += 1) out[i] = rawData.charCodeAt(i);
+    return out;
+  }
+
+  async function getCurrentPushSubscription() {
+    if (!('serviceWorker' in navigator) || !('PushManager' in window)) return null;
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      return await reg.pushManager.getSubscription();
+    } catch {
+      return null;
+    }
+  }
+
+  async function completeTaskById(todoId) {
+    const r = await apiFetch(`/api/todos/${encodeURIComponent(todoId)}/complete`, { method: 'POST' });
+    if (r.ok) {
+      showToast('✓ Task completed');
+      refreshDashboard();
+    } else {
+      showToast('Could not complete task', 'error');
+    }
+  }
+
+  async function snoozeTask(todoId, minutes = 15) {
+    const r = await apiFetch(`/api/todos/${encodeURIComponent(todoId)}/snooze`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ minutes }),
+    });
+    const d = await r.json().catch(() => ({}));
+    if (r.ok) {
+      showToast(d.message || `⏰ Snoozed +${minutes}m`);
+      refreshDashboard();
+    } else {
+      showToast(d.detail || 'Could not snooze reminder', 'error');
+    }
+  }
+
+  async function ackReminderFeed(ids = null, todoId = null) {
+    try {
+      const payload = {};
+      if (Array.isArray(ids) && ids.length) payload.ids = ids;
+      if (todoId !== null && todoId !== undefined) payload.todoId = Number(todoId);
+      await apiFetch('/api/reminders/ack', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      refreshDashboard();
+    } catch {}
+  }
+
+  function renderReminderFeed() {
+    const box = document.getElementById('reminder-feed-box');
+    if (!box) return;
+    const feed = Array.isArray(latestDash?.reminder_feed) ? latestDash.reminder_feed : [];
+    box.textContent = '';
+    if (!feed.length || authTrustLevel !== 'owner') {
+      box.classList.remove('open');
+      return;
+    }
+    box.classList.add('open');
+
+    const hdr = document.createElement('div');
+    hdr.className = 'card-row';
+    const title = document.createElement('span');
+    title.className = 'section-hdr';
+    title.style.marginTop = '0';
+    title.textContent = `Active / Missed Alerts (${feed.length})`;
+    const clearBtn = document.createElement('button');
+    clearBtn.type = 'button';
+    clearBtn.className = 'small-btn';
+    clearBtn.textContent = 'Dismiss All';
+    clearBtn.onclick = () => void ackReminderFeed();
+    hdr.append(title, clearBtn);
+    box.appendChild(hdr);
+
+    feed.slice(0, 6).forEach((ev) => {
+      const row = document.createElement('div');
+      row.className = 'card';
+      row.style.padding = '8px 10px';
+      const top = document.createElement('div');
+      top.className = 'card-row';
+      const strong = document.createElement('strong');
+      strong.style.fontSize = '11.5px';
+      const prefix = ev.bucket === 'missed' ? '⚠️ Missed: ' : ev.bucket === 'snoozed' ? '💤 Snoozed: ' : '⏰ ';
+      strong.textContent = `${prefix}${ev.task || ev.title}`;
+      const btns = document.createElement('div');
+      btns.style.display = 'flex';
+      btns.style.gap = '4px';
+
+      const doneBtn = document.createElement('button');
+      doneBtn.type = 'button';
+      doneBtn.className = 'small-btn green';
+      doneBtn.textContent = '✓';
+      doneBtn.title = 'Complete Task';
+      doneBtn.onclick = () => void completeTaskById(ev.todoId);
+
+      const snzBtn = document.createElement('button');
+      snzBtn.type = 'button';
+      snzBtn.className = 'small-btn gold';
+      snzBtn.textContent = '+10m';
+      snzBtn.title = 'Snooze 10 minutes';
+      snzBtn.onclick = () => void snoozeTask(ev.todoId, 10);
+
+      const disBtn = document.createElement('button');
+      disBtn.type = 'button';
+      disBtn.className = 'small-btn';
+      disBtn.textContent = '✕';
+      disBtn.title = 'Dismiss alert';
+      disBtn.onclick = () => void ackReminderFeed([ev.id]);
+
+      btns.append(doneBtn, snzBtn, disBtn);
+      top.append(strong, btns);
+      const sub = document.createElement('span');
+      sub.style.cssText = 'color:var(--text-muted);font-family:var(--font-mono);font-size:10px;';
+      sub.textContent = `${ev.dueReadable || ev.body || ''}`;
+      row.append(top, sub);
+      box.appendChild(row);
+    });
+  }
+
+  async function syncPushStatusUi() {
+    const dot = document.getElementById('push-dot');
+    const txt = document.getElementById('push-status-text');
+    const toggleBtn = document.getElementById('push-toggle-btn');
+    const testBtn = document.getElementById('push-test-btn');
+    if (!dot || !txt || !toggleBtn || !testBtn) return;
+
+    const ps = latestDash?.push_status || null;
+    if (ps?.preferences && !pushPrefsHydrated) {
+      pushPrefsHydrated = true;
+      const leadEl = document.getElementById('pref-default-lead');
+      const voiceEl = document.getElementById('pref-voice-alarms');
+      const emailEl = document.getElementById('pref-email-backup');
+      const qhEl = document.getElementById('pref-quiet-hours');
+      const qsEl = document.getElementById('pref-quiet-start');
+      const qeEl = document.getElementById('pref-quiet-end');
+      if (leadEl) leadEl.value = String(ps.preferences.defaultRemindBeforeMins ?? 30);
+      if (voiceEl) voiceEl.checked = ps.preferences.voiceAlarmsEnabled !== false;
+      if (emailEl) emailEl.checked = Boolean(ps.preferences.emailBackupEnabled);
+      if (qhEl) qhEl.checked = Boolean(ps.preferences.quietHoursEnabled);
+      if (qsEl && ps.preferences.quietStart) qsEl.value = ps.preferences.quietStart;
+      if (qeEl && ps.preferences.quietEnd) qeEl.value = ps.preferences.quietEnd;
+    }
+
+    if (authTrustLevel !== 'owner') {
+      dot.className = 'push-dot';
+      txt.textContent = 'Alerts: Owner sign-in required';
+      toggleBtn.style.display = 'none';
+      testBtn.style.display = 'none';
+      return;
+    }
+
+    const isIos = /iPhone|iPad|iPod/i.test(navigator.userAgent);
+    const isStandalone = window.matchMedia?.('(display-mode: standalone)')?.matches || window.navigator.standalone === true;
+
+    if (!('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) {
+      dot.className = 'push-dot warn';
+      txt.textContent = isIos && !isStandalone
+        ? 'Push: Tap Share → Add to Home Screen on iOS'
+        : 'Push unsupported — in-app & Email alerts active';
+      toggleBtn.style.display = 'none';
+      testBtn.style.display = ps?.subscriptionCount ? 'inline-flex' : 'none';
+      return;
+    }
+
+    if (Notification.permission === 'denied') {
+      dot.className = 'push-dot warn';
+      txt.textContent = 'Push blocked in browser settings';
+      toggleBtn.style.display = 'inline-flex';
+      toggleBtn.textContent = '🔒 Blocked';
+      toggleBtn.disabled = true;
+      testBtn.style.display = ps?.subscriptionCount ? 'inline-flex' : 'none';
+      return;
+    }
+
+    toggleBtn.disabled = false;
+    toggleBtn.style.display = 'inline-flex';
+    const sub = await getCurrentPushSubscription();
+    const total = Number(ps?.subscriptionCount || 0);
+    const quietSuffix = ps?.quietHoursActive ? ' • Quiet Hours' : '';
+    if (sub) {
+      dot.className = 'push-dot on';
+      txt.textContent = `Push Active (${total || 1} device${total === 1 ? '' : 's'})${quietSuffix}`;
+      toggleBtn.textContent = '🔕 Push On';
+      toggleBtn.classList.add('green');
+      testBtn.style.display = 'inline-flex';
+    } else {
+      dot.className = 'push-dot warn';
+      txt.textContent = total > 0
+        ? `This device not subscribed (${total} other)${quietSuffix}`
+        : `Push off — tap Enable Push${quietSuffix}`;
+      toggleBtn.textContent = '🔔 Enable Push';
+      toggleBtn.classList.remove('green');
+      testBtn.style.display = total > 0 ? 'inline-flex' : 'none';
+    }
+  }
+
+  async function subscribeToWebPush(silent = false) {
+    if (pushSyncBusy || authTrustLevel !== 'owner') return;
+    if (!('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) {
+      if (!silent) showToast('Web Push requires a supported browser or iOS Home Screen app.', 'warn');
+      return;
+    }
+    pushSyncBusy = true;
+    try {
+      let perm = Notification.permission;
+      if (perm === 'default' && !silent) {
+        perm = await Notification.requestPermission();
+      }
+      if (perm !== 'granted') {
+        if (!silent) showToast('Notification permission not granted.', 'warn');
+        await syncPushStatusUi();
+        return;
+      }
+
+      const keyRes = await apiFetch('/api/push/vapid-public-key');
+      const keyData = await keyRes.json().catch(() => ({}));
+      if (!keyRes.ok || !keyData.publicKey) {
+        throw new Error(keyData.detail || 'Could not load VAPID public key');
+      }
+
+      const reg = await navigator.serviceWorker.ready;
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) {
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(keyData.publicKey),
+        });
+      }
+      const subJson = sub.toJSON();
+      const deviceLabel = `${IS_MOBILE ? 'Mobile' : 'Desktop'} (${navigator.platform || 'Browser'})`.slice(0, 60);
+      const saveRes = await apiFetch('/api/push/subscribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ subscription: subJson, deviceLabel }),
+      });
+      const saveData = await saveRes.json().catch(() => ({}));
+      if (!saveRes.ok) throw new Error(saveData.detail || 'Failed to register push subscription');
+      if (latestDash && saveData.push_status) latestDash.push_status = saveData.push_status;
+      if (!silent) showToast('🔔 Background Web Push enabled on this device!');
+      await syncPushStatusUi();
+    } catch (err) {
+      if (!silent) showToast(err instanceof Error ? err.message : 'Push setup failed', 'error');
+    } finally {
+      pushSyncBusy = false;
+    }
+  }
+
+  async function unsubscribeFromWebPush() {
+    if (pushSyncBusy) return;
+    pushSyncBusy = true;
+    try {
+      const sub = await getCurrentPushSubscription();
+      if (sub) {
+        await apiFetch('/api/push/unsubscribe', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ endpoint: sub.endpoint }),
+        }).catch(() => {});
+        await sub.unsubscribe().catch(() => {});
+      }
+      showToast('🔕 Web Push disabled on this device');
+      await refreshDashboard();
+    } finally {
+      pushSyncBusy = false;
+    }
+  }
+
+  async function savePushPreferences() {
+    const payload = {
+      defaultRemindBeforeMins: Number(document.getElementById('pref-default-lead')?.value || 30),
+      voiceAlarmsEnabled: Boolean(document.getElementById('pref-voice-alarms')?.checked),
+      emailBackupEnabled: Boolean(document.getElementById('pref-email-backup')?.checked),
+      quietHoursEnabled: Boolean(document.getElementById('pref-quiet-hours')?.checked),
+      quietStart: document.getElementById('pref-quiet-start')?.value || '23:00',
+      quietEnd: document.getElementById('pref-quiet-end')?.value || '07:00',
+    };
+    const r = await apiFetch('/api/push/preferences', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const d = await r.json().catch(() => ({}));
+    if (r.ok) {
+      pushPrefsHydrated = false;
+      if (latestDash && d.push_status) latestDash.push_status = d.push_status;
+      showToast('💾 Alert settings saved');
+      document.getElementById('push-prefs-panel')?.classList.remove('open');
+      await syncPushStatusUi();
+    } else {
+      showToast(d.detail || 'Could not save settings', 'error');
+    }
+  }
+
+  async function testPushNotification() {
+    const r = await apiFetch('/api/push/test', { method: 'POST' });
+    const d = await r.json().catch(() => ({}));
+    if (r.ok) {
+      const sent = Number(d.push?.sent || 0);
+      showToast(sent > 0 ? `🔔 Push sent to ${sent} device(s)` : '🔔 In-app test alert sent (enable browser Push for background alerts)');
+    } else {
+      showToast(d.detail || 'Test alert failed', 'error');
+    }
+  }
+
   function renderTasksPane() {
     if (!latestDash) return;
+    renderReminderFeed();
+    void syncPushStatusUi();
     const body = document.getElementById('tasks-body');
     document.getElementById('task-add-form').style.display = activeTaskSubtab === 'pending' ? 'flex' : 'none';
     body.innerHTML = '';
@@ -3825,13 +4651,18 @@
         const hdr = document.createElement('div'); hdr.className = 'section-hdr'; hdr.textContent = title; body.appendChild(hdr);
         items.forEach((t, idx) => {
           const c = document.createElement('div'); c.className = 'card';
-          c.innerHTML = `<div class="card-row"><strong>#${idx + 1} ${escapeHtml(t.task)}</strong>
-            <div style="display:flex;gap:5px;">
+          const leadTxt = typeof t.remind_before_mins === 'number' && t.remind_before_mins > 0 ? ` • 🔔 ${t.remind_before_mins}m early` : '';
+          const snoozeTxt = t.snoozed_readable ? ` • 💤 Snoozed: ${t.snoozed_readable}` : '';
+          const prioBadge = t.priority === 'high' ? ' <span class="priority-pill">HIGH</span>' : '';
+          c.innerHTML = `<div class="card-row"><strong>#${idx + 1} ${escapeHtml(t.task)}${prioBadge}</strong>
+            <div style="display:flex;gap:4px;flex-wrap:wrap;">
               <button class="small-btn green" data-done="${escapeHtml(String(t.id))}">✓ Done</button>
+              <button class="small-btn gold" data-snooze="${escapeHtml(String(t.id))}" title="Snooze 15m">⏰ +15m</button>
               <button class="small-btn danger" data-del="${escapeHtml(String(t.id))}">🗑️</button>
             </div></div>
-            <span style="color:var(--text-muted);font-family:var(--font-mono);font-size:11px;">${escapeHtml(t.due_readable || 'No deadline')} • ${escapeHtml(t.recurrence || 'once')}</span>`;
-          c.querySelector('[data-done]').onclick = async () => { await apiFetch(`/api/todos/${encodeURIComponent(t.id)}/complete`, { method: 'POST' }); showToast('Task completed!'); refreshDashboard(); };
+            <span style="color:var(--text-muted);font-family:var(--font-mono);font-size:11px;">${escapeHtml(t.due_readable || 'No deadline')} • ${escapeHtml(t.recurrence || 'once')}${escapeHtml(leadTxt)}${escapeHtml(snoozeTxt)}</span>`;
+          c.querySelector('[data-done]').onclick = () => void completeTaskById(t.id);
+          c.querySelector('[data-snooze]').onclick = () => void snoozeTask(t.id, 15);
           c.querySelector('[data-del]').onclick = async () => { await apiFetch(`/api/todos/${encodeURIComponent(t.id)}`, { method: 'DELETE' }); showToast('Task removed'); refreshDashboard(); };
           body.appendChild(c);
         });
@@ -5035,7 +5866,7 @@
       }
       mList.appendChild(latCard);
 
-      // FIX 14: Voice Consistency & Audio Diagnostics Card
+      // Voice Consistency & Audio Diagnostics Card (highlights any non-Gemini or mismatched-voice sentence in RED)
       const vdSrv = latestDash.voice_diagnostics || {};
       const voiceCard = document.createElement('div');
       voiceCard.className = 'card';
@@ -5051,7 +5882,9 @@
       vHdr.append(vTitle, vTestBtn);
       voiceCard.appendChild(vHdr);
 
-      const curVoiceName = vdSrv.configuredVoice || voiceDiagnostics.configuredVoice || 'Charon';
+      const curVoiceName = voiceConfig.perLanguageVoiceEnabled
+        ? `${voiceConfig.englishVoiceName}/${voiceConfig.urduVoiceName}`
+        : (vdSrv.configuredVoice || voiceConfig.voiceName || 'Charon');
       const activeSrc = voiceDiagnostics.lastSource !== 'none' ? voiceDiagnostics.lastSource : (vdSrv.lastSource || 'none');
       const acState = audioCtx ? audioCtx.state : 'uninitialized';
       const lastTtsMs = voiceDiagnostics.lastLatencyMs || vdSrv.lastLatencyMs || 0;
@@ -5059,30 +5892,34 @@
       vStatGrid.className = 'stat-grid';
       vStatGrid.style.marginTop = '6px';
       vStatGrid.innerHTML = `
-        <div class="stat-box"><div class="num" style="font-size:13px;color:var(--accent-cyan);">${escapeHtml(curVoiceName)}</div><div class="lbl">Voice</div></div>
-        <div class="stat-box"><div class="num" style="font-size:13px;color:${activeSrc === 'browser' ? 'var(--accent-gold)' : 'var(--accent-green)'};">${escapeHtml(String(activeSrc).toUpperCase())}</div><div class="lbl">Source</div></div>
+        <div class="stat-box"><div class="num" style="font-size:13px;color:var(--accent-cyan);">${escapeHtml(curVoiceName)}</div><div class="lbl">${voiceConfig.perLanguageVoiceEnabled ? 'EN/UR Voices' : 'Single Voice'}</div></div>
+        <div class="stat-box"><div class="num" style="font-size:13px;color:${activeSrc === 'browser' ? '#f87171' : activeSrc === 'gemini' ? 'var(--accent-green)' : 'var(--accent-gold)'};">${escapeHtml(String(activeSrc).toUpperCase())}</div><div class="lbl">Provider</div></div>
         <div class="stat-box"><div class="num" style="font-size:13px;color:${acState === 'running' ? 'var(--accent-green)' : '#f87171'};">${escapeHtml(acState)}</div><div class="lbl">AudioContext</div></div>
-        <div class="stat-box"><div class="num" style="font-size:13px;">${Math.round(lastTtsMs)}ms</div><div class="lbl">Last TTS${voiceDiagnostics.lastCached || vdSrv.lastCached ? ' (cached)' : ''}</div></div>`;
+        <div class="stat-box"><div class="num" style="font-size:13px;color:${voiceDiagnostics.anomalyCount > 0 ? '#f87171' : 'var(--accent-cyan)'};">${Math.round(lastTtsMs)}ms</div><div class="lbl">${voiceDiagnostics.anomalyCount > 0 ? `${voiceDiagnostics.anomalyCount} Anomalies` : 'Last TTS'}${voiceDiagnostics.lastCached || vdSrv.lastCached ? ' (cached)' : ''}</div></div>`;
       voiceCard.appendChild(vStatGrid);
 
       const vMeta = document.createElement('div');
       vMeta.style.cssText = 'font-family:var(--font-mono);font-size:10px;color:var(--text-muted);margin-top:6px;line-height:1.5;white-space:pre-line;';
       vMeta.textContent =
-        `Voice Used: ${voiceDiagnostics.lastVoiceUsed || vdSrv.lastVoiceUsed || curVoiceName} (${voiceDiagnostics.lastLang})\n` +
-        `Audio Unlocked: ${audioUnlocked ? 'YES' : 'NO (Locked)'} • Greeting: ${voiceDiagnostics.greetingStatus}\n` +
-        `Backup Voice Chip: ${voiceDiagnostics.backupActive ? 'ACTIVE' : 'Inactive'} • Retries: ${vdSrv.lastRetries || 0}\n` +
+        `Model: ${voiceConfig.model} • Last Spoken: ${voiceDiagnostics.lastVoiceUsed || vdSrv.lastVoiceUsed || curVoiceName} [${voiceDiagnostics.lastLang}]\n` +
+        `Audio Unlocked: ${audioUnlocked ? 'YES' : 'NO (Tap overlay required)'} • Greeting: ${voiceDiagnostics.greetingStatus}\n` +
+        `Per-Lang Voice: ${voiceConfig.perLanguageVoiceEnabled ? `ON (EN:${voiceConfig.englishVoiceName}, UR:${voiceConfig.urduVoiceName})` : 'OFF (1 voice everywhere)'}\n` +
+        `Backup Browser Fallback: ${backupVoiceEnabled ? 'ON (User Enabled)' : 'OFF (Strict Gemini only)'} • Retries: ${vdSrv.lastRetries || 0}\n` +
         `Build: ${latestDash.build_version || voiceDiagnostics.buildVersion} • SW: ${swControllerStatus}`;
       voiceCard.appendChild(vMeta);
 
       if (voiceDiagnostics.events.length) {
         const veTitle = document.createElement('div');
         veTitle.style.cssText = 'font-size:10.5px;color:var(--accent-cyan);margin-top:8px;font-weight:700;letter-spacing:0.04em;';
-        veTitle.textContent = 'RECENT VOICE EVENTS';
+        veTitle.textContent = 'PER-SENTENCE VOICE LOG';
         const veBox = document.createElement('div');
-        veBox.style.cssText = 'max-height:110px;overflow-y:auto;margin-top:4px;padding:6px;border-radius:7px;background:rgba(2,6,23,0.65);border:1px solid rgba(56,189,248,0.14);font-family:var(--font-mono);font-size:10px;line-height:1.5;';
+        veBox.style.cssText = 'max-height:140px;overflow-y:auto;margin-top:4px;padding:6px;border-radius:7px;background:rgba(2,6,23,0.65);border:1px solid rgba(56,189,248,0.14);font-family:var(--font-mono);font-size:10px;line-height:1.5;display:flex;flex-direction:column;gap:3px;';
         voiceDiagnostics.events.forEach(ev => {
           const line = document.createElement('div');
-          line.innerHTML = `<span style="color:var(--text-muted);">[${escapeHtml(ev.time)}]</span> <b>${escapeHtml(ev.source)}</b> • ${escapeHtml(ev.voice)} (${escapeHtml(ev.lang)}) • ${Math.round(ev.latencyMs)}ms${ev.cached ? ' (cached)' : ''}`;
+          if (ev.anomaly) {
+            line.style.cssText = 'color:#f87171;background:rgba(239,68,68,0.14);border-left:2px solid #ef4444;padding:2px 5px;border-radius:3px;';
+          }
+          line.innerHTML = `<span style="color:${ev.anomaly ? '#fca5a5' : 'var(--text-muted)'};">[${escapeHtml(ev.time)}]</span> <b>${escapeHtml(ev.source)}</b> • ${escapeHtml(ev.voice)} • lang:${escapeHtml(ev.lang)} • AC:${escapeHtml(ev.acState || acState)} • ${Math.round(ev.latencyMs)}ms${ev.cached ? ' (cached)' : ''}${ev.note ? ` — ${escapeHtml(ev.note)}` : ''}`;
           veBox.appendChild(line);
         });
         voiceCard.append(veTitle, veBox);
@@ -5397,6 +6234,7 @@
         b.textContent = pCount; b.style.display = pCount > 0 ? 'inline-block' : 'none';
       });
       if (latestDash.key_status) updateActiveKeyBadge(latestDash.key_status);
+      if (latestDash.voice_config) applyVoiceConfigClient(latestDash.voice_config);
       if (latestDash.desktop_agent) updatePcAgentBadge(Boolean(latestDash.desktop_agent.connected), latestDash.desktop_agent.agent || null);
       if (latestDash.user_mood) setMood(latestDash.user_mood);
       if (latestDash.location_context) applyResolvedContext(latestDash.location_context, latestDash.time_debug || null);
@@ -5653,19 +6491,73 @@
     showAuthScreen({ error: '' });
   }
 
+  function b64urlToBuf(b64url) {
+    const pad = '='.repeat((4 - (String(b64url || '').length % 4)) % 4);
+    const b64 = (String(b64url || '') + pad).replace(/-/g, '+').replace(/_/g, '/');
+    const raw = window.atob(b64);
+    const bytes = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+    return bytes.buffer;
+  }
+
+  function bufToB64url(buf) {
+    if (!buf) return '';
+    const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+    let bin = '';
+    for (let i = 0; i < bytes.byteLength; i++) bin += String.fromCharCode(bytes[i]);
+    return window.btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+  }
+
+  function serializeRegistrationCredential(cred) {
+    const resp = cred.response;
+    return {
+      id: cred.id,
+      rawId: bufToB64url(cred.rawId),
+      type: cred.type,
+      authenticatorAttachment: cred.authenticatorAttachment || undefined,
+      clientExtensionResults: typeof cred.getClientExtensionResults === 'function' ? cred.getClientExtensionResults() : {},
+      response: {
+        clientDataJSON: bufToB64url(resp.clientDataJSON),
+        attestationObject: bufToB64url(resp.attestationObject),
+        transports: typeof resp.getTransports === 'function' ? resp.getTransports() : ['internal'],
+      },
+    };
+  }
+
+  function serializeAuthenticationCredential(cred) {
+    const resp = cred.response;
+    return {
+      id: cred.id,
+      rawId: bufToB64url(cred.rawId),
+      type: cred.type,
+      authenticatorAttachment: cred.authenticatorAttachment || undefined,
+      clientExtensionResults: typeof cred.getClientExtensionResults === 'function' ? cred.getClientExtensionResults() : {},
+      response: {
+        clientDataJSON: bufToB64url(resp.clientDataJSON),
+        authenticatorData: bufToB64url(resp.authenticatorData),
+        signature: bufToB64url(resp.signature),
+        userHandle: resp.userHandle ? bufToB64url(resp.userHandle) : undefined,
+      },
+    };
+  }
+
   async function onAuthSucceeded(data) {
     authToken = data.token || '';
     authRole = data.role || 'owner';
     authTrustLevel = data.trust_level || 'owner';
+    if (data.device_id) {
+      authDeviceId = String(data.device_id);
+      try { localStorage.setItem('jarvis_companion_device_id', authDeviceId); } catch {}
+    }
     authSetupRequired = false;
     authPanicLocked = false;
     authGuestMode = false;
+    authPairMode = false;
     isAuthed = true;
     authOverlay.style.display = 'none';
     updateAuthRoleUi();
     scheduleAuthRefresh(data.expires_in || 900);
-    await ensureAudioUnlocked(true);
-    playHudSfx('boot');
+    updateVoiceStatusLabel();
     void prewarmGreetingBeforeReady(false);
     initWebSocket();
     refreshDashboard();
@@ -5673,8 +6565,72 @@
       requestBrowserLocation(false);
       void syncHudTelemetry();
       void fetchHudWeather(activeHudCity);
+      void syncPushStatusUi();
+      const deepTab = new URLSearchParams(window.location.search).get('tab');
+      if (deepTab && TAB_ORDER.includes(deepTab)) switchTab(deepTab);
     }
     if (wakeEnabled) startRecognition();
+  }
+
+  async function loginWithPasskey() {
+    const errEl = document.getElementById('auth-error');
+    const btn = document.getElementById('passkey-login-btn');
+    if (typeof window.PublicKeyCredential === 'undefined' || !navigator.credentials?.get) {
+      if (errEl) errEl.textContent = 'WebAuthn biometric passkeys are unavailable in this browser.';
+      return;
+    }
+    if (btn) btn.disabled = true;
+    if (errEl) errEl.textContent = '';
+    try {
+      const beginRes = await fetch('/api/auth/passkey/begin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'JarvisHUD' },
+        credentials: 'same-origin',
+        body: JSON.stringify({}),
+      });
+      const beginData = await beginRes.json().catch(() => ({}));
+      if (!beginRes.ok || !beginData?.options) {
+        if (beginRes.status === 423) showAuthScreen({ panicLocked: true, error: beginData.detail || 'Panic lock active.' });
+        else if (errEl) errEl.textContent = beginData.detail || 'No biometric passkey registered yet.';
+        return;
+      }
+      const opts = beginData.options;
+      const publicKey = {
+        ...opts,
+        challenge: b64urlToBuf(opts.challenge),
+        allowCredentials: (opts.allowCredentials || []).map(c => ({ ...c, id: b64urlToBuf(c.id) })),
+      };
+      const cred = await navigator.credentials.get({ publicKey });
+      if (!cred) {
+        if (errEl) errEl.textContent = 'Biometric prompt cancelled.';
+        return;
+      }
+      const verifyRes = await fetch('/api/auth/passkey/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'JarvisHUD' },
+        credentials: 'same-origin',
+        body: JSON.stringify({
+          challengeId: beginData.challengeId,
+          response: serializeAuthenticationCredential(cred),
+        }),
+      });
+      const verifyData = await verifyRes.json().catch(() => ({}));
+      if (!verifyRes.ok) {
+        if (verifyRes.status === 423) showAuthScreen({ panicLocked: true, error: verifyData.detail || 'Panic lock active.' });
+        else if (errEl) errEl.textContent = verifyData.detail || 'Biometric unlock failed.';
+        return;
+      }
+      await onAuthSucceeded(verifyData);
+      showToast(`🔐 Unlocked with ${verifyData.label || 'Biometrics'}`);
+    } catch (err) {
+      if (err?.name === 'AbortError' || err?.name === 'NotAllowedError') {
+        if (errEl) errEl.textContent = 'Biometric unlock cancelled.';
+      } else {
+        if (errEl) errEl.textContent = 'Biometric passkey unlock unavailable on this origin.';
+      }
+    } finally {
+      if (btn) btn.disabled = false;
+    }
   }
 
   async function submitPin() {
@@ -5683,6 +6639,8 @@
     const confirmPin = document.getElementById('setup-pin-confirm')?.value.trim() || '';
     const totpCode = document.getElementById('totp-input')?.value.trim() || '';
     const guestCode = document.getElementById('guest-code-input')?.value.trim() || '';
+    const pairCode = document.getElementById('pair-code-input')?.value.trim() || '';
+    const pairLabel = document.getElementById('pair-device-label')?.value.trim() || '';
 
     try {
       if (authSetupRequired) {
@@ -5698,6 +6656,32 @@
         if (!r.ok) { errEl.textContent = d.detail || 'Could not configure passphrase.'; return; }
         errEl.textContent = '';
         await onAuthSucceeded(d);
+        return;
+      }
+
+      if (authPairMode && !authPanicLocked) {
+        if (!pairCode) { errEl.textContent = 'Enter your JRV-... pairing code.'; return; }
+        const r = await fetch('/api/companion/pair/claim', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'JarvisHUD' },
+          credentials: 'same-origin',
+          body: JSON.stringify({
+            pair_code: pairCode,
+            label: pairLabel || undefined,
+            platform: detectCompanionPlatform(),
+            device_id: getOrCreateCompanionDeviceId(),
+          }),
+        });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) {
+          if (r.status === 423) showAuthScreen({ panicLocked: true, error: d.detail || 'Panic lock active.' });
+          else errEl.textContent = d.detail || 'Invalid or expired pairing code.';
+          return;
+        }
+        errEl.textContent = '';
+        pendingPairCodeFromUrl = '';
+        await onAuthSucceeded(d);
+        showToast('📱 Companion device paired & unlocked!');
         return;
       }
 
@@ -5747,12 +6731,29 @@
       authSetupRequired = Boolean(d.setup_required);
       authTotpEnabled = Boolean(d.totp_enabled);
       authPanicLocked = Boolean(d.panic_locked);
+      authPasskeyEnabled = Boolean(d.passkey_enabled);
 
       if (authSetupRequired || authPanicLocked) {
         showAuthScreen({
           setupRequired: authSetupRequired,
           totpEnabled: authTotpEnabled,
           panicLocked: authPanicLocked,
+          passkeyEnabled: authPasskeyEnabled,
+        });
+        return;
+      }
+
+      if (pendingPairCodeFromUrl) {
+        authPairMode = true;
+        authGuestMode = false;
+        const pIn = document.getElementById('pair-code-input');
+        if (pIn) pIn.value = pendingPairCodeFromUrl;
+        showAuthScreen({
+          setupRequired: false,
+          totpEnabled: authTotpEnabled,
+          panicLocked: false,
+          passkeyEnabled: authPasskeyEnabled,
+          error: '',
         });
         return;
       }
@@ -5768,10 +6769,18 @@
           requestBrowserLocation(false);
           void syncHudTelemetry();
           void fetchHudWeather(activeHudCity);
+          void syncPushStatusUi();
+          const deepTab = new URLSearchParams(window.location.search).get('tab');
+          if (deepTab && TAB_ORDER.includes(deepTab)) switchTab(deepTab);
         }
         if (wakeEnabled) startRecognition();
       } else {
-        showAuthScreen({ setupRequired: false, totpEnabled: authTotpEnabled, panicLocked: authPanicLocked });
+        showAuthScreen({
+          setupRequired: false,
+          totpEnabled: authTotpEnabled,
+          panicLocked: authPanicLocked,
+          passkeyEnabled: authPasskeyEnabled,
+        });
       }
     } catch {
       showAuthScreen({ error: 'Unable to verify session status.' });
@@ -5782,9 +6791,12 @@
     ensureAudioUnlocked(true).then(() => {
       if (ws?.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({ type: 'test_audio' }));
-        showToast('Testing voice output...');
+        showToast('Testing Gemini voice output...');
+      } else if (backupVoiceEnabled) {
+        speakBrowserFallback('Audio test from backup browser voice, Sir.', false, true);
       } else {
-        speakBrowserFallback('Audio test from browser speech engine, Sir.', false, true);
+        setVoiceStatusChip('loading', '⏳ Voice loading');
+        showToast('Connecting to Gemini voice server...', 'warn');
       }
     });
   }
@@ -5876,25 +6888,110 @@
     };
   });
   document.getElementById('chat-output-reset-btn')?.addEventListener('click', () => setOutputMode('voice_text', true));
-  if (voiceSelectEl) {
-    voiceSelectEl.value = voiceDiagnostics.configuredVoice || 'Charon';
-    voiceSelectEl.onchange = async () => {
-      const nextVoice = voiceSelectEl.value || 'Charon';
-      voiceDiagnostics.configuredVoice = nextVoice;
-      localStorage.setItem('jarvis_voice_name', nextVoice);
-      clientGreetingCache.clear();
-      try {
-        await apiFetch('/api/voice/config', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ voiceName: nextVoice }),
+  applyVoiceConfigClient(voiceConfig);
+
+  async function saveVoiceConfigPatch(patch, toastMsg = '') {
+    applyVoiceConfigClient(patch);
+    clientGreetingCache.clear();
+    try {
+      await apiFetch('/api/voice/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      });
+    } catch {}
+    if (ws?.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'set_voice_config', ...patch }));
+    }
+    void prewarmGreetingBeforeReady(true);
+    if (toastMsg) showToast(toastMsg);
+  }
+
+  async function previewGeminiVoice(voiceName, language = 'en', btnEl = null) {
+    await ensureAudioUnlocked(true);
+    if (btnEl) { btnEl.disabled = true; }
+    try {
+      const r = await apiFetch('/api/voice/preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ voiceName, language }),
+      });
+      const d = await r.json();
+      if (r.ok && d.audio_base64) {
+        playAudioBase64(d.audio_base64, d.text || `Previewing ${voiceName}`, true, d.audio_mime || 'audio/wav', true, {
+          source: 'gemini',
+          voiceName: d.voice_name || voiceName,
+          expectedVoice: voiceName,
+          language: d.detected_language || language,
+          latencyMs: d.tts_latency_ms || 0,
+          note: 'Voice preview',
         });
-      } catch {}
-      if (ws?.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ type: 'set_voice_name', voiceName: nextVoice }));
+      } else {
+        setVoiceStatusChip('loading', '⏳ Voice loading');
+        showToast(`Gemini preview unavailable for ${voiceName}`, 'warn');
       }
-      void prewarmGreetingBeforeReady(true);
-      showToast(`Jarvis voice: ${nextVoice}`);
+    } catch {
+      setVoiceStatusChip('loading', '⏳ Voice loading');
+      showToast('Voice preview failed', 'warn');
+    } finally {
+      if (btnEl) { btnEl.disabled = false; }
+    }
+  }
+
+  if (voiceSelectEl) {
+    voiceSelectEl.onchange = () => {
+      const nextVoice = voiceSelectEl.value || 'Charon';
+      void saveVoiceConfigPatch({ voiceName: nextVoice }, `Jarvis voice: ${nextVoice}`);
+    };
+  }
+  if (voicePreviewBtn) {
+    voicePreviewBtn.onclick = () => {
+      const v = voiceSelectEl?.value || voiceConfig.voiceName || 'Charon';
+      const lp = langMode.value === 'ur' || langMode.value === 'roman' ? 'ur' : 'en';
+      void previewGeminiVoice(v, lp, voicePreviewBtn);
+    };
+  }
+  if (perLangVoiceToggle) {
+    perLangVoiceToggle.onchange = () => {
+      const enabled = Boolean(perLangVoiceToggle.checked);
+      void saveVoiceConfigPatch(
+        {
+          perLanguageVoiceEnabled: enabled,
+          englishVoiceName: voiceEnSelectEl?.value || voiceConfig.voiceName,
+          urduVoiceName: voiceUrSelectEl?.value || voiceConfig.voiceName,
+        },
+        enabled ? 'Per-language Gemini voice enabled' : 'Single Gemini voice enabled everywhere'
+      );
+    };
+  }
+  if (voiceEnSelectEl) {
+    voiceEnSelectEl.onchange = () => {
+      const nextEn = voiceEnSelectEl.value || 'Charon';
+      void saveVoiceConfigPatch({ englishVoiceName: nextEn }, `English voice: ${nextEn}`);
+    };
+  }
+  if (voiceUrSelectEl) {
+    voiceUrSelectEl.onchange = () => {
+      const nextUr = voiceUrSelectEl.value || 'Charon';
+      void saveVoiceConfigPatch({ urduVoiceName: nextUr }, `Urdu/Roman voice: ${nextUr}`);
+    };
+  }
+  if (voiceEnPreviewBtn) {
+    voiceEnPreviewBtn.onclick = () => void previewGeminiVoice(voiceEnSelectEl?.value || voiceConfig.englishVoiceName || 'Charon', 'en', voiceEnPreviewBtn);
+  }
+  if (voiceUrPreviewBtn) {
+    voiceUrPreviewBtn.onclick = () => void previewGeminiVoice(voiceUrSelectEl?.value || voiceConfig.urduVoiceName || 'Charon', 'ur', voiceUrPreviewBtn);
+  }
+  if (backupVoiceToggle) {
+    backupVoiceToggle.checked = backupVoiceEnabled;
+    backupVoiceToggle.onchange = () => {
+      backupVoiceEnabled = Boolean(backupVoiceToggle.checked);
+      localStorage.setItem('jarvis_backup_voice_enabled', backupVoiceEnabled ? 'true' : 'false');
+      if (!backupVoiceEnabled) {
+        if ('speechSynthesis' in window) { try { window.speechSynthesis.cancel(); } catch {} }
+        setVoiceStatusChip('off');
+      }
+      showToast(backupVoiceEnabled ? 'Backup browser voice enabled' : 'Strict Gemini-only voice active');
     };
   }
   if (backupVoiceChip) {
@@ -5912,22 +7009,32 @@
   document.getElementById('setup-pin-confirm')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') submitPin(); });
   document.getElementById('totp-input')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') submitPin(); });
   document.getElementById('guest-code-input')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') submitPin(); });
+  document.getElementById('pair-code-input')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') submitPin(); });
+  document.getElementById('pair-device-label')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') submitPin(); });
+  document.getElementById('passkey-login-btn')?.addEventListener('click', () => void loginWithPasskey());
+  document.getElementById('pair-mode-btn')?.addEventListener('click', () => {
+    authPairMode = !authPairMode;
+    authGuestMode = false;
+    renderAuthOverlayState('');
+  });
   document.getElementById('guest-mode-btn')?.addEventListener('click', () => {
     authGuestMode = !authGuestMode;
+    authPairMode = false;
     renderAuthOverlayState('');
   });
   document.getElementById('btn-panic-lock')?.addEventListener('click', () => void triggerPanicLock());
   document.getElementById('mob-panic-lock')?.addEventListener('click', () => { morePopover.classList.remove('open'); void triggerPanicLock(); });
   document.getElementById('btn-logout-session')?.addEventListener('click', () => { morePopover.classList.remove('open'); void logoutSession(); });
 
-  const handleAudioUnlockGesture = async () => {
-    await ensureAudioUnlocked(true);
+  const handleAudioUnlockGesture = () => {
+    playHudSfx('boot');
+    void ensureAudioUnlocked(true);
   };
   audioPrompt.onclick = handleAudioUnlockGesture;
   audioPrompt.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
-      void handleAudioUnlockGesture();
+      handleAudioUnlockGesture();
     }
   });
 
@@ -6039,14 +7146,43 @@
   if (thinkingStopBtn) thinkingStopBtn.onclick = () => stopAllExecution('manual');
   document.getElementById('volume-slider').oninput = (e) => { masterVolume = parseFloat(e.target.value); syncVolumeSliders(); };
 
+  document.getElementById('push-toggle-btn')?.addEventListener('click', async () => {
+    const sub = await getCurrentPushSubscription();
+    if (sub) await unsubscribeFromWebPush();
+    else await subscribeToWebPush(false);
+  });
+  document.getElementById('push-test-btn')?.addEventListener('click', () => void testPushNotification());
+  document.getElementById('push-prefs-toggle-btn')?.addEventListener('click', () => {
+    document.getElementById('push-prefs-panel')?.classList.toggle('open');
+  });
+  document.getElementById('save-push-prefs-btn')?.addEventListener('click', () => void savePushPreferences());
+
   document.getElementById('add-task-btn').onclick = async () => {
     const task = document.getElementById('new-task-text').value.trim(); if (!task) return;
-    await apiFetch('/api/todos', {
+    const whenText = document.getElementById('new-task-when')?.value.trim() || '';
+    const dueTimeRaw = whenText || document.getElementById('new-task-time').value || null;
+    const leadRaw = document.getElementById('new-task-lead')?.value || 'default';
+    const priority = document.getElementById('new-task-priority')?.value || 'normal';
+    const body = {
+      task,
+      due_time: dueTimeRaw,
+      recurrence: document.getElementById('new-task-rec').value,
+      priority,
+    };
+    if (leadRaw !== 'default') body.remind_before_mins = Number(leadRaw);
+    const r = await apiFetch('/api/todos', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ task, due_time: document.getElementById('new-task-time').value || null, recurrence: document.getElementById('new-task-rec').value })
+      body: JSON.stringify(body),
     });
-    document.getElementById('new-task-text').value = ''; document.getElementById('new-task-time').value = '';
-    showToast('Task scheduled'); refreshDashboard();
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      showToast(d.detail || 'Could not schedule task', 'error');
+      return;
+    }
+    document.getElementById('new-task-text').value = '';
+    document.getElementById('new-task-time').value = '';
+    if (document.getElementById('new-task-when')) document.getElementById('new-task-when').value = '';
+    showToast(d.message || 'Task scheduled'); refreshDashboard();
   };
 
   function resetContactForm() {
@@ -6350,10 +7486,24 @@
       } else {
         recordLiveTranscript('jarvis', d.reply);
       }
-      if (d.audio_base64 && shouldSpeakOutput()) playAudioBase64(d.audio_base64, d.reply, true, d.audio_mime || 'audio/mpeg');
-      else {
+      if (d.audio_base64 && shouldSpeakOutput()) {
+        playAudioBase64(d.audio_base64, d.reply, true, d.audio_mime || 'audio/wav', false, {
+          source: d.tts_source || 'gemini',
+          voiceName: d.voice_name,
+          expectedVoice: d.voice_name,
+          language: d.detected_language || selectedLang,
+          latencyMs: d.tts_latency_ms || 0,
+        });
+      } else {
         setState('idle');
-        if (shouldSpeakOutput()) speakBrowserFallback(d.reply);
+        if (shouldSpeakOutput()) {
+          speakBrowserFallback(d.reply, false, false, {
+            expectedVoice: d.voice_name,
+            language: d.detected_language || selectedLang,
+            latencyMs: d.tts_latency_ms || 0,
+            wasTtsFailure: Boolean(d.tts_failed),
+          });
+        }
       }
     } catch {
       resBox.textContent = 'Vision analysis request failed.';
@@ -6872,7 +8022,23 @@
       if (d.message) {
         if (shouldShowAssistantText()) addChatBubble('jarvis', `☀️ ${d.message}`, null, null, null, null, null, 'Give me my proactive briefing');
         else recordLiveTranscript('jarvis', `☀️ ${d.message}`);
-        if (d.audio_base64 && shouldSpeakOutput()) playAudioBase64(d.audio_base64, d.message, true, d.audio_mime || 'audio/mpeg');
+        if (shouldSpeakOutput()) {
+          if (d.audio_base64) {
+            playAudioBase64(d.audio_base64, d.message, true, d.audio_mime || 'audio/wav', false, {
+              source: d.tts_source || 'gemini',
+              voiceName: d.voice_name,
+              expectedVoice: d.voice_name,
+              language: d.detected_language || 'en',
+              latencyMs: d.tts_latency_ms || 0,
+            });
+          } else if (d.tts_failed) {
+            speakBrowserFallback(d.message, false, false, {
+              expectedVoice: d.voice_name,
+              language: d.detected_language || 'en',
+              wasTtsFailure: true,
+            });
+          }
+        }
       }
     } catch {
       showToast('Failed to generate briefing');
@@ -6924,7 +8090,23 @@
       if (d.message) {
         if (shouldShowAssistantText()) addChatBubble('jarvis', `🤖 ${d.message}`);
         else recordLiveTranscript('jarvis', `🤖 ${d.message}`);
-        if (d.audio_base64 && shouldSpeakOutput()) playAudioBase64(d.audio_base64, d.message, true, d.audio_mime || 'audio/mpeg');
+        if (shouldSpeakOutput()) {
+          if (d.audio_base64) {
+            playAudioBase64(d.audio_base64, d.message, true, d.audio_mime || 'audio/wav', false, {
+              source: d.tts_source || 'gemini',
+              voiceName: d.voice_name,
+              expectedVoice: d.voice_name,
+              language: d.detected_language || 'en',
+              latencyMs: d.tts_latency_ms || 0,
+            });
+          } else if (d.tts_failed) {
+            speakBrowserFallback(d.message, false, false, {
+              expectedVoice: d.voice_name,
+              language: d.detected_language || 'en',
+              wasTtsFailure: true,
+            });
+          }
+        }
       }
       void refreshProactiveInsights();
     } catch {
@@ -6947,6 +8129,7 @@
       else if (cmd === 'whatsapp') openPlatformClient('whatsapp');
       else if (cmd === 'briefing') { switchTab('chat'); sendUserMessage('Give me my morning briefing'); }
       else if (cmd === 'auto_skill') triggerAutoLearnSkill();
+      else if (cmd === 'companion') openCompanionModal();
       else if (cmd === 'office') {
         activeMindSubtab = 'journal';
         document.querySelectorAll('.subtab-btn[data-mind]').forEach(b => b.classList.toggle('active', b.dataset.mind === 'journal'));
@@ -7145,11 +8328,408 @@
     }
   });
 
-  ['pointerdown', 'keydown'].forEach(ev => window.addEventListener(ev, async () => {
-    if (!audioUnlocked || !audioCtx || audioCtx.state !== 'running') {
-      await ensureAudioUnlocked(true);
+
+  // PWA Install, Offline Indicator & Secure Mobile Companion Hub
+  const offlineBanner = document.getElementById('offline-banner');
+  const companionModal = document.getElementById('companion-modal');
+
+  function updateOfflineBanner() {
+    if (!offlineBanner) return;
+    offlineBanner.style.display = navigator.onLine === false ? 'block' : 'none';
+  }
+  window.addEventListener('online', () => { updateOfflineBanner(); if (isAuthed) refreshDashboard(); });
+  window.addEventListener('offline', updateOfflineBanner);
+  updateOfflineBanner();
+
+  function syncPwaInstallUi() {
+    const standalone = isPwaStandalone();
+    const isIos = /iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+    const popInstallBtn = document.getElementById('btn-install-pwa');
+    const compInstallBtn = document.getElementById('comp-install-btn');
+    const iosHint = document.getElementById('comp-ios-hint');
+    const canInstall = !standalone && Boolean(deferredInstallPrompt);
+    if (popInstallBtn) popInstallBtn.style.display = canInstall ? 'inline-flex' : 'none';
+    if (compInstallBtn) compInstallBtn.style.display = canInstall ? 'inline-flex' : 'none';
+    if (iosHint) iosHint.style.display = (!standalone && isIos && !canInstall) ? 'block' : 'none';
+  }
+
+  async function triggerPwaInstall() {
+    if (!deferredInstallPrompt) {
+      if (/iPhone|iPad|iPod/i.test(navigator.userAgent || '') && !isPwaStandalone()) {
+        showToast('On iPhone/iPad Safari, tap Share → Add to Home Screen');
+      } else {
+        showToast('Install prompt not ready or app already installed.');
+      }
+      return;
     }
-  }, { passive: true }));
+    try {
+      await deferredInstallPrompt.prompt();
+      const choice = await deferredInstallPrompt.userChoice;
+      if (choice?.outcome === 'accepted') {
+        deferredInstallPrompt = null;
+        showToast('📲 Installing J.A.R.V.I.S Mobile Companion...');
+      }
+    } catch {}
+    syncPwaInstallUi();
+  }
+
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    deferredInstallPrompt = e;
+    syncPwaInstallUi();
+  });
+  window.addEventListener('appinstalled', () => {
+    deferredInstallPrompt = null;
+    syncPwaInstallUi();
+    showToast('📲 J.A.R.V.I.S Companion installed!');
+  });
+  syncPwaInstallUi();
+
+  function renderCompanionModalState(data) {
+    companionStateCache = data;
+    const statusEl = document.getElementById('comp-current-status');
+    const devList = document.getElementById('comp-devices-list');
+    const pkList = document.getElementById('comp-passkeys-list');
+    const lockPcBtn = document.getElementById('comp-lock-pc-btn');
+    const curDevId = data.current_device_id || getOrCreateCompanionDeviceId();
+    const standalone = isPwaStandalone();
+
+    if (statusEl) {
+      statusEl.textContent = `Current Device ID: ${curDevId} • Platform: ${detectCompanionPlatform().toUpperCase()} • Mode: ${standalone ? 'Installed PWA' : 'Mobile/Desktop Browser'} • PC Agent: ${data.pc_connected ? 'CONNECTED' : 'OFFLINE'}`;
+    }
+    if (lockPcBtn) {
+      lockPcBtn.disabled = !data.pc_connected;
+      lockPcBtn.textContent = data.pc_connected ? '🖥️ Disconnect PC Agent' : '🖥️ PC Agent Offline';
+    }
+
+    if (pkList) {
+      pkList.textContent = '';
+      const creds = data.passkeys?.credentials || [];
+      if (!creds.length) {
+        const empty = document.createElement('div');
+        empty.style.cssText = 'font-size:11px;color:var(--text-muted);';
+        empty.textContent = 'No biometric passkeys enrolled yet.';
+        pkList.appendChild(empty);
+      } else {
+        creds.forEach((c) => {
+          const row = document.createElement('div');
+          row.className = 'companion-dev-row';
+          const info = document.createElement('div');
+          const title = document.createElement('strong');
+          title.textContent = `🔐 ${c.label || 'Biometric Passkey'}`;
+          const meta = document.createElement('div');
+          meta.style.cssText = 'font-size:10px;color:var(--text-muted);font-family:var(--font-mono);';
+          meta.textContent = `Device: ${c.deviceId || '--'} • Added ${String(c.createdAt || '').slice(0, 10)}${c.lastUsedAt ? ' • Last used ' + String(c.lastUsedAt).slice(0, 16).replace('T', ' ') : ''}`;
+          info.append(title, meta);
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'small-btn danger';
+          delBtn.textContent = 'Remove';
+          delBtn.onclick = async () => {
+            const res = await apiFetch(`/api/companion/passkeys/${encodeURIComponent(c.id)}`, { method: 'DELETE' });
+            if (res.ok) {
+              showToast('Passkey removed');
+              void refreshCompanionModal();
+            } else {
+              showToast('Could not remove passkey', 'error');
+            }
+          };
+          row.append(info, delBtn);
+          pkList.appendChild(row);
+        });
+      }
+    }
+
+    if (devList) {
+      devList.textContent = '';
+      const devs = data.devices || [];
+      if (!devs.length) {
+        const empty = document.createElement('div');
+        empty.style.cssText = 'font-size:11px;color:var(--text-muted);';
+        empty.textContent = 'No companion devices registered yet. Pair a phone or click Register This Device.';
+        devList.appendChild(empty);
+      } else {
+        devs.forEach((dev) => {
+          const row = document.createElement('div');
+          row.className = 'companion-dev-row';
+          const info = document.createElement('div');
+          info.style.minWidth = '0';
+          const top = document.createElement('div');
+          top.style.cssText = 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;';
+          const nameEl = document.createElement('strong');
+          nameEl.textContent = dev.label || dev.deviceId;
+          top.appendChild(nameEl);
+          if (dev.deviceId === curDevId) {
+            const curB = document.createElement('span');
+            curB.className = 'companion-badge';
+            curB.textContent = 'THIS DEVICE';
+            top.appendChild(curB);
+          }
+          if (dev.biometricEnabled) {
+            const bioB = document.createElement('span');
+            bioB.className = 'companion-badge bio';
+            bioB.textContent = `PASSKEY (${dev.passkeyCount || 1})`;
+            top.appendChild(bioB);
+          }
+          if (dev.revokedAt) {
+            const revB = document.createElement('span');
+            revB.className = 'companion-badge revoked';
+            revB.textContent = 'REVOKED';
+            top.appendChild(revB);
+          }
+          const meta = document.createElement('div');
+          meta.style.cssText = 'font-size:10px;color:var(--text-muted);font-family:var(--font-mono);';
+          meta.textContent = `${String(dev.platform || 'unknown').toUpperCase()} • ${dev.activeSessions || 0} active session(s) • Seen ${String(dev.lastSeenAt || '').slice(0, 16).replace('T', ' ')}`;
+          info.append(top, meta);
+          row.appendChild(info);
+          if (!dev.revokedAt) {
+            const revBtn = document.createElement('button');
+            revBtn.type = 'button';
+            revBtn.className = 'small-btn danger';
+            revBtn.textContent = 'Revoke';
+            revBtn.onclick = async () => {
+              const r = await apiFetch(`/api/companion/devices/${encodeURIComponent(dev.deviceId)}/revoke`, { method: 'POST' });
+              const d = await r.json().catch(() => ({}));
+              if (r.ok) {
+                showToast(`Revoked ${dev.label || dev.deviceId}`);
+                void refreshCompanionModal();
+              } else {
+                showToast(d.detail || 'Could not revoke device', 'error');
+              }
+            };
+            row.appendChild(revBtn);
+          }
+          devList.appendChild(row);
+        });
+      }
+    }
+  }
+
+  async function refreshCompanionModal() {
+    if (authTrustLevel !== 'owner') return;
+    syncPwaInstallUi();
+    try {
+      const r = await apiFetch('/api/companion/devices');
+      if (!r.ok) {
+        const d = await r.json().catch(() => ({}));
+        showToast(d.detail || 'Owner permission required', 'warn');
+        return;
+      }
+      const data = await r.json();
+      authPasskeyEnabled = Boolean(data.passkeys?.enabled);
+      renderCompanionModalState(data);
+    } catch {
+      showToast('Failed to load Mobile Companion status', 'error');
+    }
+  }
+
+  function openCompanionModal() {
+    if (authTrustLevel !== 'owner') {
+      showToast('Owner verification required for Mobile Companion settings.', 'warn');
+      return;
+    }
+    if (!companionModal) return;
+    companionModal.classList.add('open');
+    void refreshCompanionModal();
+  }
+
+  async function generateCompanionPairQr() {
+    const labelHint = document.getElementById('comp-pair-label')?.value.trim() || '';
+    const box = document.getElementById('comp-pair-result');
+    const qrImg = document.getElementById('comp-pair-qr');
+    const codeEl = document.getElementById('comp-pair-code-val');
+    const expEl = document.getElementById('comp-pair-expiry');
+    try {
+      const r = await apiFetch('/api/companion/pair/create', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ label_hint: labelHint || undefined }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || !d.pair_code) {
+        showToast(d.detail || 'Could not generate pairing QR', 'error');
+        return;
+      }
+      if (qrImg && d.qr_data_url) qrImg.src = d.qr_data_url;
+      if (codeEl) codeEl.textContent = d.pair_code;
+      if (box) {
+        box.style.display = 'flex';
+        box.dataset.pairCode = d.pair_code;
+        box.dataset.pairUrl = d.pair_url || '';
+      }
+      clearInterval(companionPairTimer);
+      const tick = () => {
+        const rem = Math.max(0, Math.floor((Number(d.expires_at || 0) - Date.now()) / 1000));
+        if (expEl) {
+          const mm = String(Math.floor(rem / 60)).padStart(2, '0');
+          const ss = String(rem % 60).padStart(2, '0');
+          expEl.textContent = rem > 0 ? `Single-use • Expires in ${mm}:${ss}` : 'Pairing code expired — generate a new one';
+        }
+        if (rem <= 0) clearInterval(companionPairTimer);
+      };
+      tick();
+      companionPairTimer = setInterval(tick, 1000);
+      showToast('📷 Pairing QR generated (valid 3 min)');
+    } catch {
+      showToast('Failed to generate pairing QR', 'error');
+    }
+  }
+
+  async function enrollPasskeyOnDevice() {
+    if (typeof window.PublicKeyCredential === 'undefined' || !navigator.credentials?.create) {
+      showToast('Biometric passkeys are not supported in this browser.', 'warn');
+      return;
+    }
+    const label = document.getElementById('comp-passkey-label')?.value.trim() || `${detectCompanionPlatform().toUpperCase()} Biometrics`;
+    const btn = document.getElementById('comp-passkey-enroll-btn');
+    if (btn) btn.disabled = true;
+    try {
+      const optRes = await apiFetch('/api/companion/passkey/register-options', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          label,
+          device_id: getOrCreateCompanionDeviceId(),
+          platform: detectCompanionPlatform(),
+        }),
+      });
+      const optData = await optRes.json().catch(() => ({}));
+      if (!optRes.ok || !optData?.options) {
+        showToast(optData.detail || 'Could not start biometric enrollment', 'error');
+        return;
+      }
+      const opts = optData.options;
+      const publicKey = {
+        ...opts,
+        challenge: b64urlToBuf(opts.challenge),
+        user: { ...opts.user, id: b64urlToBuf(opts.user.id) },
+        excludeCredentials: (opts.excludeCredentials || []).map(c => ({ ...c, id: b64urlToBuf(c.id) })),
+      };
+      const cred = await navigator.credentials.create({ publicKey });
+      if (!cred) {
+        showToast('Biometric enrollment cancelled', 'warn');
+        return;
+      }
+      const verRes = await apiFetch('/api/companion/passkey/register-verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          challengeId: optData.challengeId,
+          response: serializeRegistrationCredential(cred),
+          platform: detectCompanionPlatform(),
+        }),
+      });
+      const verData = await verRes.json().catch(() => ({}));
+      if (!verRes.ok) {
+        showToast(verData.detail || 'Biometric verification failed', 'error');
+        return;
+      }
+      authPasskeyEnabled = true;
+      showToast(`🔐 Enrolled biometric passkey: ${verData.passkey?.label || label}`);
+      void refreshCompanionModal();
+    } catch (err) {
+      if (err?.name === 'AbortError' || err?.name === 'NotAllowedError') {
+        showToast('Biometric enrollment cancelled', 'warn');
+      } else {
+        showToast('Biometric passkey requires HTTPS (or localhost)', 'warn');
+      }
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async function launchSafeCompanionApp(appKey) {
+    const targets = {
+      whatsapp: { url: IS_MOBILE ? 'https://wa.me/' : 'https://web.whatsapp.com/', native: IS_MOBILE ? 'whatsapp://send' : null },
+      maps: { url: 'https://maps.google.com/', native: IS_MOBILE ? 'geo:0,0?q=' : null },
+      youtube: { url: IS_MOBILE ? 'https://m.youtube.com/' : 'https://www.youtube.com/', native: IS_MOBILE ? 'vnd.youtube://' : null },
+      gmail: { url: 'https://mail.google.com/', native: IS_MOBILE ? 'mailto:' : null },
+    }[appKey];
+    if (!targets) return;
+    try {
+      const r = await apiFetch('/api/companion/safe-launch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: targets.url, native_url: targets.native || undefined }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || !d.safe) {
+        showToast(d.detail || '🛡️ Blocked by Jarvis Financial App Shield', 'error');
+        return;
+      }
+      openExternalOrNative(d.url, d.native_url || null);
+    } catch {
+      showToast('Safe launch check failed', 'error');
+    }
+  }
+
+  document.getElementById('btn-companion-hub')?.addEventListener('click', () => { morePopover.classList.remove('open'); openCompanionModal(); });
+  document.getElementById('btn-install-pwa')?.addEventListener('click', () => { morePopover.classList.remove('open'); void triggerPwaInstall(); });
+  document.getElementById('comp-install-btn')?.addEventListener('click', () => void triggerPwaInstall());
+  document.getElementById('comp-close-btn')?.addEventListener('click', () => companionModal?.classList.remove('open'));
+  companionModal?.addEventListener('click', (e) => { if (e.target === companionModal) companionModal.classList.remove('open'); });
+  document.getElementById('comp-refresh-btn')?.addEventListener('click', () => void refreshCompanionModal());
+  document.getElementById('comp-register-current-btn')?.addEventListener('click', async () => {
+    const label = document.getElementById('comp-current-label')?.value.trim() || undefined;
+    const r = await apiFetch('/api/companion/devices/register-current', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        label,
+        platform: detectCompanionPlatform(),
+        device_id: getOrCreateCompanionDeviceId(),
+      }),
+    });
+    const d = await r.json().catch(() => ({}));
+    if (r.ok && d.token) {
+      authToken = d.token;
+      if (d.device_id) authDeviceId = d.device_id;
+      scheduleAuthRefresh(d.expires_in || 900);
+      showToast('📱 Current device registered');
+      void refreshCompanionModal();
+    } else {
+      showToast(d.detail || 'Could not register device', 'error');
+    }
+  });
+  document.getElementById('comp-pair-create-btn')?.addEventListener('click', () => void generateCompanionPairQr());
+  document.getElementById('comp-copy-code-btn')?.addEventListener('click', async () => {
+    const code = document.getElementById('comp-pair-result')?.dataset.pairCode || '';
+    if (!code) return;
+    try { await navigator.clipboard.writeText(code); showToast('Copied pairing code!'); } catch { showToast('Copy the code shown above'); }
+  });
+  document.getElementById('comp-copy-link-btn')?.addEventListener('click', async () => {
+    const url = document.getElementById('comp-pair-result')?.dataset.pairUrl || '';
+    if (!url) return;
+    try { await navigator.clipboard.writeText(url); showToast('Copied single-use pair link!'); } catch { showToast('Copy failed'); }
+  });
+  document.getElementById('comp-passkey-enroll-btn')?.addEventListener('click', () => void enrollPasskeyOnDevice());
+  document.querySelectorAll('[data-safe-launch]').forEach((btn) => {
+    btn.addEventListener('click', () => void launchSafeCompanionApp(btn.dataset.safeLaunch));
+  });
+  document.getElementById('comp-lock-pc-btn')?.addEventListener('click', async () => {
+    const r = await apiFetch('/api/companion/remote-lock', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ target: 'pc' }),
+    });
+    const d = await r.json().catch(() => ({}));
+    if (r.ok) {
+      updatePcAgentBadge(false, null);
+      showToast(d.pc_disconnected ? '🖥️ PC Desktop Agent disconnected remotely' : '🖥️ PC Agent already offline');
+      void refreshCompanionModal();
+    }
+  });
+  document.getElementById('comp-lock-all-btn')?.addEventListener('click', async () => {
+    await apiFetch('/api/companion/remote-lock', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ target: 'all' }),
+    }).catch(() => {});
+    companionModal?.classList.remove('open');
+    try { ws?.close(); } catch {}
+    try { liveWs?.close(); } catch {}
+    showAuthScreen({ panicLocked: true, error: 'Global Panic Lock activated. All devices & PC locked.' });
+  });
 
   // Service Worker registration with immediate update activation + "Updated, reload" toast
   let swUpdateNotified = false;
@@ -7196,6 +8776,17 @@
         if (hadController || (ev.data.version && ev.data.version !== clientBuildVersion)) {
           notifySwUpdateAvailable(ev.data.version);
         }
+      } else if (ev.data?.type === 'REMINDER_SYNC') {
+        if (ev.data.action === 'done') showToast('✓ Reminder completed from notification');
+        else if (ev.data.action === 'snooze_10') showToast('⏰ Reminder snoozed +10m');
+        else if (ev.data.action === 'snooze_60') showToast('💤 Reminder snoozed +1h');
+        if (isAuthed) refreshDashboard();
+      } else if (ev.data?.type === 'NAVIGATE_TAB') {
+        if (isAuthed && ev.data.tab && TAB_ORDER.includes(ev.data.tab)) {
+          switchTab(ev.data.tab);
+        }
+      } else if (ev.data?.type === 'PUSH_SUBSCRIPTION_CHANGED') {
+        if (isAuthed && authTrustLevel === 'owner') void subscribeToWebPush(true);
       }
     });
   }

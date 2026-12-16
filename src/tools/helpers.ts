@@ -11,7 +11,13 @@ import { musicLibrary } from "../musicLibrary.js";
 import { logger } from "../core/logger.js";
 import { desktopAgentHub } from "../desktopAgentHub.js";
 import { workspaceService } from "../workspaceService.js";
-import { assertSafeAppOrTarget, isPanicLocked, wrapUntrustedData } from "../core/security.js";
+import {
+  assertSafeAppOrTarget,
+  assertSafeMobileDeepLink,
+  isPanicLocked,
+  wrapUntrustedData,
+} from "../core/security.js";
+import { getNotificationPreferences, getReminderFeed, acknowledgeReminderFeed } from "../core/pushService.js";
 
 // ------------------------------------------------------------------ helpers
 export function formatDueReadable(isoStr?: string | null, timeZone: string = getActiveTimezone()): string {
@@ -50,30 +56,90 @@ export function parseDueTime(dueTime?: string | null, timeZone: string = getActi
   }
 
   const now = new Date();
-  const zNow = getZonedParts(timeZone, now);
-  const lower = raw.toLowerCase();
-  let dayOffset = 0;
-  if (lower.startsWith("tomorrow")) {
-    dayOffset = 1;
-    raw = lower.replace(/^tomorrow\s*(at\s*)?/i, "").trim();
-  } else if (lower.startsWith("today")) {
-    raw = lower.replace(/^today\s*(at\s*)?/i, "").trim();
+  const lower = raw.toLowerCase().replace(/\s+/g, " ").trim();
+
+  // Relative durations: "in 15 minutes", "in 2 hours", "after 30 mins", "15 min baad", "2 ghante baad"
+  if (/\badh(?:ay|e)\s+ghant(?:e|a)\b/i.test(lower)) {
+    return formatIsoWithOffset(new Date(now.getTime() + 30 * 60_000), timeZone);
+  }
+  const relEn = lower.match(
+    /^(?:in|after)\s+(\d+(?:\.\d+)?)\s*(sec(?:ond)?s?|min(?:ute)?s?|hrs?|hours?|days?)(?:\s+from\s+now)?$/i
+  );
+  const relUr = lower.match(
+    /^(\d+(?:\.\d+)?)\s*(min(?:ute)?s?|mint|hrs?|hours?|ghant(?:e|a|on)|din)\s*(?:baad|bad|mein|me)$/i
+  );
+  const relMatch = relEn || relUr;
+  if (relMatch) {
+    const qty = parseFloat(relMatch[1]);
+    const unit = relMatch[2].toLowerCase();
+    if (Number.isFinite(qty) && qty > 0) {
+      let ms = qty * 60_000;
+      if (unit.startsWith("sec")) ms = qty * 1000;
+      else if (unit.startsWith("hr") || unit.startsWith("hour") || unit.startsWith("ghant")) ms = qty * 3600_000;
+      else if (unit.startsWith("day") || unit === "din") ms = qty * 24 * 3600_000;
+      return formatIsoWithOffset(new Date(now.getTime() + ms), timeZone);
+    }
   }
 
-  const match = raw.match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i);
+  let dayOffset: number | null = null;
+  let rest = lower;
+
+  if (/^(?:day after tomorrow|parso|parson)\b/.test(rest)) {
+    dayOffset = 2;
+    rest = rest.replace(/^(?:day after tomorrow|parso|parson)\s*(?:at|ko)?\s*/i, "").trim();
+  } else if (/^(?:tomorrow|kal)\b/.test(rest)) {
+    dayOffset = 1;
+    rest = rest.replace(/^(?:tomorrow|kal)\s*(?:at|ko)?\s*/i, "").trim();
+  } else if (/^(?:today|aaj|aj)\b/.test(rest)) {
+    dayOffset = 0;
+    rest = rest.replace(/^(?:today|aaj|aj)\s*(?:at|ko)?\s*/i, "").trim();
+  } else {
+    const weekdays = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+    const wdMatch = rest.match(/^(?:(next|this)\s+)?(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b(?:\s*(?:at|ko)?\s*(.*))?$/i);
+    if (wdMatch) {
+      const qual = (wdMatch[1] || "").toLowerCase();
+      const targetIdx = weekdays.indexOf(wdMatch[2].toLowerCase());
+      const curName = getZonedParts(timeZone, now).weekday.toLowerCase();
+      const curIdx = weekdays.indexOf(curName);
+      if (targetIdx >= 0 && curIdx >= 0) {
+        let diff = (targetIdx - curIdx + 7) % 7;
+        if (qual === "next" && diff === 0) diff = 7;
+        dayOffset = diff;
+        rest = (wdMatch[3] || "").trim();
+      }
+    }
+  }
+
+  // Extract Urdu/Roman-Urdu time-of-day hints before cleaning
+  let todHint: "am" | "pm" | null = null;
+  if (/\b(subah|morning|fajr)\b/i.test(rest)) {
+    todHint = "am";
+    rest = rest.replace(/\b(subah|morning|fajr)\b/gi, "").trim();
+  } else if (/\b(shaam|sham|evening|raat|night|dopahar|afternoon|zuhr|asr|maghrib|isha)\b/i.test(rest)) {
+    todHint = "pm";
+    rest = rest.replace(/\b(shaam|sham|evening|raat|night|dopahar|afternoon|zuhr|asr|maghrib|isha)\b/gi, "").trim();
+  }
+
+  rest = rest.replace(/\b(baje|bajay|o'?clock|at)\b/gi, "").replace(/\s+/g, " ").trim();
+  if (!rest && dayOffset !== null) {
+    rest = "9:00";
+  }
+
+  const match = rest.match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i);
   if (match) {
     let h = parseInt(match[1], 10);
     const m = match[2] ? parseInt(match[2], 10) : 0;
-    const mer = match[3]?.toLowerCase();
+    const mer = (match[3]?.toLowerCase() as "am" | "pm" | undefined) || todHint || undefined;
     if (mer === "pm" && h < 12) h += 12;
     if (mer === "am" && h === 12) h = 0;
     if (h >= 0 && h <= 23 && m >= 0 && m <= 59) {
       const pad = (n: number) => String(n).padStart(2, "0");
-      const baseDate = new Date(now.getTime() + dayOffset * 24 * 3600_000);
+      const effOffset = dayOffset ?? 0;
+      const baseDate = new Date(now.getTime() + effOffset * 24 * 3600_000);
       const zTarget = getZonedParts(timeZone, baseDate);
       const wallStr = `${zTarget.year}-${pad(zTarget.month)}-${pad(zTarget.day)}T${pad(h)}:${pad(m)}:00`;
       let candidate = parseWallTimeInZone(wallStr, timeZone);
-      if (candidate && dayOffset === 0 && candidate <= now) {
+      if (candidate && dayOffset === null && candidate <= now) {
         const nextDay = new Date(baseDate.getTime() + 24 * 3600_000);
         const zNext = getZonedParts(timeZone, nextDay);
         candidate = parseWallTimeInZone(
@@ -170,11 +236,15 @@ export async function morningBriefing(city: string = ""): Promise<Record<string,
 
 // ------------------------------------------------------------------ media / web
 export function playMusic(name: string, isMobile: boolean = false): Record<string, any> {
+  assertSafeAppOrTarget(name, "play_music");
   const key = (name || "").trim().toLowerCase();
   const q = encodeURIComponent(name || "");
-  const searchUrl = isMobile ? `https://m.youtube.com/results?search_query=${q}` : `https://www.youtube.com/results?search_query=${q}`;
-  const url = musicLibrary[key];
-  const nativeUrl = isMobile && !url ? `vnd.youtube://results?search_query=${q}` : undefined;
+  const searchUrl = assertSafeMobileDeepLink(
+    isMobile ? `https://m.youtube.com/results?search_query=${q}` : `https://www.youtube.com/results?search_query=${q}`,
+    "play_music"
+  );
+  const url = musicLibrary[key] ? assertSafeMobileDeepLink(musicLibrary[key], "play_music") : undefined;
+  const nativeUrl = isMobile && !url ? assertSafeMobileDeepLink(`vnd.youtube://results?search_query=${q}`, "play_music_native") : undefined;
   if (!url) {
     return {
       status: "search",
@@ -263,8 +333,10 @@ export function openPlatform(platform: string, query: string = "", isMobile: boo
   };
 
   const table = isMobile ? mobileWebUrls : desktopWebUrls;
-  const targetUrl = table[p] || `https://www.google.com/search?q=${encodeURIComponent(`${platform} ${query}`.trim())}`;
-  const nativeUrl = isMobile ? mobileNativeUrls[p] : undefined;
+  const rawTargetUrl = table[p] || `https://www.google.com/search?q=${encodeURIComponent(`${platform} ${query}`.trim())}`;
+  const targetUrl = assertSafeMobileDeepLink(rawTargetUrl, "open_platform");
+  const rawNativeUrl = isMobile ? mobileNativeUrls[p] : undefined;
+  const nativeUrl = rawNativeUrl ? assertSafeMobileDeepLink(rawNativeUrl, "open_platform_native") : undefined;
 
   return {
     status: "success",
@@ -319,14 +391,16 @@ export function callContact(name: string, via: string = "ask", isMobile: boolean
   const display = contact.display_name;
   const v = (via || "ask").trim().toLowerCase();
   if (v === "sim" || v === "phone" || v === "mobile") {
-    return { status: "ready", open_url: `tel:${phone}`, message: `Dialing ${display} on SIM now, Sir.` };
+    const telUrl = assertSafeMobileDeepLink(`tel:${phone}`, "call_contact_sim");
+    return { status: "ready", open_url: telUrl, message: `Dialing ${display} on SIM now, Sir.` };
   }
   if (v === "whatsapp") {
     const waNum = phone.replace(/[^\d]/g, "");
-    const openUrl = isMobile
-      ? `https://wa.me/${waNum}`
-      : `https://web.whatsapp.com/send?phone=${waNum}`;
-    const nativeUrl = isMobile ? `whatsapp://send?phone=${waNum}` : undefined;
+    const openUrl = assertSafeMobileDeepLink(
+      isMobile ? `https://wa.me/${waNum}` : `https://web.whatsapp.com/send?phone=${waNum}`,
+      "call_contact_wa"
+    );
+    const nativeUrl = isMobile ? assertSafeMobileDeepLink(`whatsapp://send?phone=${waNum}`, "call_contact_wa_native") : undefined;
     return {
       status: "ready",
       open_url: openUrl,
@@ -374,18 +448,38 @@ export function addTodo(
   task: string,
   dueTime: string | null = null,
   recurrence: string = "once",
-  remindBeforeMins: number = 30
+  remindBeforeMins?: number,
+  priority: "normal" | "high" = "normal"
 ): Record<string, any> {
   try {
     const parsedDue = parseDueTime(dueTime);
-    const item = memory.addTodo(task, parsedDue, recurrence, remindBeforeMins);
+    const lead =
+      remindBeforeMins !== undefined && Number.isFinite(Number(remindBeforeMins))
+        ? Math.max(0, Math.min(1440, Math.floor(Number(remindBeforeMins))))
+        : getNotificationPreferences().defaultRemindBeforeMins;
+    const item = memory.addTodo(task, parsedDue, recurrence, lead, priority);
     let msg = `Task added: ${item.task}`;
     if (parsedDue) {
-      msg += ` (${formatDueReadable(parsedDue)}, ${item.recurrence}, reminders set 30 minutes and 5 minutes before)`;
+      const leadNote =
+        lead > 5
+          ? `alerts ${lead} min before, 5 min before, and at due time`
+          : lead > 0
+            ? `alert ${lead} min before and at due time`
+            : "alert at due time";
+      msg += ` (${formatDueReadable(parsedDue)}, ${item.recurrence}, ${leadNote})`;
     } else if (dueTime) {
-      msg += ` (I could not understand the time '${dueTime}', so no reminder was set)`;
+      msg += ` (I could not understand the time '${dueTime}', so no timed reminder was set)`;
     }
-    return { status: "success", todo_id: item.id, task: item.task, due_time: parsedDue, message: msg };
+    return {
+      status: "success",
+      todo_id: item.id,
+      task: item.task,
+      due_time: parsedDue,
+      recurrence: item.recurrence,
+      remind_before_mins: item.remind_before_mins,
+      priority: item.priority,
+      message: msg,
+    };
   } catch (err) {
     memory.logIssue("tool_error", "tasks", String(err));
     return { status: "error", todo_id: null, task, message: "Could not add task" };
@@ -399,7 +493,8 @@ export function getTodo(): Record<string, any> {
       return { status: "empty", count: 0, todos: [], message: "You have 0 pending tasks, Sir." };
     }
     const lines = rows.map(
-      (r, idx) => `${idx + 1}. ${r.task}${r.due_time ? ` (${formatDueReadable(r.due_time)})` : ""}`
+      (r, idx) =>
+        `${idx + 1}. ${r.task}${r.due_time ? ` (${formatDueReadable(r.due_time)})` : ""}${r.snoozed_until ? ` [snoozed until ${formatDueReadable(r.snoozed_until)}]` : ""}`
     );
     return {
       status: "success",
@@ -411,6 +506,108 @@ export function getTodo(): Record<string, any> {
     memory.logIssue("tool_error", "tasks", String(err));
     return { status: "error", count: 0, todos: [], message: "Could not read tasks" };
   }
+}
+
+export function snoozeTodo(args: {
+  todo_id?: number;
+  task_number?: number;
+  task_name?: string;
+  minutes?: number;
+}): Record<string, any> {
+  try {
+    let targetId: number | null = args.todo_id !== undefined && args.todo_id !== null ? Number(args.todo_id) : null;
+    if (targetId === null && args.task_number !== undefined && args.task_number !== null) {
+      const pending = memory.getTodos("pending");
+      const idx = Number(args.task_number) - 1;
+      if (idx >= 0 && idx < pending.length) targetId = pending[idx].id;
+    }
+    if (targetId === null && args.task_name) {
+      const needle = args.task_name.trim().toLowerCase();
+      const hit = memory.getTodos("pending").find((t) => t.task.toLowerCase().includes(needle));
+      if (hit) targetId = hit.id;
+    }
+    if (targetId === null) {
+      return { status: "not_found", message: "I could not find that pending task to snooze, Sir." };
+    }
+    const mins = Math.max(1, Math.min(1440, Math.round(Number(args.minutes) || 15)));
+    const updated = memory.snoozeTodo(targetId, mins);
+    if (!updated) {
+      return { status: "not_found", message: "That task is no longer pending, Sir." };
+    }
+    acknowledgeReminderFeed(undefined, updated.id);
+    const readable = formatDueReadable(updated.snoozed_until);
+    return {
+      status: "success",
+      todo: updated,
+      snoozed_until: updated.snoozed_until,
+      message: `Snoozed '${updated.task}' for ${mins} minutes (until ${readable}), Sir.`,
+    };
+  } catch (err) {
+    memory.logIssue("tool_error", "tasks", String(err));
+    return { status: "error", message: "Could not snooze task" };
+  }
+}
+
+export function updateTodoItem(args: {
+  todo_id?: number;
+  task_number?: number;
+  task_name?: string;
+  new_task?: string;
+  due_time?: string | null;
+  recurrence?: string;
+  remind_before_mins?: number;
+  priority?: "normal" | "high";
+}): Record<string, any> {
+  try {
+    let targetId: number | null = args.todo_id !== undefined && args.todo_id !== null ? Number(args.todo_id) : null;
+    if (targetId === null && args.task_number !== undefined && args.task_number !== null) {
+      const pending = memory.getTodos("pending");
+      const idx = Number(args.task_number) - 1;
+      if (idx >= 0 && idx < pending.length) targetId = pending[idx].id;
+    }
+    if (targetId === null && args.task_name) {
+      const needle = args.task_name.trim().toLowerCase();
+      const hit = memory.getTodos("pending").find((t) => t.task.toLowerCase().includes(needle));
+      if (hit) targetId = hit.id;
+    }
+    if (targetId === null) {
+      return { status: "not_found", message: "Could not find that task to update, Sir." };
+    }
+    const parsedDue = args.due_time !== undefined ? (args.due_time ? parseDueTime(args.due_time) : null) : undefined;
+    if (args.due_time && parsedDue === null) {
+      return { status: "invalid_time", message: `I could not understand the time '${args.due_time}', Sir.` };
+    }
+    const updated = memory.updateTodo(targetId, {
+      task: args.new_task,
+      due_time: parsedDue,
+      recurrence: args.recurrence,
+      remind_before_mins: args.remind_before_mins,
+      priority: args.priority,
+    });
+    if (!updated) {
+      return { status: "not_found", message: "Task not found." };
+    }
+    return {
+      status: "success",
+      todo: updated,
+      message: `Updated '${updated.task}'${updated.due_time ? ` (${formatDueReadable(updated.due_time)}, ${updated.recurrence})` : ""}.`,
+    };
+  } catch (err) {
+    memory.logIssue("tool_error", "tasks", String(err));
+    return { status: "error", message: "Could not update task" };
+  }
+}
+
+export function listMissedReminders(): Record<string, any> {
+  const feed = getReminderFeed(false);
+  return {
+    status: "success",
+    count: feed.length,
+    reminders: feed,
+    message: feed.length
+      ? `You have ${feed.length} unread reminder alert(s): ${feed.slice(0, 4).map((r) => `${r.task} (${r.dueReadable})`).join("; ")}.`
+      : "No missed or unread reminders right now, Sir.",
+  };
 }
 
 export function completeTodo(args: {
@@ -438,11 +635,12 @@ export function completeTodo(args: {
       return { status: "not_found", message: "I could not find that pending task, Sir." };
     }
 
+    acknowledgeReminderFeed(undefined, doneItem.id);
     let msg = `Task completed and logged: ${doneItem.task}.`;
-    if (doneItem.recurrence === "daily") {
-      msg = `Completed today's daily task: ${doneItem.task}. I have logged it and scheduled the next one for tomorrow.`;
+    if (doneItem.recurrence !== "once" && doneItem.due_time) {
+      msg = `Completed '${doneItem.task}' (${doneItem.recurrence}). Next occurrence scheduled for ${formatDueReadable(doneItem.due_time)}.`;
     }
-    return { status: "success", todo_id: doneItem.id, message: msg };
+    return { status: "success", todo_id: doneItem.id, recurrence: doneItem.recurrence, message: msg };
   } catch (err) {
     memory.logIssue("tool_error", "tasks", String(err));
     return { status: "error", message: "Could not complete task" };
@@ -651,10 +849,15 @@ async function sendWhatsappReal(
 ): Promise<Record<string, any>> {
   const cleanPhone = phoneOrContact.replace(/[^\d]/g, "");
   const encodedMsg = encodeURIComponent(message || "");
-  const openUrl = isMobile
-    ? `https://wa.me/${cleanPhone}?text=${encodedMsg}`
-    : `https://web.whatsapp.com/send?phone=${cleanPhone}&text=${encodedMsg}`;
-  const nativeUrl = isMobile ? `whatsapp://send?phone=${cleanPhone}&text=${encodedMsg}` : undefined;
+  const openUrl = assertSafeMobileDeepLink(
+    isMobile
+      ? `https://wa.me/${cleanPhone}?text=${encodedMsg}`
+      : `https://web.whatsapp.com/send?phone=${cleanPhone}&text=${encodedMsg}`,
+    "whatsapp_link"
+  );
+  const nativeUrl = isMobile
+    ? assertSafeMobileDeepLink(`whatsapp://send?phone=${cleanPhone}&text=${encodedMsg}`, "whatsapp_native_link")
+    : undefined;
 
   const accessToken = (process.env.WHATSAPP_ACCESS_TOKEN || "").trim();
   const phoneId = (process.env.WHATSAPP_PHONE_NUMBER_ID || "").trim();
