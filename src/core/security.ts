@@ -175,6 +175,20 @@ export function getEncryptionKeyBuffer(): Buffer {
   return crypto.createHash("sha256").update(`jarvis-enc:${source}`).digest();
 }
 
+function normalizeEnvPin(raw: string | undefined): string {
+  let s = String(raw || "").trim();
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+    s = s.slice(1, -1).trim();
+  }
+  return s;
+}
+
+function isBcryptHash(raw: string): boolean {
+  return /^\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}$/.test(raw);
+}
+
+let bootPlaintextPinSource: string | null = null;
+
 export function verifyStartupSecrets(): {
   production: boolean;
   warnings: string[];
@@ -185,8 +199,13 @@ export function verifyStartupSecrets(): {
 
   const jwtSecret = (process.env.JWT_ACCESS_SECRET || process.env.AUTH_SECRET || "").trim();
   const encKey = (process.env.DATA_ENCRYPTION_KEY || process.env.AUTH_SECRET || "").trim();
-  const envPinHash = (process.env.JARVIS_PIN_HASH || "").trim();
-  const envPlainPin = (process.env.JARVIS_PIN || "").trim();
+  const rawEnvPinHash = (process.env.JARVIS_PIN_HASH || "").trim();
+  const envPinHash = isBcryptHash(rawEnvPinHash) ? rawEnvPinHash : "";
+  const envPlainPin = normalizeEnvPin(process.env.JARVIS_PIN);
+
+  if (rawEnvPinHash && !envPinHash) {
+    warnings.push("JARVIS_PIN_HASH is set but is not a valid bcrypt hash; ignoring invalid JARVIS_PIN_HASH.");
+  }
 
   if (isProd) {
     const missing: string[] = [];
@@ -212,9 +231,11 @@ export function verifyStartupSecrets(): {
 
   if (envPlainPin && !envPinHash) {
     bootPlaintextPinHash = bcrypt.hashSync(envPlainPin, 12);
+    bootPlaintextPinSource = envPlainPin;
     warnings.push("Plaintext JARVIS_PIN detected in env. Replace JARVIS_PIN with JARVIS_PIN_HASH (bcrypt) via 'node -e \"console.log(require(\\\"bcryptjs\\\").hashSync(process.argv[1], 12))\" <YOUR_PIN>'.");
   } else {
     bootPlaintextPinHash = null;
+    bootPlaintextPinSource = null;
   }
 
   let pinSource: "env_hash" | "env_legacy_plain" | "db_claimed" | "unconfigured_setup_required" = "unconfigured_setup_required";
@@ -233,9 +254,16 @@ export function verifyStartupSecrets(): {
 }
 
 export function getActiveOwnerPinHash(): { hash: string | null; source: "env_hash" | "env_legacy_plain" | "db_claimed" | "none" } {
-  const envHash = (process.env.JARVIS_PIN_HASH || "").trim();
-  if (envHash) return { hash: envHash, source: "env_hash" };
-  if (bootPlaintextPinHash) return { hash: bootPlaintextPinHash, source: "env_legacy_plain" };
+  const rawEnvHash = (process.env.JARVIS_PIN_HASH || "").trim();
+  if (isBcryptHash(rawEnvHash)) return { hash: rawEnvHash, source: "env_hash" };
+  const envPlain = normalizeEnvPin(process.env.JARVIS_PIN);
+  if (envPlain) {
+    if (!bootPlaintextPinHash || bootPlaintextPinSource !== envPlain) {
+      bootPlaintextPinHash = bcrypt.hashSync(envPlain, 12);
+      bootPlaintextPinSource = envPlain;
+    }
+    return { hash: bootPlaintextPinHash, source: "env_legacy_plain" };
+  }
   if (activeSecurityState.ownerPinHash) return { hash: activeSecurityState.ownerPinHash, source: "db_claimed" };
   return { hash: null, source: "none" };
 }

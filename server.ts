@@ -885,10 +885,13 @@ app.get("/api/auth/status", (req: Request, res: Response) => {
   const claims = !isPanicLocked() ? verifyAccessToken(tok) : null;
   const sec = getSecurityStateSnapshot();
   const pinSrc = getActiveOwnerPinHash().source;
+  const envPinLen = String(process.env.JARVIS_PIN || "").trim().replace(/^['"]|['"]$/g, "").trim().length;
   res.json({
     auth_required: true,
     setup_required: isOwnerSetupRequired(),
     pin_source: pinSrc === "none" ? "none" : pinSrc === "db_claimed" ? "db" : "env",
+    pin_mode: pinSrc,
+    env_pin_len: envPinLen,
     storage_mode: db.getMode(),
     totp_enabled: Boolean(sec.totpEnabled),
     passkey_enabled: getPasskeySummary().enabled,
