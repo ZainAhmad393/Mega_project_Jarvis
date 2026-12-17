@@ -3,6 +3,7 @@ import {
   getGeminiTtsClientForKey,
   GEMINI_TTS_MODEL,
   GEMINI_TRANSCRIBE_MODEL,
+  GEMINI_LIVE_MODEL,
 } from "./geminiClient.js";
 import { keyManager } from "./keyManager.js";
 import {
@@ -118,9 +119,7 @@ export interface SingleVoiceConfig {
   provider: "gemini";
   voiceName: string;
   model: string;
-  perLanguageVoiceEnabled: boolean;
-  englishVoiceName: string;
-  urduVoiceName: string;
+  liveModel: string;
 }
 
 let configuredVoiceName: string = (() => {
@@ -128,10 +127,6 @@ let configuredVoiceName: string = (() => {
   const match = VOICE_PRESETS.find((v) => v.name.toLowerCase() === envVoice.toLowerCase());
   return match ? match.name : DEFAULT_VOICE_NAME;
 })();
-
-let perLanguageVoiceEnabled = false;
-let englishVoiceName: string = configuredVoiceName;
-let urduVoiceName: string = configuredVoiceName;
 
 export function normalizeVoiceName(raw?: string | null): string {
   const clean = String(raw || "").trim().toLowerCase();
@@ -148,9 +143,19 @@ export function getVoiceConfig(): SingleVoiceConfig {
     provider: "gemini",
     voiceName: configuredVoiceName,
     model: GEMINI_TTS_MODEL,
-    perLanguageVoiceEnabled,
-    englishVoiceName: perLanguageVoiceEnabled ? englishVoiceName : configuredVoiceName,
-    urduVoiceName: perLanguageVoiceEnabled ? urduVoiceName : configuredVoiceName,
+    liveModel: GEMINI_LIVE_MODEL,
+  };
+}
+
+export function getLiveSpeechConfig(): {
+  voiceConfig: { prebuiltVoiceConfig: { voiceName: string } };
+} {
+  return {
+    voiceConfig: {
+      prebuiltVoiceConfig: {
+        voiceName: getVoiceConfig().voiceName,
+      },
+    },
   };
 }
 
@@ -158,10 +163,6 @@ export function setConfiguredVoiceName(raw: string): string {
   const next = normalizeVoiceName(raw);
   if (next !== configuredVoiceName) {
     configuredVoiceName = next;
-    if (!perLanguageVoiceEnabled) {
-      englishVoiceName = next;
-      urduVoiceName = next;
-    }
     SHORT_TTS_CACHE.clear();
     GREETING_TTS_CACHE.clear();
   }
@@ -170,43 +171,9 @@ export function setConfiguredVoiceName(raw: string): string {
 
 export function setVoiceConfig(patch: {
   voiceName?: string;
-  perLanguageVoiceEnabled?: boolean;
-  englishVoiceName?: string;
-  urduVoiceName?: string;
 }): SingleVoiceConfig {
-  let changed = false;
   if (typeof patch.voiceName === "string" && patch.voiceName.trim()) {
-    const nextMain = normalizeVoiceName(patch.voiceName);
-    if (nextMain !== configuredVoiceName) {
-      configuredVoiceName = nextMain;
-      changed = true;
-    }
-  }
-  if (typeof patch.perLanguageVoiceEnabled === "boolean" && patch.perLanguageVoiceEnabled !== perLanguageVoiceEnabled) {
-    perLanguageVoiceEnabled = patch.perLanguageVoiceEnabled;
-    changed = true;
-  }
-  if (typeof patch.englishVoiceName === "string" && patch.englishVoiceName.trim()) {
-    const nextEn = normalizeVoiceName(patch.englishVoiceName);
-    if (nextEn !== englishVoiceName) {
-      englishVoiceName = nextEn;
-      changed = true;
-    }
-  }
-  if (typeof patch.urduVoiceName === "string" && patch.urduVoiceName.trim()) {
-    const nextUr = normalizeVoiceName(patch.urduVoiceName);
-    if (nextUr !== urduVoiceName) {
-      urduVoiceName = nextUr;
-      changed = true;
-    }
-  }
-  if (!perLanguageVoiceEnabled) {
-    englishVoiceName = configuredVoiceName;
-    urduVoiceName = configuredVoiceName;
-  }
-  if (changed) {
-    SHORT_TTS_CACHE.clear();
-    GREETING_TTS_CACHE.clear();
+    setConfiguredVoiceName(patch.voiceName);
   }
   return getVoiceConfig();
 }
@@ -229,21 +196,19 @@ export function isUrduOrRomanText(text: string, languageHint?: string | null): b
 
 /**
  * Single voice source of truth:
- * - Default (perLanguageVoiceEnabled === false): ALWAYS returns configuredVoiceName (e.g. Charon) for ALL languages.
- * - Optional override (perLanguageVoiceEnabled === true): returns englishVoiceName or urduVoiceName based on main language.
+ * Always returns getVoiceConfig().voiceName (default Charon) for ALL languages and ALL pipelines.
  */
-export function resolveVoiceForLanguage(textOrNull?: string | null, languageHint?: string | null): string {
-  if (!perLanguageVoiceEnabled) {
-    return configuredVoiceName;
-  }
-  return isUrduOrRomanText(textOrNull || "", languageHint) ? urduVoiceName : englishVoiceName;
+export function resolveVoiceForLanguage(_textOrNull?: string | null, _languageHint?: string | null): string {
+  return getVoiceConfig().voiceName;
 }
 
 export interface GeneratedTts {
   audio: Buffer;
   mimeType: string;
-  source: "gemini";
+  source: "gemini-tts";
   voiceName: string;
+  model: string;
+  activeKeyLabel: string;
   detectedLanguage: string;
   latencyMs: number;
   cached: boolean;
@@ -253,12 +218,12 @@ export interface GeneratedTts {
 export interface VoiceDiagnosticsSnapshot {
   provider: "gemini";
   model: string;
+  liveModel: string;
   configuredVoice: string;
-  perLanguageVoiceEnabled: boolean;
-  englishVoiceName: string;
-  urduVoiceName: string;
   lastVoiceUsed: string;
-  lastSource: "gemini" | "none";
+  lastModel: string;
+  lastKeyLabel: string;
+  lastSource: "gemini-tts" | "gemini-live" | "none";
   lastDetectedLanguage: string;
   lastLatencyMs: number;
   lastCached: boolean;
@@ -272,11 +237,11 @@ export interface VoiceDiagnosticsSnapshot {
 const voiceDiagState: VoiceDiagnosticsSnapshot = {
   provider: "gemini",
   model: GEMINI_TTS_MODEL,
+  liveModel: GEMINI_LIVE_MODEL,
   configuredVoice: configuredVoiceName,
-  perLanguageVoiceEnabled: false,
-  englishVoiceName: configuredVoiceName,
-  urduVoiceName: configuredVoiceName,
   lastVoiceUsed: configuredVoiceName,
+  lastModel: GEMINI_TTS_MODEL,
+  lastKeyLabel: "auto",
   lastSource: "none",
   lastDetectedLanguage: "en",
   lastLatencyMs: 0,
@@ -288,15 +253,31 @@ const voiceDiagState: VoiceDiagnosticsSnapshot = {
   cachedGreetingKeys: [],
 };
 
+export function recordLiveVoiceUsage(meta: {
+  voiceName: string;
+  model: string;
+  keyLabel: string;
+  language?: string | null;
+  error?: string | null;
+}): void {
+  voiceDiagState.configuredVoice = getVoiceConfig().voiceName;
+  voiceDiagState.lastVoiceUsed = meta.voiceName || voiceDiagState.configuredVoice;
+  voiceDiagState.lastModel = meta.model || GEMINI_LIVE_MODEL;
+  voiceDiagState.lastKeyLabel = meta.keyLabel || "auto";
+  voiceDiagState.lastSource = meta.error ? "none" : "gemini-live";
+  voiceDiagState.lastDetectedLanguage = (meta.language || "auto").trim() || "auto";
+  voiceDiagState.lastCached = false;
+  voiceDiagState.lastUpdatedAt = new Date().toISOString();
+  voiceDiagState.lastError = meta.error || null;
+}
+
 export function getVoiceDiagnosticsSnapshot(): VoiceDiagnosticsSnapshot {
   return {
     ...voiceDiagState,
     provider: "gemini",
     model: GEMINI_TTS_MODEL,
+    liveModel: GEMINI_LIVE_MODEL,
     configuredVoice: configuredVoiceName,
-    perLanguageVoiceEnabled,
-    englishVoiceName: perLanguageVoiceEnabled ? englishVoiceName : configuredVoiceName,
-    urduVoiceName: perLanguageVoiceEnabled ? urduVoiceName : configuredVoiceName,
     cachedShortCount: SHORT_TTS_CACHE.size,
     cachedGreetingKeys: Array.from(GREETING_TTS_CACHE.keys()),
   };
@@ -304,11 +285,11 @@ export function getVoiceDiagnosticsSnapshot(): VoiceDiagnosticsSnapshot {
 
 const SHORT_TTS_CACHE = new Map<
   string,
-  { audio: Buffer; mimeType: string; voiceName: string; detectedLanguage: string; source: "gemini"; expiresAt: number }
+  { audio: Buffer; mimeType: string; voiceName: string; detectedLanguage: string; source: "gemini-tts"; expiresAt: number }
 >();
 const GREETING_TTS_CACHE = new Map<
   string,
-  { text: string; audio: Buffer; mimeType: string; voiceName: string; source: "gemini"; expiresAt: number }
+  { text: string; audio: Buffer; mimeType: string; voiceName: string; source: "gemini-tts"; expiresAt: number }
 >();
 const TTS_CACHE_TTL_MS = 30 * 60_000;
 const GREETING_CACHE_TTL_MS = 6 * 60 * 60_000;
@@ -326,6 +307,8 @@ function getCachedShortTts(cacheKey: string): GeneratedTts | null {
     audio: hit.audio,
     mimeType: hit.mimeType,
     voiceName: hit.voiceName,
+    model: GEMINI_TTS_MODEL,
+    activeKeyLabel: "cache",
     detectedLanguage: hit.detectedLanguage,
     source: hit.source,
     latencyMs: 0,
@@ -344,7 +327,7 @@ function setCachedShortTts(cacheKey: string, val: GeneratedTts): void {
     mimeType: val.mimeType,
     voiceName: val.voiceName,
     detectedLanguage: val.detectedLanguage,
-    source: "gemini",
+    source: "gemini-tts",
     expiresAt: Date.now() + TTS_CACHE_TTL_MS,
   });
 }
@@ -399,10 +382,11 @@ export async function generateTtsAudio(
   const effectiveLang = useUrduPhonetics ? "ur" : "en";
   const detectedLabel = detectedFromText || (useUrduPhonetics ? "ur" : "en");
 
-  // Single voice source of truth (or locked per-reply / preview voice)
+  // Single voice source of truth (or locked preview voice)
+  const vc = getVoiceConfig();
   const voiceName = options?.lockedVoiceName
     ? normalizeVoiceName(options.lockedVoiceName)
-    : resolveVoiceForLanguage(cleanText, language);
+    : vc.voiceName;
 
   const spoken = cleanForTts(cleanText, effectiveLang);
   if (!spoken) return null;
@@ -411,10 +395,12 @@ export async function generateTtsAudio(
   if (cacheKey) {
     const cached = getCachedShortTts(cacheKey);
     if (cached) {
-      keyManager.recordSkippedFeature("tts", "cached", `Cached short phrase (${voiceName}, ${spoken.length}c)`, GEMINI_TTS_MODEL);
-      voiceDiagState.configuredVoice = configuredVoiceName;
+      keyManager.recordSkippedFeature("tts", "cached", `Cached short phrase (${voiceName}, ${spoken.length}c)`, vc.model);
+      voiceDiagState.configuredVoice = vc.voiceName;
       voiceDiagState.lastVoiceUsed = voiceName;
-      voiceDiagState.lastSource = "gemini";
+      voiceDiagState.lastModel = vc.model;
+      voiceDiagState.lastKeyLabel = "cache";
+      voiceDiagState.lastSource = "gemini-tts";
       voiceDiagState.lastDetectedLanguage = detectedLabel;
       voiceDiagState.lastLatencyMs = 0;
       voiceDiagState.lastCached = true;
@@ -425,11 +411,12 @@ export async function generateTtsAudio(
     }
   }
 
-  // Strictly Gemini TTS (single provider + single voice identity; no silent fallback to another voice/provider)
-  const geminiSlots = keyManager
-    .getOrderedCandidates()
-    .filter((s) => s.provider === "gemini" && s.status === "ready")
-    .slice(0, 4);
+  // Strictly Gemini TTS (single provider + single voice identity; no fallback to Groq/browser/other voice)
+  const getReadyGeminiSlots = () =>
+    keyManager
+      .getOrderedCandidates()
+      .filter((s) => s.provider === "gemini" && s.status === "ready")
+      .slice(0, 5);
 
   const style = buildConsistentVoiceStyle(voiceName, useUrduPhonetics);
   const overallStarted = performance.now();
@@ -437,14 +424,15 @@ export async function generateTtsAudio(
   let retryCount = 0;
 
   const attemptGeminiSlots = async (passIdx: number): Promise<GeneratedTts | null> => {
-    for (const slot of geminiSlots) {
+    const slots = getReadyGeminiSlots();
+    for (const slot of slots) {
       const ttsAi = getGeminiTtsClientForKey(slot.apiKey);
       if (!ttsAi) continue;
       const started = performance.now();
       try {
         const response = await withTimeout(
           ttsAi.models.generateContent({
-            model: GEMINI_TTS_MODEL,
+            model: vc.model,
             contents: [
               {
                 role: "user",
@@ -476,7 +464,7 @@ export async function generateTtsAudio(
           keyManager.recordApiCall({
             feature: "tts",
             slot,
-            model: GEMINI_TTS_MODEL,
+            model: vc.model,
             outcome: "ok",
             durationMs: elapsedMs,
           });
@@ -484,17 +472,21 @@ export async function generateTtsAudio(
           const generated: GeneratedTts = {
             audio: Buffer.from(base64Audio, "base64"),
             mimeType: "audio/wav",
-            source: "gemini",
+            source: "gemini-tts",
             voiceName,
+            model: vc.model,
+            activeKeyLabel: slot.label,
             detectedLanguage: detectedLabel,
             latencyMs: totalElapsed,
             cached: false,
             retries: retryCount,
           };
           if (cacheKey) setCachedShortTts(cacheKey, generated);
-          voiceDiagState.configuredVoice = configuredVoiceName;
+          voiceDiagState.configuredVoice = vc.voiceName;
           voiceDiagState.lastVoiceUsed = voiceName;
-          voiceDiagState.lastSource = "gemini";
+          voiceDiagState.lastModel = vc.model;
+          voiceDiagState.lastKeyLabel = slot.label;
+          voiceDiagState.lastSource = "gemini-tts";
           voiceDiagState.lastDetectedLanguage = detectedLabel;
           voiceDiagState.lastLatencyMs = totalElapsed;
           voiceDiagState.lastCached = false;
@@ -507,7 +499,7 @@ export async function generateTtsAudio(
         keyManager.recordApiCall({
           feature: "tts",
           slot,
-          model: GEMINI_TTS_MODEL,
+          model: vc.model,
           outcome: "error",
           durationMs: elapsedMs,
           detail: lastFailureMsg,
@@ -519,10 +511,10 @@ export async function generateTtsAudio(
         keyManager.recordApiCall({
           feature: "tts",
           slot,
-          model: GEMINI_TTS_MODEL,
+          model: vc.model,
           outcome: isRl ? "rate_limit" : "error",
           durationMs: performance.now() - started,
-          detail: passIdx > 0 ? `Retry: ${es}` : es,
+          detail: passIdx > 0 ? `Retry(${voiceName}): ${es}` : es,
         });
         if (isRl || es.includes("401") || es.includes("403")) {
           keyManager.markKeyFailure(slot.id, es);
@@ -536,13 +528,12 @@ export async function generateTtsAudio(
     return null;
   };
 
-  if (geminiSlots.length > 0) {
+  if (getReadyGeminiSlots().length > 0) {
     const firstTry = await attemptGeminiSlots(0);
     if (firstTry) return firstTry;
 
-    // Retry once with the exact same locked voiceName before skipping speech for this sentence
-    const readyNow = keyManager.getOrderedCandidates().filter((s) => s.provider === "gemini" && s.status === "ready");
-    if (readyNow.length > 0) {
+    // Retry once with the exact same locked voiceName across remaining Gemini keys before staying silent
+    if (getReadyGeminiSlots().length > 0) {
       retryCount = 1;
       await sleep(180);
       const secondTry = await attemptGeminiSlots(1);
@@ -552,8 +543,10 @@ export async function generateTtsAudio(
     lastFailureMsg = "No ready Gemini API key for TTS";
   }
 
-  voiceDiagState.configuredVoice = configuredVoiceName;
+  voiceDiagState.configuredVoice = vc.voiceName;
   voiceDiagState.lastVoiceUsed = voiceName;
+  voiceDiagState.lastModel = vc.model;
+  voiceDiagState.lastKeyLabel = "none";
   voiceDiagState.lastSource = "none";
   voiceDiagState.lastDetectedLanguage = detectedLabel;
   voiceDiagState.lastRetries = retryCount;
@@ -568,7 +561,9 @@ export interface PrewarmedGreetingResult {
   audio: Buffer | null;
   mimeType: string | null;
   voiceName: string;
-  source: "gemini" | "none";
+  model: string;
+  activeKeyLabel: string;
+  source: "gemini-tts" | "none";
   latencyMs: number;
   cached: boolean;
 }
@@ -578,15 +573,18 @@ export async function prewarmGreetingTts(
   language?: string | null,
   bucketKey: string = "default"
 ): Promise<PrewarmedGreetingResult> {
-  const voiceName = resolveVoiceForLanguage(greetingText, language);
+  const vc = getVoiceConfig();
+  const voiceName = vc.voiceName;
   const normLang = (language || "en").trim().toLowerCase() || "en";
   const cacheKey = `${voiceName}:${normLang}:${bucketKey}`;
   const hit = GREETING_TTS_CACHE.get(cacheKey);
   if (hit && Date.now() <= hit.expiresAt && hit.text === greetingText) {
-    keyManager.recordSkippedFeature("tts", "cached", `Cached greeting (${voiceName}:${normLang}:${bucketKey})`, GEMINI_TTS_MODEL);
-    voiceDiagState.configuredVoice = configuredVoiceName;
+    keyManager.recordSkippedFeature("tts", "cached", `Cached greeting (${voiceName}:${normLang}:${bucketKey})`, vc.model);
+    voiceDiagState.configuredVoice = vc.voiceName;
     voiceDiagState.lastVoiceUsed = hit.voiceName;
-    voiceDiagState.lastSource = "gemini";
+    voiceDiagState.lastModel = vc.model;
+    voiceDiagState.lastKeyLabel = "cache";
+    voiceDiagState.lastSource = "gemini-tts";
     voiceDiagState.lastDetectedLanguage = normLang;
     voiceDiagState.lastLatencyMs = 0;
     voiceDiagState.lastCached = true;
@@ -596,7 +594,9 @@ export async function prewarmGreetingTts(
       audio: hit.audio,
       mimeType: hit.mimeType,
       voiceName: hit.voiceName,
-      source: "gemini",
+      model: vc.model,
+      activeKeyLabel: "cache",
+      source: "gemini-tts",
       latencyMs: 0,
       cached: true,
     };
@@ -613,7 +613,7 @@ export async function prewarmGreetingTts(
       audio: tts.audio,
       mimeType: tts.mimeType,
       voiceName: tts.voiceName,
-      source: "gemini",
+      source: "gemini-tts",
       expiresAt: Date.now() + GREETING_CACHE_TTL_MS,
     });
     return {
@@ -621,7 +621,9 @@ export async function prewarmGreetingTts(
       audio: tts.audio,
       mimeType: tts.mimeType,
       voiceName: tts.voiceName,
-      source: "gemini",
+      model: tts.model,
+      activeKeyLabel: tts.activeKeyLabel,
+      source: "gemini-tts",
       latencyMs: tts.latencyMs,
       cached: tts.cached,
     };
@@ -632,6 +634,8 @@ export async function prewarmGreetingTts(
     audio: null,
     mimeType: null,
     voiceName,
+    model: vc.model,
+    activeKeyLabel: "none",
     source: "none",
     latencyMs: voiceDiagState.lastLatencyMs || 0,
     cached: false,
@@ -653,8 +657,10 @@ export async function generateTtsSegments(
     audio: Buffer;
     mimeType: string;
     voiceName: string;
+    model: string;
+    activeKeyLabel: string;
     detectedLanguage: string;
-    source: "gemini";
+    source: "gemini-tts";
     latencyMs: number;
     cached: boolean;
     retries: number;
@@ -668,6 +674,8 @@ export async function generateTtsSegments(
       audio: res.audio,
       mimeType: res.mimeType,
       voiceName: res.voiceName,
+      model: res.model,
+      activeKeyLabel: res.activeKeyLabel,
       detectedLanguage: res.detectedLanguage,
       source: res.source,
       latencyMs: res.latencyMs,

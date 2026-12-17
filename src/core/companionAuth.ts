@@ -6,7 +6,7 @@ import {
   verifyAuthenticationResponse,
   verifyRegistrationResponse,
   type AuthenticationResponseJSON,
-  type AuthenticatorTransportFuture,
+  type AuthenticatorTransport,
   type RegistrationResponseJSON,
 } from "@simplewebauthn/server";
 import {
@@ -393,7 +393,7 @@ export async function beginPasskeyRegistration(params: {
   const sec = getSecurityStateSnapshot();
   const existingCreds = (sec.webauthnCredentials || []).map((c) => ({
     id: c.id,
-    transports: c.transports as AuthenticatorTransportFuture[],
+    transports: c.transports as AuthenticatorTransport[],
   }));
 
   const options = await generateRegistrationOptions({
@@ -524,7 +524,7 @@ export async function beginPasskeyAuthentication(params: {
     userVerification: "required",
     allowCredentials: activeCreds.map((c) => ({
       id: c.id,
-      transports: c.transports as AuthenticatorTransportFuture[],
+      transports: c.transports as AuthenticatorTransport[],
     })),
     timeout: 90_000,
   });
@@ -588,7 +588,7 @@ export async function finishPasskeyAuthentication(params: {
         id: credRec.id,
         publicKey: new Uint8Array(Buffer.from(credRec.publicKeyB64Url, "base64url")),
         counter: credRec.counter,
-        transports: credRec.transports as AuthenticatorTransportFuture[],
+        transports: credRec.transports as AuthenticatorTransport[],
       },
     });
 

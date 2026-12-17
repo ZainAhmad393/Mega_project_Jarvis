@@ -10,7 +10,7 @@ import { logger } from "./core/logger.js";
 import { desktopAgentHub } from "./desktopAgentHub.js";
 import { LanguagePreference, normalizeLanguagePreference } from "./core/language.js";
 import { jarvisAI } from "./aiClient.js";
-import { resolveVoiceForLanguage } from "./voiceService.js";
+import { getVoiceConfig, getLiveSpeechConfig, recordLiveVoiceUsage } from "./voiceService.js";
 import { detectSensitiveDataType, isPanicLocked, type TrustLevel } from "./core/security.js";
 
 export interface LiveBridgeOptions {
@@ -28,8 +28,11 @@ export class LiveVoiceSessionManager {
   private options: LiveBridgeOptions;
   private liveSession: Session | null = null;
   private activeSlot: ApiKeySlot | null = null;
+  private activeVoiceName: string = getVoiceConfig().voiceName;
   private closed = false;
   private connecting = false;
+  private reconnecting = false;
+  private reconnectAttempts = 0;
   private language: LanguagePreference;
   private isMobile: boolean;
   private workspaceToken: string | null;
@@ -58,6 +61,43 @@ export class LiveVoiceSessionManager {
     } catch {
       // ignore closed socket race
     }
+  }
+
+  private async reconnectWithVoice(reason: string): Promise<void> {
+    if (this.closed || this.reconnecting) return;
+    this.reconnecting = true;
+    this.reconnectAttempts += 1;
+    try {
+      if (this.liveSession) {
+        try { this.liveSession.close(); } catch {}
+        this.liveSession = null;
+      }
+      const vc = getVoiceConfig();
+      logger.info("live_voice", `Attempting Live API reconnect (${this.reconnectAttempts})`, {
+        reason,
+        voiceName: vc.voiceName,
+        model: vc.liveModel,
+      });
+      const ok = await this.connect(true);
+      if (ok) return;
+    } catch {
+      // fall through to Classic voice notice
+    } finally {
+      this.reconnecting = false;
+    }
+    this.sendToBrowser({
+      type: "system_notice",
+      kind: "fallback",
+      severity: "warn",
+      text: reason,
+      active_key: keyManager.getPublicStatus().activeLabel,
+    });
+    this.sendToBrowser({
+      type: "live_fallback",
+      reason,
+      quiet: true,
+      active_key: keyManager.getPublicStatus().activeLabel,
+    });
   }
 
   private async buildLiveSystemInstruction(): Promise<string> {
@@ -136,30 +176,38 @@ export class LiveVoiceSessionManager {
       .join("\n");
   }
 
-  async connect(): Promise<boolean> {
+  async connect(isReconnect = false): Promise<boolean> {
     if (this.closed || this.connecting || this.liveSession) return Boolean(this.liveSession);
     this.connecting = true;
 
     try {
+      const vc = getVoiceConfig();
+      const liveSpeechConfig = getLiveSpeechConfig();
+      const lockedVoiceName = liveSpeechConfig.voiceConfig.prebuiltVoiceConfig.voiceName;
+      this.activeVoiceName = lockedVoiceName;
+
       const geminiSlots = keyManager
         .getOrderedCandidates()
         .filter((s) => s.provider === "gemini" && s.status !== "invalid");
 
       if (!geminiSlots.length) {
         const reason = "No Gemini API key configured for Gemini Live native audio; using Classic voice.";
-        this.sendToBrowser({
-          type: "system_notice",
-          kind: "fallback",
-          severity: "warn",
-          text: reason,
-          active_key: keyManager.getPublicStatus().activeLabel,
-        });
-        this.sendToBrowser({
-          type: "live_fallback",
-          reason,
-          quiet: true,
-          active_key: keyManager.getPublicStatus().activeLabel,
-        });
+        recordLiveVoiceUsage({ voiceName: lockedVoiceName, model: vc.liveModel, keyLabel: "none", language: this.language, error: reason });
+        if (!isReconnect) {
+          this.sendToBrowser({
+            type: "system_notice",
+            kind: "fallback",
+            severity: "warn",
+            text: reason,
+            active_key: keyManager.getPublicStatus().activeLabel,
+          });
+          this.sendToBrowser({
+            type: "live_fallback",
+            reason,
+            quiet: true,
+            active_key: keyManager.getPublicStatus().activeLabel,
+          });
+        }
         return false;
       }
 
@@ -174,6 +222,13 @@ export class LiveVoiceSessionManager {
         const started = performance.now();
         try {
           let setupResolved = false;
+          logger.info("live_voice", `Connecting Gemini Live (${isReconnect ? "reconnect" : "initial"})`, {
+            model: GEMINI_LIVE_MODEL,
+            voiceName: lockedVoiceName,
+            activeKey: slot.label,
+            language: this.language,
+          });
+
           const session = await new Promise<Session>((resolve, reject) => {
             const timeout = setTimeout(() => {
               if (!setupResolved) {
@@ -186,11 +241,7 @@ export class LiveVoiceSessionManager {
                 model: GEMINI_LIVE_MODEL,
                 config: {
                   responseModalities: [Modality.AUDIO],
-                  speechConfig: {
-                    voiceConfig: {
-                      prebuiltVoiceConfig: { voiceName: resolveVoiceForLanguage(null, this.language) },
-                    },
-                  },
+                  speechConfig: liveSpeechConfig,
                   inputAudioTranscription: {},
                   outputAudioTranscription: {},
                   systemInstruction: {
@@ -200,7 +251,10 @@ export class LiveVoiceSessionManager {
                 },
                 callbacks: {
                   onopen: () => {
-                    logger.info("live_voice", `Socket opened using ${slot.label}`);
+                    logger.info("live_voice", `Socket opened using ${slot.label}`, {
+                      voiceName: lockedVoiceName,
+                      model: GEMINI_LIVE_MODEL,
+                    });
                   },
                   onmessage: (msg: LiveServerMessage) => {
                     if (!setupResolved && msg.setupComplete) {
@@ -211,32 +265,36 @@ export class LiveVoiceSessionManager {
                   },
                   onerror: (errEvent: any) => {
                     const errMsg = errEvent?.message || errEvent?.error?.message || "Gemini Live WebSocket error";
-                    logger.warn("live_voice", `Gemini Live error (${slot.label})`, { error: errMsg });
+                    logger.warn("live_voice", `Gemini Live error (${slot.label})`, { error: errMsg, voiceName: lockedVoiceName });
                     if (!setupResolved) {
                       clearTimeout(timeout);
                       reject(new Error(errMsg));
-                    } else if (!this.closed) {
+                    } else if (!this.closed && !this.reconnecting) {
                       keyManager.markKeyFailure(slot.id, errMsg);
-                      const reason = "Live voice stream interrupted; using Classic voice pipeline.";
-                      this.sendToBrowser({
-                        type: "system_notice",
-                        kind: "fallback",
-                        severity: "warn",
-                        text: reason,
-                        active_key: keyManager.getPublicStatus().activeLabel,
-                      });
-                      this.sendToBrowser({
-                        type: "live_fallback",
-                        reason,
-                        quiet: true,
-                        active_key: keyManager.getPublicStatus().activeLabel,
-                      });
-                      this.close();
+                      if (this.reconnectAttempts < 1) {
+                        void this.reconnectWithVoice("Live voice stream interrupted; using Classic voice pipeline.");
+                      } else {
+                        const reason = "Live voice stream interrupted; using Classic voice pipeline.";
+                        this.sendToBrowser({
+                          type: "system_notice",
+                          kind: "fallback",
+                          severity: "warn",
+                          text: reason,
+                          active_key: keyManager.getPublicStatus().activeLabel,
+                        });
+                        this.sendToBrowser({
+                          type: "live_fallback",
+                          reason,
+                          quiet: true,
+                          active_key: keyManager.getPublicStatus().activeLabel,
+                        });
+                        this.close();
+                      }
                     }
                   },
                   onclose: (ev: any) => {
                     const reason = ev?.reason || `code ${ev?.code ?? "unknown"}`;
-                    logger.info("live_voice", `Gemini Live closed (${slot.label})`, { reason, code: ev?.code });
+                    logger.info("live_voice", `Gemini Live closed (${slot.label})`, { reason, code: ev?.code, voiceName: lockedVoiceName });
                     if (!setupResolved) {
                       clearTimeout(timeout);
                       reject(new Error(`Closed before setup: ${reason}`));
@@ -244,9 +302,14 @@ export class LiveVoiceSessionManager {
                     }
                     if (!this.closed) {
                       const abnormal = ev?.code && ev.code !== 1000 && ev.code !== 1001;
+                      this.liveSession = null;
                       if (abnormal) {
                         keyManager.markKeyFailure(slot.id, reason);
                         const fbReason = `Live voice ended (${reason}); Classic voice active.`;
+                        if (!this.reconnecting && this.reconnectAttempts < 1) {
+                          void this.reconnectWithVoice(fbReason);
+                          return;
+                        }
                         this.sendToBrowser({
                           type: "system_notice",
                           kind: "fallback",
@@ -260,10 +323,9 @@ export class LiveVoiceSessionManager {
                           quiet: true,
                           active_key: keyManager.getPublicStatus().activeLabel,
                         });
-                      } else {
+                      } else if (!this.reconnecting) {
                         this.sendToBrowser({ type: "live_closed", reason: "Session ended" });
                       }
-                      this.liveSession = null;
                     }
                   },
                 },
@@ -288,6 +350,7 @@ export class LiveVoiceSessionManager {
 
           this.liveSession = session;
           this.activeSlot = slot;
+          this.activeVoiceName = lockedVoiceName;
           keyManager.markKeySuccess(slot.id);
           keyManager.recordApiCall({
             feature: "chat",
@@ -295,8 +358,21 @@ export class LiveVoiceSessionManager {
             model: GEMINI_LIVE_MODEL,
             outcome: "ok",
             durationMs: performance.now() - started,
-            detail: "gemini_live_connect",
+            detail: isReconnect ? `gemini_live_reconnect(${lockedVoiceName})` : `gemini_live_connect(${lockedVoiceName})`,
           });
+          recordLiveVoiceUsage({
+            voiceName: lockedVoiceName,
+            model: GEMINI_LIVE_MODEL,
+            keyLabel: slot.label,
+            language: this.language,
+          });
+          logger.info("live_voice", `Gemini Live session active`, {
+            model: GEMINI_LIVE_MODEL,
+            voiceName: lockedVoiceName,
+            activeKey: slot.label,
+            reconnected: isReconnect,
+          });
+
           if (firstFailedLabel && firstFailedLabel !== slot.label) {
             this.sendToBrowser({
               type: "system_notice",
@@ -307,12 +383,17 @@ export class LiveVoiceSessionManager {
               from_key: firstFailedLabel,
               to_key: slot.label,
               active_key: slot.label,
+              voice_name: lockedVoiceName,
+              tts_model: GEMINI_LIVE_MODEL,
             });
           }
           this.sendToBrowser({
             type: "live_ready",
             model: GEMINI_LIVE_MODEL,
+            voice_name: lockedVoiceName,
+            tts_source: "gemini-live",
             active_key: slot.label,
+            reconnected: isReconnect,
           });
           return true;
         } catch (err) {
@@ -324,28 +405,31 @@ export class LiveVoiceSessionManager {
             model: GEMINI_LIVE_MODEL,
             outcome: isRl ? "rate_limit" : "error",
             durationMs: performance.now() - started,
-            detail: `live_connect: ${msg}`,
+            detail: `live_connect(${lockedVoiceName}): ${msg}`,
           });
           keyManager.markKeyFailure(slot.id, msg);
           if (!firstFailedLabel) firstFailedLabel = slot.label;
-          logger.warn("live_voice", `Failed connecting Gemini Live on ${slot.label}`, { error: msg });
+          logger.warn("live_voice", `Failed connecting Gemini Live on ${slot.label}`, { error: msg, voiceName: lockedVoiceName });
         }
       }
 
       const fallbackReason = "Gemini Live API unavailable; using Classic voice pipeline.";
-      this.sendToBrowser({
-        type: "system_notice",
-        kind: "fallback",
-        severity: "warn",
-        text: fallbackReason,
-        active_key: keyManager.getPublicStatus().activeLabel,
-      });
-      this.sendToBrowser({
-        type: "live_fallback",
-        reason: fallbackReason,
-        quiet: true,
-        active_key: keyManager.getPublicStatus().activeLabel,
-      });
+      recordLiveVoiceUsage({ voiceName: lockedVoiceName, model: vc.liveModel, keyLabel: "none", language: this.language, error: fallbackReason });
+      if (!isReconnect) {
+        this.sendToBrowser({
+          type: "system_notice",
+          kind: "fallback",
+          severity: "warn",
+          text: fallbackReason,
+          active_key: keyManager.getPublicStatus().activeLabel,
+        });
+        this.sendToBrowser({
+          type: "live_fallback",
+          reason: fallbackReason,
+          quiet: true,
+          active_key: keyManager.getPublicStatus().activeLabel,
+        });
+      }
       return false;
     } finally {
       this.connecting = false;
@@ -383,13 +467,25 @@ export class LiveVoiceSessionManager {
       }
 
       if (sc.modelTurn?.parts?.length) {
+        const keyLabel = this.activeSlot?.label || keyManager.getPublicStatus().activeLabel || "auto";
         for (const part of sc.modelTurn.parts) {
           if (part.inlineData?.data) {
             this.options.onAudioStarted?.();
+            recordLiveVoiceUsage({
+              voiceName: this.activeVoiceName,
+              model: GEMINI_LIVE_MODEL,
+              keyLabel,
+              language: this.language,
+            });
             this.sendToBrowser({
               type: "live_audio",
               data: part.inlineData.data,
               mimeType: part.inlineData.mimeType || "audio/pcm;rate=24000",
+              voice_name: this.activeVoiceName,
+              model: GEMINI_LIVE_MODEL,
+              tts_source: "gemini-live",
+              active_key: keyLabel,
+              language: this.language,
             });
           } else if (part.text) {
             // Ignore raw thought/text notes unless transcript empty, keep subtitles clean
@@ -407,6 +503,8 @@ export class LiveVoiceSessionManager {
         this.sendToBrowser({
           type: "turn_complete",
           active_key: this.activeSlot?.label || keyManager.getPublicStatus().activeLabel,
+          voice_name: this.activeVoiceName,
+          model: GEMINI_LIVE_MODEL,
         });
       }
     }

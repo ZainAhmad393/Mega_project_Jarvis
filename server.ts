@@ -185,6 +185,7 @@ function computeAssetBuildHash(): string {
   const pkgPath = path.join(BASE_DIR, "package.json");
   const idxPath = path.join(FACE_DIR, "index.html");
   const appJsPath = path.join(FACE_DIR, "app.js");
+  const voiceGuardPath = path.join(FACE_DIR, "voiceGuard.js");
   const swPath = path.join(FACE_DIR, "sw.js");
   const manPath = path.join(FACE_DIR, "manifest.json");
   const icon192Path = path.join(FACE_DIR, "icons", "icon-192.png");
@@ -197,7 +198,7 @@ function computeAssetBuildHash(): string {
     if (pkg?.version) pkgVer = String(pkg.version);
   } catch {}
   const hash = crypto.createHash("sha256").update(pkgVer);
-  for (const p of [idxPath, appJsPath, swPath, manPath, icon192Path, icon512Path, iconMaskPath, appleIconPath]) {
+  for (const p of [idxPath, appJsPath, voiceGuardPath, swPath, manPath, icon192Path, icon512Path, iconMaskPath, appleIconPath]) {
     try {
       hash.update(fs.readFileSync(p));
     } catch {}
@@ -208,10 +209,11 @@ function computeAssetBuildHash(): string {
 function getBuildVersionAndAssets(): { version: string; indexHtml: string; swJs: string; importMapSha256: string } {
   const idxPath = path.join(FACE_DIR, "index.html");
   const appJsPath = path.join(FACE_DIR, "app.js");
+  const voiceGuardPath = path.join(FACE_DIR, "voiceGuard.js");
   const swPath = path.join(FACE_DIR, "sw.js");
   const manPath = path.join(FACE_DIR, "manifest.json");
   let maxMtime = 0;
-  for (const p of [idxPath, appJsPath, swPath, manPath]) {
+  for (const p of [idxPath, appJsPath, voiceGuardPath, swPath, manPath]) {
     try {
       maxMtime = Math.max(maxMtime, fs.statSync(p).mtimeMs);
     } catch {}
@@ -239,6 +241,7 @@ function getBuildVersionAndAssets(): { version: string; indexHtml: string; swJs:
       .replaceAll('/face/icons/icon-192.png"', `/face/icons/icon-192.png${vTag}"`)
       .replaceAll('/favicon.jpg"', `/favicon.jpg${vTag}"`)
       .replaceAll("'/face/model.vrm'", `'/face/model.vrm${vTag}'`)
+      .replaceAll("/face/voiceGuard.js", `/face/voiceGuard.js${vTag}`)
       .replaceAll("/face/vendor/three.module.js", `/face/vendor/three.module.js${vTag}`)
       .replaceAll("/face/vendor/GLTFLoader.js", `/face/vendor/GLTFLoader.js${vTag}`)
       .replaceAll("/face/vendor/OrbitControls.js", `/face/vendor/OrbitControls.js${vTag}`)
@@ -547,7 +550,8 @@ proactiveEngine.onAlert(async (alert) => {
   let audioMime: string | null = null;
   const pref = jarvisAI.getPreferredLanguage();
   const alertLang = pref === "auto" ? null : pref;
-  const alertVoice = voice.resolveVoiceForLanguage(alert.message, alertLang);
+  const vc = voice.getVoiceConfig();
+  const alertVoice = vc.voiceName;
   let alertTts: Awaited<ReturnType<typeof voice.generateTtsAudio>> = null;
   if (alert.speak && manager.activeConnections.size > 0) {
     alertTts = await voice.generateTtsAudio(alert.message, alertLang, { lockedVoiceName: alertVoice });
@@ -565,7 +569,9 @@ proactiveEngine.onAlert(async (alert) => {
       audio_base64: audioB64,
       audio_mime: audioMime,
       voice_name: alertTts?.voiceName || alertVoice,
-      tts_source: alertTts ? "gemini" : "none",
+      tts_model: alertTts?.model || vc.model,
+      tts_source: alertTts ? "gemini-tts" : "none",
+      active_key: alertTts?.activeKeyLabel || keyManager.getPublicStatus().activeLabel || "auto",
       tts_latency_ms: alertTts?.latencyMs ?? 0,
       detected_language: alertTts?.detectedLanguage || voice.detectLanguage(alert.message),
       tts_failed: Boolean(alert.speak && manager.activeConnections.size > 0 && !alertTts),
@@ -1863,17 +1869,11 @@ app.post("/api/voice/config", requireAuth, requireOwner, (req: Request, res: Res
     z.object({
       voiceName: z.string().trim().max(60).optional(),
       voice: z.string().trim().max(60).optional(),
-      perLanguageVoiceEnabled: z.boolean().optional(),
-      englishVoiceName: z.string().trim().max(60).optional(),
-      urduVoiceName: z.string().trim().max(60).optional(),
     }),
     req.body
   );
   const nextCfg = voice.setVoiceConfig({
     voiceName: body.voiceName || body.voice,
-    perLanguageVoiceEnabled: body.perLanguageVoiceEnabled,
-    englishVoiceName: body.englishVoiceName,
-    urduVoiceName: body.urduVoiceName,
   });
   memory.remember("__jarvis_voice_name", nextCfg.voiceName, "system");
   memory.remember("__jarvis_voice_config", JSON.stringify(nextCfg), "system");
@@ -1882,6 +1882,7 @@ app.post("/api/voice/config", requireAuth, requireOwner, (req: Request, res: Res
     ...nextCfg,
     presets: voice.VOICE_PRESETS,
     diagnostics: voice.getVoiceDiagnosticsSnapshot(),
+    build_version: getBuildVersionAndAssets().version,
   });
 });
 
@@ -1893,6 +1894,7 @@ app.post("/api/voice/preview", requireAuth, requireOwner, aiRateLimiter, asyncHa
     }),
     req.body
   );
+  const vc = voice.getVoiceConfig();
   const lockedVoice = voice.normalizeVoiceName(body.voiceName);
   const langNorm = body.language.toLowerCase();
   const useUrdu = langNorm === "ur" || langNorm === "roman";
@@ -1905,7 +1907,9 @@ app.post("/api/voice/preview", requireAuth, requireOwner, aiRateLimiter, asyncHa
     audio_base64: tts ? tts.audio.toString("base64") : null,
     audio_mime: tts?.mimeType || null,
     voice_name: tts?.voiceName || lockedVoice,
-    tts_source: tts ? "gemini" : "none",
+    tts_model: tts?.model || vc.model,
+    tts_source: tts ? "gemini-tts" : "none",
+    active_key: tts?.activeKeyLabel || keyManager.getPublicStatus().activeLabel || "auto",
     tts_latency_ms: tts?.latencyMs ?? 0,
     detected_language: tts?.detectedLanguage || (useUrdu ? "ur" : "en"),
     tts_failed: !tts,
@@ -1923,15 +1927,18 @@ app.get("/api/voice/greeting", requireAuth, asyncHandler(async (req: AuthedReque
       ? `${g.text} You have ${pendingCount} pending ${pendingCount === 1 ? "task" : "tasks"} today.`
       : g.text;
   const bucketKey = `${g.timeBucket}:${pendingCount}`;
-  const resolvedVoice = voice.resolveVoiceForLanguage(greetingText, g.effectiveLang);
+  const vc = voice.getVoiceConfig();
+  const resolvedVoice = vc.voiceName;
   if (skipTts) {
     res.json({
       text: greetingText,
       audio_base64: null,
       audio_mime: null,
       voice_name: resolvedVoice,
+      tts_model: vc.model,
       detected_language: g.effectiveLang,
       tts_source: "none",
+      active_key: keyManager.getPublicStatus().activeLabel || "auto",
       tts_latency_ms: 0,
       cached: false,
       tts_failed: false,
@@ -1945,8 +1952,10 @@ app.get("/api/voice/greeting", requireAuth, asyncHandler(async (req: AuthedReque
     audio_base64: pre.audio ? pre.audio.toString("base64") : null,
     audio_mime: pre.mimeType,
     voice_name: pre.voiceName,
+    tts_model: pre.model,
     detected_language: g.effectiveLang,
     tts_source: pre.source,
+    active_key: pre.activeKeyLabel || keyManager.getPublicStatus().activeLabel || "auto",
     tts_latency_ms: pre.latencyMs,
     cached: pre.cached,
     tts_fallback: false,
@@ -2175,7 +2184,8 @@ app.post("/api/vision/analyze", requireAuth, aiRateLimiter, asyncHandler(async (
       memory.saveChatMessage("user", `[PC Screenshot] ${prompt}`);
       memory.saveChatMessage("assistant", pcRes.message);
     }
-    const lockedVoice = voice.resolveVoiceForLanguage(pcRes.message, effectiveLang);
+    const vc = voice.getVoiceConfig();
+    const lockedVoice = vc.voiceName;
     const tts = wantTts ? await voice.generateTtsAudio(pcRes.message, effectiveLang, { lockedVoiceName: lockedVoice }) : null;
     res.json({
       reply: pcRes.message,
@@ -2188,7 +2198,9 @@ app.post("/api/vision/analyze", requireAuth, aiRateLimiter, asyncHandler(async (
       audio_base64: tts ? tts.audio.toString("base64") : null,
       audio_mime: tts?.mimeType || null,
       voice_name: tts?.voiceName || lockedVoice,
-      tts_source: wantTts ? (tts ? "gemini" : "none") : "none",
+      tts_model: tts?.model || vc.model,
+      tts_source: wantTts ? (tts ? "gemini-tts" : "none") : "none",
+      active_key: tts?.activeKeyLabel || keyManager.getPublicStatus().activeLabel || "auto",
       tts_latency_ms: tts?.latencyMs ?? 0,
       detected_language: tts?.detectedLanguage || voice.detectLanguage(pcRes.message),
       tts_failed: wantTts && !tts,
@@ -2228,7 +2240,8 @@ app.post("/api/vision/analyze", requireAuth, aiRateLimiter, asyncHandler(async (
     memory.logEpisode(`Vision (${result.detectedMode}): ${result.reply.slice(0, 120)}`, 1);
   }
 
-  const lockedVoice = voice.resolveVoiceForLanguage(result.reply, effectiveLang);
+  const vc = voice.getVoiceConfig();
+  const lockedVoice = vc.voiceName;
   const tts = wantTts ? await voice.generateTtsAudio(result.reply, effectiveLang, { lockedVoiceName: lockedVoice }) : null;
   res.json({
     reply: result.reply,
@@ -2236,11 +2249,12 @@ app.post("/api/vision/analyze", requireAuth, aiRateLimiter, asyncHandler(async (
     detected_mode: result.detectedMode,
     blocked_financial: Boolean(result.blockedFinancial),
     sentiment: result.sentiment,
-    active_key: result.activeKey,
+    active_key: tts?.activeKeyLabel || result.activeKey || keyManager.getPublicStatus().activeLabel || "auto",
     audio_base64: tts ? tts.audio.toString("base64") : null,
     audio_mime: tts?.mimeType || null,
     voice_name: tts?.voiceName || lockedVoice,
-    tts_source: wantTts ? (tts ? "gemini" : "none") : "none",
+    tts_model: tts?.model || vc.model,
+    tts_source: wantTts ? (tts ? "gemini-tts" : "none") : "none",
     tts_latency_ms: tts?.latencyMs ?? 0,
     detected_language: tts?.detectedLanguage || voice.detectLanguage(result.reply),
     tts_failed: wantTts && !tts,
@@ -2772,7 +2786,8 @@ app.post("/api/proactive/briefing", requireAuth, requireOwner, aiRateLimiter, as
     newsTopic: body.news_topic,
     workspaceToken: wsTok,
   });
-  const briefVoice = voice.resolveVoiceForLanguage(brief.message, body.language || "en");
+  const vc = voice.getVoiceConfig();
+  const briefVoice = vc.voiceName;
   const tts =
     body.tts !== false
       ? await voice.generateTtsAudio(brief.message, body.language || "en", { lockedVoiceName: briefVoice })
@@ -2782,7 +2797,9 @@ app.post("/api/proactive/briefing", requireAuth, requireOwner, aiRateLimiter, as
     audio_base64: tts ? tts.audio.toString("base64") : null,
     audio_mime: tts?.mimeType || null,
     voice_name: tts?.voiceName || briefVoice,
-    tts_source: body.tts !== false ? (tts ? "gemini" : "none") : "none",
+    tts_model: tts?.model || vc.model,
+    tts_source: body.tts !== false ? (tts ? "gemini-tts" : "none") : "none",
+    active_key: tts?.activeKeyLabel || keyManager.getPublicStatus().activeLabel || "auto",
     tts_latency_ms: tts?.latencyMs ?? 0,
     detected_language: tts?.detectedLanguage || voice.detectLanguage(brief.message),
     tts_failed: body.tts !== false && !tts,
@@ -2810,7 +2827,8 @@ app.post("/api/agent/plan", requireAuth, requireOwner, aiRateLimiter, asyncHandl
     trustLevel: "owner",
     sessionId: (req as AuthedRequest).auth?.sessionId,
   });
-  const planVoice = voice.resolveVoiceForLanguage(result.message || "", "en");
+  const vc = voice.getVoiceConfig();
+  const planVoice = vc.voiceName;
   const tts =
     body.tts !== false && result.message
       ? await voice.generateTtsAudio(result.message, "en", { lockedVoiceName: planVoice })
@@ -2820,7 +2838,9 @@ app.post("/api/agent/plan", requireAuth, requireOwner, aiRateLimiter, asyncHandl
     audio_base64: tts ? tts.audio.toString("base64") : null,
     audio_mime: tts?.mimeType || null,
     voice_name: tts?.voiceName || planVoice,
-    tts_source: body.tts !== false ? (tts ? "gemini" : "none") : "none",
+    tts_model: tts?.model || vc.model,
+    tts_source: body.tts !== false ? (tts ? "gemini-tts" : "none") : "none",
+    active_key: tts?.activeKeyLabel || keyManager.getPublicStatus().activeLabel || "auto",
     tts_latency_ms: tts?.latencyMs ?? 0,
     detected_language: tts?.detectedLanguage || voice.detectLanguage(result.message || ""),
     tts_failed: body.tts !== false && Boolean(result.message) && !tts,
@@ -2855,7 +2875,8 @@ app.post("/api/chat", requireAuth, aiRateLimiter, asyncHandler(async (req: Authe
     return;
   }
   const safeReply = reply || "Done, Sir.";
-  const lockedVoice = voice.resolveVoiceForLanguage(safeReply, replyLang);
+  const vc = voice.getVoiceConfig();
+  const lockedVoice = vc.voiceName;
   const tts =
     reqOutputMode !== "text"
       ? await voice.generateTtsAudio(safeReply, replyLang, { lockedVoiceName: lockedVoice })
@@ -2872,7 +2893,9 @@ app.post("/api/chat", requireAuth, aiRateLimiter, asyncHandler(async (req: Authe
     audio_base64: audioBase64,
     audio_mime: tts?.mimeType || null,
     voice_name: tts?.voiceName || lockedVoice,
-    tts_source: reqOutputMode === "text" ? "none" : tts ? "gemini" : "none",
+    tts_model: tts?.model || vc.model,
+    tts_source: reqOutputMode === "text" ? "none" : tts ? "gemini-tts" : "none",
+    active_key: tts?.activeKeyLabel || keyManager.getPublicStatus().activeLabel || "auto",
     tts_latency_ms: tts?.latencyMs ?? 0,
     detected_language: tts?.detectedLanguage || voice.detectLanguage(safeReply),
     tts_fallback: false,
@@ -2944,9 +2967,6 @@ const wsPayloadSchema = z
     mode: z.string().max(30).optional(),
     voiceName: z.string().max(60).optional(),
     voice: z.string().max(60).optional(),
-    perLanguageVoiceEnabled: z.boolean().optional(),
-    englishVoiceName: z.string().max(60).optional(),
-    urduVoiceName: z.string().max(60).optional(),
     state: z.string().max(40).optional(),
     sentiment: z.string().max(40).optional(),
     call_type: z.string().max(20).optional(),
@@ -2992,7 +3012,7 @@ async function processUserMessage(
   let emitChain: Promise<void> = Promise.resolve();
   // Lock ONE Gemini voiceName at the start of the reply and reuse it across every sentence in this reply
   let lockedReplyVoice: string | null = null;
-  let lastTurnTtsSource: "gemini" | "none" = "none";
+  let lastTurnTtsSource: "gemini-tts" | "none" = "none";
 
   try {
     const stream = jarvisAI.processStream(userText, language, imageBase64, signal, {
@@ -3017,7 +3037,8 @@ async function processUserMessage(
           notice.kind === "key_switch" &&
           announceKeySwitches &&
           Boolean(notice.announcement);
-        const switchVoice = lockedReplyVoice || voice.resolveVoiceForLanguage(notice.announcement || "", chunk.language || language);
+        const vc = voice.getVoiceConfig();
+        const switchVoice = lockedReplyVoice || vc.voiceName;
         let switchTts: Awaited<ReturnType<typeof voice.generateTtsAudio>> = null;
         if (shouldSpeakSwitch && notice.announcement) {
           try {
@@ -3038,10 +3059,11 @@ async function processUserMessage(
           announcement: shouldSpeakSwitch ? notice.announcement || null : null,
           from_key: notice.from_key || null,
           to_key: notice.to_key || null,
-          active_key: notice.active_key || chunk.active_key || null,
+          active_key: switchTts?.activeKeyLabel || notice.active_key || chunk.active_key || null,
           audio_base64: switchTts ? switchTts.audio.toString("base64") : null,
           audio_mime: switchTts?.mimeType || null,
-          tts_source: switchTts ? "gemini" : "none",
+          tts_source: switchTts ? "gemini-tts" : "none",
+          tts_model: switchTts?.model || vc.model,
           voice_name: switchTts?.voiceName || switchVoice,
           detected_language: switchTts?.detectedLanguage || voice.detectLanguage(notice.announcement || notice.text),
           tts_latency_ms: switchTts?.latencyMs ?? 0,
@@ -3066,17 +3088,18 @@ async function processUserMessage(
       }
       llmEndMs = performance.now();
 
+      const vc = voice.getVoiceConfig();
       if (sent) {
         collectedReply.push(sent);
         if (!lockedReplyVoice) {
-          lockedReplyVoice = voice.resolveVoiceForLanguage(sent, chunk.language || language);
+          lockedReplyVoice = vc.voiceName;
         }
       }
       if (chunk.open_url) lastOpenUrl = chunk.open_url;
 
       const sentiment = chunk.sentiment || "neutral";
       const action = chunk.action || "chat";
-      const sentenceLockedVoice = lockedReplyVoice || voice.getConfiguredVoiceName();
+      const sentenceLockedVoice = lockedReplyVoice || vc.voiceName;
       const detectedSentLang = sent ? voice.detectLanguage(sent) : String(chunk.language || language || "en");
 
       if (sent) {
@@ -3091,6 +3114,7 @@ async function processUserMessage(
           language: chunk.language || null,
           detected_language: detectedSentLang,
           voice_name: sentenceLockedVoice,
+          tts_model: vc.model,
           extracted_text: chunk.extracted_text || null,
           vision_mode: chunk.vision_mode || null,
           open_url: chunk.open_url || null,
@@ -3139,7 +3163,7 @@ async function processUserMessage(
           : undefined;
 
         if (audioSegments.length) {
-          lastTurnTtsSource = "gemini";
+          lastTurnTtsSource = "gemini-tts";
           audioSegments.forEach((seg, idx) => {
             manager.sendJson(ws, {
               type: "audio_sentence",
@@ -3152,8 +3176,9 @@ async function processUserMessage(
               audio_mime: seg.mimeType,
               voice_name: seg.voiceName || sentenceLockedVoice,
               locked_voice: sentenceLockedVoice,
+              tts_model: seg.model || vc.model,
               detected_language: seg.detectedLanguage || detectedSentLang,
-              tts_source: "gemini",
+              tts_source: "gemini-tts",
               tts_latency_ms: seg.latencyMs ?? ttsElapsed,
               tts_cached: Boolean(seg.cached),
               tts_fallback: false,
@@ -3162,7 +3187,7 @@ async function processUserMessage(
               action,
               output_mode: outputMode,
               language: chunk.language || null,
-              active_key: chunk.active_key || null,
+              active_key: seg.activeKeyLabel || chunk.active_key || keyManager.getPublicStatus().activeLabel || "auto",
               extracted_text: idx === 0 ? chunk.extracted_text || null : null,
               vision_mode: idx === 0 ? chunk.vision_mode || null : null,
               open_url: idx === 0 ? chunk.open_url || null : null,
@@ -3184,6 +3209,7 @@ async function processUserMessage(
             tts_fallback: false,
             tts_failed: Boolean(wantAudio && sent),
             tts_source: "none",
+            tts_model: vc.model,
             tts_latency_ms: ttsElapsed,
             voice_name: sentenceLockedVoice,
             locked_voice: sentenceLockedVoice,
@@ -3192,7 +3218,7 @@ async function processUserMessage(
             sentiment,
             action,
             language: chunk.language || null,
-            active_key: chunk.active_key || null,
+            active_key: chunk.active_key || keyManager.getPublicStatus().activeLabel || "auto",
             extracted_text: chunk.extracted_text || null,
             vision_mode: chunk.vision_mode || null,
             open_url: chunk.open_url || null,
@@ -3228,6 +3254,7 @@ async function processUserMessage(
         : null;
 
       manager.currentState = "idle";
+      const vcEnd = voice.getVoiceConfig();
       manager.sendJson(ws, {
         type: "stream_done",
         request_id: requestId,
@@ -3235,7 +3262,8 @@ async function processUserMessage(
         has_reply: collectedReply.length > 0,
         active_key: keyManager.getPublicStatus().activeLabel,
         latency: turnLatency,
-        voice_name: lockedReplyVoice || voice.getConfiguredVoiceName(),
+        voice_name: lockedReplyVoice || vcEnd.voiceName,
+        tts_model: vcEnd.model,
         tts_source: lastTurnTtsSource,
         tts_first_ms: ttsFirstMs,
         tts_fallback: false,
@@ -3347,6 +3375,8 @@ wss.on("connection", (ws: WebSocket, req: http.IncomingMessage) => {
         trust_level: authClaims.trustLevel,
         session_id: authClaims.sessionId,
         device_id: authClaims.deviceId || null,
+        voice_config: voice.getVoiceConfig(),
+        build_version: getBuildVersionAndAssets().version,
       });
       manager.sendJson(ws, {
         type: "context_update",
@@ -3474,7 +3504,8 @@ wss.on("connection", (ws: WebSocket, req: http.IncomingMessage) => {
           ? "Video call connected, Sir. I am listening."
           : "Audio call connected, Sir. I am listening.";
       manager.currentState = "idle";
-      const callVoice = voice.resolveVoiceForLanguage(announcement, "en");
+      const vc = voice.getVoiceConfig();
+      const callVoice = vc.voiceName;
       const tts =
         wsOutputMode !== "text"
           ? await voice.generateTtsAudio(announcement, "en", { lockedVoiceName: callVoice })
@@ -3487,7 +3518,9 @@ wss.on("connection", (ws: WebSocket, req: http.IncomingMessage) => {
         audio_base64: tts ? tts.audio.toString("base64") : null,
         audio_mime: tts?.mimeType || null,
         voice_name: tts?.voiceName || callVoice,
-        tts_source: wsOutputMode !== "text" ? (tts ? "gemini" : "none") : "none",
+        tts_model: tts?.model || vc.model,
+        tts_source: wsOutputMode !== "text" ? (tts ? "gemini-tts" : "none") : "none",
+        active_key: tts?.activeKeyLabel || keyManager.getPublicStatus().activeLabel || "auto",
         tts_latency_ms: tts?.latencyMs ?? 0,
         detected_language: tts?.detectedLanguage || "en",
         tts_failed: wsOutputMode !== "text" && !tts,
@@ -3497,7 +3530,8 @@ wss.on("connection", (ws: WebSocket, req: http.IncomingMessage) => {
     } else if (msgType === "end_call") {
       const farewell = "Goodbye Sir. Call ended.";
       manager.currentState = "idle";
-      const callVoice = voice.resolveVoiceForLanguage(farewell, "en");
+      const vc = voice.getVoiceConfig();
+      const callVoice = vc.voiceName;
       const tts =
         wsOutputMode !== "text"
           ? await voice.generateTtsAudio(farewell, "en", { lockedVoiceName: callVoice })
@@ -3509,7 +3543,9 @@ wss.on("connection", (ws: WebSocket, req: http.IncomingMessage) => {
         audio_base64: tts ? tts.audio.toString("base64") : null,
         audio_mime: tts?.mimeType || null,
         voice_name: tts?.voiceName || callVoice,
-        tts_source: wsOutputMode !== "text" ? (tts ? "gemini" : "none") : "none",
+        tts_model: tts?.model || vc.model,
+        tts_source: wsOutputMode !== "text" ? (tts ? "gemini-tts" : "none") : "none",
+        active_key: tts?.activeKeyLabel || keyManager.getPublicStatus().activeLabel || "auto",
         tts_latency_ms: tts?.latencyMs ?? 0,
         detected_language: tts?.detectedLanguage || "en",
         tts_failed: wsOutputMode !== "text" && !tts,
@@ -3525,7 +3561,8 @@ wss.on("connection", (ws: WebSocket, req: http.IncomingMessage) => {
       manager.sendJson(ws, { type: "state", state: "idle", sentiment: manager.currentSentiment, text: "" });
     } else if (msgType === "test_audio") {
       const testPhrase = "Audio system online, Sir. Single voice telemetry is optimal.";
-      const testVoice = voice.resolveVoiceForLanguage(testPhrase, "en");
+      const vc = voice.getVoiceConfig();
+      const testVoice = vc.voiceName;
       const tts = await voice.generateTtsAudio(testPhrase, "en", { lockedVoiceName: testVoice });
       manager.sendJson(ws, {
         type: tts ? "audio_sentence" : "response",
@@ -3534,7 +3571,9 @@ wss.on("connection", (ws: WebSocket, req: http.IncomingMessage) => {
         audio_base64: tts ? tts.audio.toString("base64") : null,
         audio_mime: tts?.mimeType || null,
         voice_name: tts?.voiceName || testVoice,
-        tts_source: tts ? "gemini" : "none",
+        tts_model: tts?.model || vc.model,
+        tts_source: tts ? "gemini-tts" : "none",
+        active_key: tts?.activeKeyLabel || keyManager.getPublicStatus().activeLabel || "auto",
         tts_latency_ms: tts?.latencyMs ?? 0,
         detected_language: tts?.detectedLanguage || "en",
         tts_fallback: false,
@@ -3553,7 +3592,8 @@ wss.on("connection", (ws: WebSocket, req: http.IncomingMessage) => {
       const turnMode = payload.output_mode !== undefined ? normalizeOutputMode(payload.output_mode) : wsOutputMode;
       const bucketKey = `${g.timeBucket}:${pendingCount}`;
       const pre = turnMode !== "text" ? await voice.prewarmGreetingTts(greeting, g.effectiveLang, bucketKey) : null;
-      const introVoice = pre?.voiceName || voice.resolveVoiceForLanguage(greeting, g.effectiveLang);
+      const vc = voice.getVoiceConfig();
+      const introVoice = pre?.voiceName || vc.voiceName;
       manager.currentState = "idle";
       manager.sendJson(ws, {
         type: pre?.audio ? "audio_sentence" : "response",
@@ -3561,7 +3601,9 @@ wss.on("connection", (ws: WebSocket, req: http.IncomingMessage) => {
         audio_base64: pre?.audio ? pre.audio.toString("base64") : null,
         audio_mime: pre?.mimeType || null,
         voice_name: introVoice,
+        tts_model: pre?.model || vc.model,
         tts_source: turnMode === "text" ? "none" : pre?.source || "none",
+        active_key: pre?.activeKeyLabel || keyManager.getPublicStatus().activeLabel || "auto",
         tts_latency_ms: pre?.latencyMs ?? 0,
         detected_language: g.effectiveLang,
         tts_cached: Boolean(pre?.cached),
@@ -3576,9 +3618,6 @@ wss.on("connection", (ws: WebSocket, req: http.IncomingMessage) => {
       if (!isOwner) return;
       const nextCfg = voice.setVoiceConfig({
         voiceName: typeof payload.voiceName === "string" ? payload.voiceName : typeof payload.voice === "string" ? payload.voice : undefined,
-        perLanguageVoiceEnabled: typeof payload.perLanguageVoiceEnabled === "boolean" ? payload.perLanguageVoiceEnabled : undefined,
-        englishVoiceName: typeof payload.englishVoiceName === "string" ? payload.englishVoiceName : undefined,
-        urduVoiceName: typeof payload.urduVoiceName === "string" ? payload.urduVoiceName : undefined,
       });
       memory.remember("__jarvis_voice_name", nextCfg.voiceName, "system");
       memory.remember("__jarvis_voice_config", JSON.stringify(nextCfg), "system");
@@ -3765,7 +3804,8 @@ async function announceReminder(params: {
   let audioMime: string | null = null;
   const pref = jarvisAI.getPreferredLanguage();
   const remLang = pref || "en";
-  const remVoice = voice.resolveVoiceForLanguage(params.text, remLang);
+  const vc = voice.getVoiceConfig();
+  const remVoice = vc.voiceName;
   let remTts: Awaited<ReturnType<typeof voice.generateTtsAudio>> = null;
   if (allowVoice && manager.activeConnections.size > 0) {
     remTts = await voice.generateTtsAudio(params.text, remLang, { lockedVoiceName: remVoice });
@@ -3791,7 +3831,9 @@ async function announceReminder(params: {
       audio_base64: b64,
       audio_mime: audioMime,
       voice_name: remTts?.voiceName || remVoice,
-      tts_source: allowVoice ? (remTts ? "gemini" : "none") : "none",
+      tts_model: remTts?.model || vc.model,
+      tts_source: allowVoice ? (remTts ? "gemini-tts" : "none") : "none",
+      active_key: remTts?.activeKeyLabel || keyManager.getPublicStatus().activeLabel || "auto",
       tts_latency_ms: remTts?.latencyMs ?? 0,
       detected_language: remTts?.detectedLanguage || voice.detectLanguage(params.text),
       tts_failed: allowVoice && manager.activeConnections.size > 0 && !remTts,
@@ -3913,7 +3955,9 @@ async function startServer(): Promise<void> {
   if (savedCfgRaw) {
     try {
       const parsedCfg = JSON.parse(savedCfgRaw);
-      voice.setVoiceConfig(parsedCfg);
+      if (typeof parsedCfg?.voiceName === "string") {
+        voice.setVoiceConfig({ voiceName: parsedCfg.voiceName });
+      }
     } catch {
       if (savedVoice) voice.setConfiguredVoiceName(savedVoice);
     }

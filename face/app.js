@@ -4,6 +4,7 @@
   import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
   import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.1.0/firebase-app.js';
   import { getAuth, signInWithPopup, signOut, GoogleAuthProvider, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/11.1.0/firebase-auth.js';
+  import { VoiceGuard, normalizeClientVoiceSource } from 'jarvis-voice-guard';
 
   const IS_MOBILE = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
   let firebaseApp = null, firebaseAuth = null, workspaceConfig = null;
@@ -90,7 +91,7 @@
   let screenStream = null;
   let vadAudioCtx = null, vadAnalyser = null, vadTimer = null;
   let vadRecorder = null, vadChunks = [], vadSpeaking = false, vadLastSpeech = 0, vadStartTime = 0, vadSending = false;
-  let listeningHoldUntil = 0, speechFallbackGen = 0, speechFallbackTimer = null;
+  let listeningHoldUntil = 0;
 
   let avatarLoaded = false, introSent = false;
   let entranceActive = false, entranceElapsed = 0, walkPhase = 0;
@@ -131,15 +132,8 @@
   const chatOutputBannerText = document.getElementById('chat-output-banner-text');
   const voiceSelectEl = document.getElementById('voice-select');
   const voicePreviewBtn = document.getElementById('voice-preview-btn');
-  const perLangVoiceToggle = document.getElementById('per-lang-voice-toggle');
-  const perLangVoiceBox = document.getElementById('per-lang-voice-box');
-  const voiceEnSelectEl = document.getElementById('voice-en-select');
-  const voiceEnPreviewBtn = document.getElementById('voice-en-preview-btn');
-  const voiceUrSelectEl = document.getElementById('voice-ur-select');
-  const voiceUrPreviewBtn = document.getElementById('voice-ur-preview-btn');
-  const backupVoiceToggle = document.getElementById('backup-voice-toggle');
   const audioPrompt = document.getElementById('audio-prompt');
-  const backupVoiceChip = document.getElementById('backup-voice-chip');
+  const sysBuildLbl = document.getElementById('sys-build-lbl');
   const sidebar = document.getElementById('sidebar');
   const authOverlay = document.getElementById('auth-overlay');
   const connBanner = document.getElementById('conn-banner');
@@ -157,24 +151,44 @@
 
   // Voice consistency, silent-buffer AudioContext lock, IndexedDB greeting cache (2s cap), & dev assertion
   const IS_DEV_MODE = ['localhost', '127.0.0.1'].includes(location.hostname) || location.protocol === 'http:';
+  try {
+    localStorage.removeItem('jarvis_backup_voice_enabled');
+    localStorage.removeItem('jarvis_per_lang_voice');
+    localStorage.removeItem('jarvis_voice_en');
+    localStorage.removeItem('jarvis_voice_ur');
+  } catch {}
+
   let audioUnlocked = false;
   let greetingPrewarmed = false;
   let greetingPrewarmPromise = null;
   let pendingUnlockGreeting = null;
-  let backupVoiceEnabled = localStorage.getItem('jarvis_backup_voice_enabled') === 'true'; // Default OFF
-  let backupVoiceChipTimer = null;
+  let currentActiveKeyLabel = 'auto';
   let swControllerStatus = 'serviceWorker' in navigator ? 'registering' : 'unsupported';
-  const clientBuildVersion = document.querySelector('meta[name="jarvis-build"]')?.getAttribute('content') || 'dev';
+  let clientBuildVersion = document.querySelector('meta[name="jarvis-build"]')?.getAttribute('content') || 'dev';
+  if (sysBuildLbl) sysBuildLbl.textContent = clientBuildVersion;
   const clientGreetingCache = new Map();
   const turnLockedVoiceMap = new Map();
+
   const voiceConfig = {
     provider: 'gemini',
     voiceName: localStorage.getItem('jarvis_voice_name') || 'Charon',
     model: 'gemini-3.8-flash-lite-tts',
-    perLanguageVoiceEnabled: localStorage.getItem('jarvis_per_lang_voice') === 'true',
-    englishVoiceName: localStorage.getItem('jarvis_voice_en') || localStorage.getItem('jarvis_voice_name') || 'Charon',
-    urduVoiceName: localStorage.getItem('jarvis_voice_ur') || localStorage.getItem('jarvis_voice_name') || 'Charon',
+    liveModel: 'gemini-4-live',
   };
+
+  const voiceGuard = new VoiceGuard({
+    isDevMode: IS_DEV_MODE,
+    buildVersion: clientBuildVersion,
+    voiceName: voiceConfig.voiceName,
+    ttsModel: voiceConfig.model,
+    liveModel: voiceConfig.liveModel,
+    onChange: () => {
+      if (activeTabName === 'memory' && activeMindSubtab === 'issues') {
+        renderMindPane();
+      }
+    },
+  });
+
   const voiceDiagnostics = {
     configuredVoice: voiceConfig.voiceName,
     lastSource: 'none',
@@ -182,43 +196,39 @@
     lastLang: 'en',
     lastLatencyMs: 0,
     lastCached: false,
-    backupActive: false,
-    loadingActive: false,
     anomalyCount: 0,
     greetingStatus: 'pending',
     buildVersion: clientBuildVersion,
-    events: [],
   };
 
-  function resolveExpectedVoiceClient(langHint = '', textHint = '') {
-    if (!voiceConfig.perLanguageVoiceEnabled) {
-      return voiceConfig.voiceName || 'Charon';
-    }
-    const lh = String(langHint || '').trim().toLowerCase();
-    const isUrdu =
-      lh === 'ur' ||
-      lh === 'roman' ||
-      lh === 'mix' ||
-      lh === 'mixed' ||
-      /[\u0600-\u06FF]/.test(String(textHint || '')) ||
-      looksLikeRomanUrduClient(textHint || '');
-    return isUrdu ? (voiceConfig.urduVoiceName || voiceConfig.voiceName || 'Charon') : (voiceConfig.englishVoiceName || voiceConfig.voiceName || 'Charon');
+  function bindVoiceDebugBadgeUi() {
+    voiceGuard.bindDom({
+      root: document.getElementById('voice-debug-badge'),
+      pillBtn: document.getElementById('vdb-pill'),
+      dot: document.getElementById('vdb-dot'),
+      summary: document.getElementById('vdb-summary'),
+      panel: document.getElementById('vdb-panel'),
+      detailMeta: document.getElementById('vdb-detail-meta'),
+      list: document.getElementById('vdb-list'),
+      copyBtn: document.getElementById('vdb-copy-btn'),
+      closeBtn: document.getElementById('vdb-close-btn'),
+      onCopied: (ok, count) => {
+        showToast(ok ? `Copied ${count} voice debug entries` : 'Could not copy log', ok ? 'info' : 'warn');
+      },
+    });
+  }
+  bindVoiceDebugBadgeUi();
+
+  function syncBuildVersionClient(nextVer) {
+    if (!nextVer || typeof nextVer !== 'string') return;
+    clientBuildVersion = nextVer;
+    voiceDiagnostics.buildVersion = nextVer;
+    if (sysBuildLbl) sysBuildLbl.textContent = nextVer;
+    voiceGuard.setBuildVersion(nextVer);
   }
 
-  function assertVoiceConsistency(entry) {
-    const src = String(entry?.source || 'none');
-    const usedVoice = String(entry?.voice || '');
-    const expectedVoice = entry?.expectedVoice || resolveExpectedVoiceClient(entry?.lang, entry?.text);
-    const badProvider = src !== 'gemini' && !(src === 'browser' && backupVoiceEnabled);
-    const badVoice = src === 'gemini' && Boolean(expectedVoice) && usedVoice !== expectedVoice;
-    const isAnomaly = Boolean(badProvider || badVoice);
-    if (isAnomaly && IS_DEV_MODE) {
-      console.error(
-        `[Jarvis Voice Consistency Assertion] Unexpected audio source="${src}" voice="${usedVoice}" (expected provider="gemini", voice="${expectedVoice}", backupVoiceEnabled=${backupVoiceEnabled})`,
-        new Error('Voice consistency assertion trace').stack
-      );
-    }
-    return { isAnomaly, expectedVoice };
+  function resolveExpectedVoiceClient(_langHint = '', _textHint = '') {
+    return voiceConfig.voiceName || 'Charon';
   }
 
   function applyVoiceConfigClient(cfg = {}) {
@@ -229,78 +239,41 @@
     if (typeof cfg.model === 'string' && cfg.model.trim()) {
       voiceConfig.model = cfg.model.trim();
     }
-    if (typeof cfg.perLanguageVoiceEnabled === 'boolean') {
-      voiceConfig.perLanguageVoiceEnabled = cfg.perLanguageVoiceEnabled;
-      localStorage.setItem('jarvis_per_lang_voice', cfg.perLanguageVoiceEnabled ? 'true' : 'false');
-    }
-    if (typeof cfg.englishVoiceName === 'string' && cfg.englishVoiceName.trim()) {
-      voiceConfig.englishVoiceName = cfg.englishVoiceName.trim();
-      localStorage.setItem('jarvis_voice_en', voiceConfig.englishVoiceName);
-    }
-    if (typeof cfg.urduVoiceName === 'string' && cfg.urduVoiceName.trim()) {
-      voiceConfig.urduVoiceName = cfg.urduVoiceName.trim();
-      localStorage.setItem('jarvis_voice_ur', voiceConfig.urduVoiceName);
+    if (typeof cfg.liveModel === 'string' && cfg.liveModel.trim()) {
+      voiceConfig.liveModel = cfg.liveModel.trim();
     }
     voiceDiagnostics.configuredVoice = voiceConfig.voiceName;
     if (voiceSelectEl) voiceSelectEl.value = voiceConfig.voiceName;
-    if (perLangVoiceToggle) perLangVoiceToggle.checked = Boolean(voiceConfig.perLanguageVoiceEnabled);
-    if (perLangVoiceBox) perLangVoiceBox.style.display = voiceConfig.perLanguageVoiceEnabled ? 'flex' : 'none';
-    if (voiceEnSelectEl) voiceEnSelectEl.value = voiceConfig.englishVoiceName || voiceConfig.voiceName;
-    if (voiceUrSelectEl) voiceUrSelectEl.value = voiceConfig.urduVoiceName || voiceConfig.voiceName;
-    if (backupVoiceToggle) backupVoiceToggle.checked = Boolean(backupVoiceEnabled);
+    voiceGuard.setVoiceConfig({
+      voiceName: voiceConfig.voiceName,
+      model: voiceConfig.model,
+      liveModel: voiceConfig.liveModel,
+    });
   }
 
-  function recordVoiceDiagEvent(entry) {
-    const check = entry.skipAssert ? { isAnomaly: false, expectedVoice: entry.voice } : assertVoiceConsistency(entry);
-    const item = {
-      time: new Date().toISOString().slice(11, 19),
-      source: entry.source || 'none',
-      voice: entry.voice || voiceConfig.voiceName,
-      expectedVoice: check.expectedVoice || voiceConfig.voiceName,
-      lang: entry.lang || 'en',
-      acState: audioCtx ? audioCtx.state : 'uninitialized',
-      latencyMs: Number(entry.latencyMs || 0),
-      cached: Boolean(entry.cached),
-      anomaly: Boolean(check.isAnomaly || entry.anomaly),
-      note: entry.note || '',
-    };
-    voiceDiagnostics.lastSource = item.source;
-    voiceDiagnostics.lastVoiceUsed = item.voice;
-    voiceDiagnostics.lastLang = item.lang;
-    voiceDiagnostics.lastLatencyMs = item.latencyMs;
-    voiceDiagnostics.lastCached = item.cached;
-    if (item.anomaly) voiceDiagnostics.anomalyCount += 1;
-    voiceDiagnostics.events.unshift(item);
-    if (voiceDiagnostics.events.length > 20) voiceDiagnostics.events.length = 20;
-    if (activeTabName === 'memory' && activeMindSubtab === 'issues') {
-      renderMindPane();
-    }
-    return item;
-  }
-
-  function setVoiceStatusChip(mode, label = '') {
-    clearTimeout(backupVoiceChipTimer);
-    voiceDiagnostics.backupActive = mode === 'backup';
-    voiceDiagnostics.loadingActive = mode === 'loading';
-    if (!backupVoiceChip) return;
-    backupVoiceChip.classList.remove('loading', 'open');
-    if (mode === 'backup') {
-      backupVoiceChip.textContent = label ? `🔊 Backup voice (${label.slice(0, 18)})` : '🔊 Backup voice';
-      backupVoiceChip.title = 'Backup browser speech active (user-enabled fallback)';
-      backupVoiceChip.classList.add('open');
-    } else if (mode === 'loading') {
-      backupVoiceChip.textContent = label || '⏳ Voice loading';
-      backupVoiceChip.title = 'Gemini voice unavailable — staying silent with text';
-      backupVoiceChip.classList.add('loading', 'open');
-      backupVoiceChipTimer = setTimeout(() => {
-        backupVoiceChip.classList.remove('open', 'loading');
-        voiceDiagnostics.loadingActive = false;
-      }, 4000);
-    }
-  }
-
-  function setBackupVoiceChip(active, voiceLabel = '') {
-    setVoiceStatusChip(active ? 'backup' : 'off', voiceLabel);
+  function recordVoiceDiagEvent(entry = {}, { throwOnAnomaly = true } = {}) {
+    const rec = voiceGuard.recordAttempt(
+      {
+        source: entry.source || 'gemini-tts',
+        voiceName: entry.voiceName ?? entry.voice ?? voiceConfig.voiceName,
+        expectedVoice: entry.expectedVoice || voiceConfig.voiceName,
+        model: entry.model || (normalizeClientVoiceSource(entry.source) === 'gemini-live' ? voiceConfig.liveModel : voiceConfig.model),
+        key: entry.key || entry.activeKey || currentActiveKeyLabel || 'auto',
+        language: entry.language || entry.lang || 'en',
+        latencyMs: entry.latencyMs || 0,
+        cached: Boolean(entry.cached),
+        forceAnomaly: Boolean(entry.forceAnomaly || entry.anomaly),
+        note: entry.note || '',
+      },
+      { throwOnAnomaly }
+    );
+    voiceDiagnostics.lastSource = rec.source;
+    voiceDiagnostics.lastVoiceUsed = rec.voiceName;
+    voiceDiagnostics.lastLang = rec.language;
+    voiceDiagnostics.lastLatencyMs = rec.latencyMs;
+    voiceDiagnostics.lastCached = rec.cached;
+    voiceDiagnostics.anomalyCount = voiceGuard.anomalyCount;
+    return rec;
   }
 
   function updateVoiceStatusLabel() {
@@ -315,6 +288,7 @@
     if (audioPrompt) {
       audioPrompt.style.display = shouldSpeakOutput() && !audioUnlocked ? 'flex' : 'none';
     }
+    voiceGuard.setRuntimeStatus({ audioUnlocked, swStatus: swControllerStatus });
   }
 
   function normalizeOutputModeClient(raw) {
@@ -399,8 +373,7 @@
     const htmlPlaying = Boolean(fallbackAudioEl && !fallbackAudioEl.paused && !fallbackAudioEl.ended);
     const webAudioPlaying = Boolean(audioSourceNode);
     const liveAudioPlaying = liveScheduledSources.size > 0;
-    const synthSpeaking = Boolean(('speechSynthesis' in window) && window.speechSynthesis.speaking);
-    return Boolean(htmlPlaying || webAudioPlaying || liveAudioPlaying || synthSpeaking);
+    return Boolean(htmlPlaying || webAudioPlaying || liveAudioPlaying);
   }
 
   // Bidirectional status watchdog every 450ms:
@@ -1107,18 +1080,19 @@
     showHudNoticeChip(noticeText, severity, kind);
     if (kind === 'key_switch') refreshDashboard();
 
-    // Only announce key switch by voice if enabled AND output mode allows voice (never silent browser fallback)
+    // Only announce key switch by voice if enabled, output mode allows voice, AND Gemini TTS audio is attached
     if (kind === 'key_switch' && announceKeySwitches && shouldSpeakOutput()) {
-      if (msg.audio_base64 && (msg.tts_source || 'gemini') === 'gemini') {
+      if (msg.audio_base64 && normalizeClientVoiceSource(msg.tts_source || 'gemini-tts') === 'gemini-tts') {
         playAudioBase64(msg.audio_base64, '', false, msg.audio_mime || 'audio/wav', false, {
           requestId: msg.request_id,
-          source: 'gemini',
+          source: msg.tts_source || 'gemini-tts',
           voiceName: msg.voice_name,
+          expectedVoice: msg.voice_name,
+          model: msg.tts_model,
+          key: msg.active_key,
           language: msg.detected_language || 'en',
           latencyMs: msg.tts_latency_ms || 0,
         });
-      } else if (backupVoiceEnabled && (msg.announcement || noticeText)) {
-        speakBrowserFallback(msg.announcement || noticeText, false, false, { requestId: msg.request_id });
       }
     }
 
@@ -2507,7 +2481,9 @@
           audio_mime: record.audio_mime || 'audio/wav',
           voice_name: record.voice_name,
           detected_language: record.detected_language || 'en',
-          tts_source: 'gemini',
+          tts_source: 'gemini-tts',
+          tts_model: record.tts_model || voiceConfig.model,
+          active_key: record.active_key || currentActiveKeyLabel || 'auto',
           buildVersion: clientBuildVersion,
           expiresAt: Date.now() + GREETING_IDB_TTL_MS,
         });
@@ -2544,8 +2520,10 @@
           audio_base64: idbHit.audio_base64,
           audio_mime: idbHit.audio_mime || 'audio/wav',
           voice_name: idbHit.voice_name,
+          tts_model: idbHit.tts_model || voiceConfig.model,
+          active_key: idbHit.active_key || 'cache',
           detected_language: idbHit.detected_language || curLang,
-          tts_source: 'gemini',
+          tts_source: 'gemini-tts',
           tts_latency_ms: 0,
           cached: true,
         };
@@ -2565,28 +2543,16 @@
         const res = await apiFetch(`/api/voice/greeting?language=${encodeURIComponent(curLang)}&tts=${shouldSpeakOutput() ? '1' : '0'}`);
         if (res.ok) {
           const data = await res.json();
-          if (data.voice_name && !voiceConfig.perLanguageVoiceEnabled) {
-            voiceConfig.voiceName = data.voice_name;
-            voiceDiagnostics.configuredVoice = data.voice_name;
-            if (voiceSelectEl) voiceSelectEl.value = data.voice_name;
+          if (data.build_version) syncBuildVersionClient(data.build_version);
+          if (data.voice_name) {
+            applyVoiceConfigClient({ voiceName: data.voice_name, model: data.tts_model });
           }
-          if (data.audio_base64 && data.tts_source === 'gemini') {
+          if (data.audio_base64 && normalizeClientVoiceSource(data.tts_source) === 'gemini-tts') {
             clientGreetingCache.set(cacheKey, data);
             await writeGreetingIdb(cacheKey, data);
           }
           greetingPrewarmed = true;
           voiceDiagnostics.greetingStatus = data.audio_base64 ? (data.cached ? 'cached' : 'prewarmed') : 'text-only';
-          if (data.audio_base64) {
-            recordVoiceDiagEvent({
-              source: 'gemini',
-              voice: data.voice_name || curVoice,
-              expectedVoice: data.voice_name || curVoice,
-              lang: data.detected_language || curLang,
-              latencyMs: data.tts_latency_ms || 0,
-              cached: Boolean(data.cached),
-              note: 'Greeting prewarm',
-            });
-          }
           updateVoiceStatusLabel();
           return data;
         }
@@ -2613,7 +2579,7 @@
         appendJarvisLine(pre.text, true);
       }
       if (shouldSpeakOutput()) {
-        if (pre.audio_base64 && pre.tts_source === 'gemini') {
+        if (pre.audio_base64 && normalizeClientVoiceSource(pre.tts_source) === 'gemini-tts') {
           if (!audioUnlocked) {
             pendingUnlockGreeting = {
               requestId: introReqId,
@@ -2621,25 +2587,30 @@
               audio_base64: pre.audio_base64,
               audio_mime: pre.audio_mime || 'audio/wav',
               voice_name: expectedVoice,
+              tts_model: pre.tts_model || voiceConfig.model,
+              active_key: pre.active_key || currentActiveKeyLabel || 'auto',
               detected_language: pre.detected_language || 'en',
-              tts_source: 'gemini',
+              tts_source: 'gemini-tts',
               tts_latency_ms: pre.tts_latency_ms || 0,
               cached: Boolean(pre.cached),
             };
           } else {
             playAudioBase64(pre.audio_base64, pre.text, true, pre.audio_mime || 'audio/wav', false, {
               requestId: introReqId,
-              source: 'gemini',
+              source: pre.tts_source || 'gemini-tts',
               voiceName: expectedVoice,
               expectedVoice,
+              model: pre.tts_model || voiceConfig.model,
+              key: pre.active_key || currentActiveKeyLabel || 'auto',
               language: pre.detected_language || 'en',
               latencyMs: pre.tts_latency_ms || 0,
               cached: Boolean(pre.cached),
               isAutoIntro: true,
+              note: 'Greeting audio',
             });
           }
         } else {
-          // Audio not ready within 2s — skip speaking greeting and keep text only (never use browser speech)
+          // Audio not ready within 2s — stay completely silent with text only (no filler speech)
           if (!audioUnlocked) {
             pendingUnlockGreeting = {
               requestId: introReqId,
@@ -2650,23 +2621,12 @@
               detected_language: pre.detected_language || 'en',
               alreadyShownText: true,
             };
-          } else {
-            setVoiceStatusChip('loading', '⏳ Voice loading');
-            recordVoiceDiagEvent({
-              source: 'none',
-              voice: expectedVoice,
-              expectedVoice,
-              lang: pre.detected_language || 'en',
-              latencyMs: pre.tts_latency_ms || 0,
-              skipAssert: true,
-              note: 'Greeting skipped speech (2s cap / unavailable)',
-            });
           }
         }
       }
       return;
     }
-    // Timed out >2s on greeting prewarm: fetch text-only greeting silently without auto-speaking
+    // Timed out >2s on greeting prewarm: show text-only greeting silently, never speak before tap or with filler voice
     try {
       const curLang = langMode.value || 'auto';
       const txtRes = await apiFetch(`/api/voice/greeting?language=${encodeURIComponent(curLang)}&tts=0`);
@@ -2685,37 +2645,39 @@
     if (pendingUnlockGreeting) {
       const g = pendingUnlockGreeting;
       pendingUnlockGreeting = null;
-      if (g.audio_base64 && g.tts_source === 'gemini') {
+      if (g.audio_base64 && normalizeClientVoiceSource(g.tts_source) === 'gemini-tts') {
         playAudioBase64(g.audio_base64, g.text || '', true, g.audio_mime || 'audio/wav', false, {
           requestId: g.requestId,
-          source: 'gemini',
+          source: 'gemini-tts',
           voiceName: g.voice_name,
           expectedVoice: g.voice_name,
+          model: g.tts_model || voiceConfig.model,
+          key: g.active_key || currentActiveKeyLabel || 'auto',
           language: g.detected_language || 'en',
           latencyMs: g.tts_latency_ms || 0,
           cached: Boolean(g.cached),
+          note: 'Greeting after unlock',
         });
         return;
       }
     }
-    // Wait up to 2s for Gemini greeting audio if intro hasn't already spoken
-    if (!introSent || isPlayingAudio || audioQueue.length > 0) return;
+    // Do not interrupt active call or active reply; wait up to 2s for Gemini greeting audio if needed
+    if (!introSent || isPlayingAudio || audioQueue.length > 0 || activeCallType) return;
     const pre = await withClientTimeout(prewarmGreetingBeforeReady(false), 2000);
-    if (!pre) {
-      setVoiceStatusChip('loading', '⏳ Voice loading');
-      return;
-    }
-    if (pre.audio_base64 && pre.tts_source === 'gemini') {
+    if (pre && pre.audio_base64 && normalizeClientVoiceSource(pre.tts_source) === 'gemini-tts') {
       const gid = `intro-act-${++requestSeq}`;
       turnLockedVoiceMap.set(gid, pre.voice_name);
       playAudioBase64(pre.audio_base64, pre.text || '', true, pre.audio_mime || 'audio/wav', false, {
         requestId: gid,
-        source: 'gemini',
+        source: 'gemini-tts',
         voiceName: pre.voice_name,
         expectedVoice: pre.voice_name,
+        model: pre.tts_model || voiceConfig.model,
+        key: pre.active_key || currentActiveKeyLabel || 'auto',
         language: pre.detected_language || 'en',
         latencyMs: pre.tts_latency_ms || 0,
         cached: Boolean(pre.cached),
+        note: 'Greeting after unlock',
       });
     }
   }
@@ -2754,9 +2716,6 @@
     if (resumePromise) {
       try { await Promise.race([resumePromise, new Promise(r => setTimeout(r, 250))]); } catch {}
     }
-    if (backupVoiceEnabled && 'speechSynthesis' in window) {
-      try { window.speechSynthesis.getVoices(); } catch {}
-    }
 
     const ok = Boolean(audioCtx && audioCtx.state === 'running');
     audioUnlocked = ok;
@@ -2782,8 +2741,6 @@
 
   function stopActiveAudioSource() {
     audioPlaybackGen++;
-    speechFallbackGen++;
-    clearTimeout(speechFallbackTimer);
     clearLivePlaybackQueue();
     if (audioSourceNode) {
       try { audioSourceNode.onended = null; audioSourceNode.stop(0); audioSourceNode.disconnect(); } catch {}
@@ -2793,24 +2750,17 @@
       try { fallbackAudioEl.onplay = null; fallbackAudioEl.onended = null; fallbackAudioEl.onerror = null; fallbackAudioEl.pause(); fallbackAudioEl.src = ''; } catch {}
       fallbackAudioEl = null;
     }
-    window.__jarvisActiveUtter = null;
-    if ('speechSynthesis' in window) { try { window.speechSynthesis.cancel(); } catch {} }
     isPlayingAudio = false; isPreparingAudio = false; currentVoiceRms = 0;
   }
 
   function playViaHtmlAudio(bytes, mimeType = 'audio/wav', captionText = '', meta = {}) {
     return new Promise((resolve) => {
-      const check = assertVoiceConsistency({
-        source: meta.source || 'gemini',
-        voice: meta.voiceName || voiceConfig.voiceName,
-        expectedVoice: meta.expectedVoice,
-        lang: meta.language || 'en',
-        text: captionText,
+      voiceGuard.assertAudioPipeline({
+        source: meta.source || 'gemini-tts',
+        voiceName: meta.voiceName || voiceConfig.voiceName,
+        expectedVoice: meta.expectedVoice || voiceConfig.voiceName,
+        model: meta.model || voiceConfig.model,
       });
-      if (check.isAnomaly && !backupVoiceEnabled) {
-        resolve();
-        return;
-      }
       try {
         const blob = new Blob([bytes], { type: mimeType || 'audio/wav' });
         const url = URL.createObjectURL(blob);
@@ -2834,198 +2784,20 @@
     });
   }
 
-  function looksLikeRomanUrduClient(text) {
-    const words = String(text || '').toLowerCase().match(/\b[a-z]+\b/g) || [];
-    if (!words.length) return false;
-    const markers = new Set([
-      'aap','tum','mein','mujhe','mujy','mera','meri','mere','kaise','kese','kesy','kaisa','kaisi',
-      'kya','kia','kyun','kyn','kab','kahan','kaun','haan','nahi','nahin','nhi','hai','hei','hain',
-      'hoon','hun','hn','ho','raha','rahi','rha','rhi','bhai','yaar','theek','thk','bilkul','acha',
-      'accha','bohat','bahut','bht','karo','kro','krna','karna','batao','btao','sunao','puch','pooch',
-      'shukriya','salam','assalamualaikum','mausam','aaj','kal','din','abhi','sab','kuch','madad','kya'
-    ]);
-    let hits = 0;
-    for (const w of words) {
-      if (markers.has(w)) hits++;
-    }
-    return hits >= 2;
-  }
-
-  function pickMaleBrowserVoice(langGroup) {
-    const voices = window.speechSynthesis?.getVoices?.() || [];
-    if (!voices.length) return null;
-    const femaleAvoid = /\b(female|woman|girl|samantha|victoria|zira|hazel|sonia|libby|susan|aria|jenny|karen|moira|tessa|fiona|uzma|heera|kalpana|veena|neerja|swara|lekha|amelie|alice|anna|elsa|sara|katja|catherine|cortana|flo|shelley|sandy)\b|x-(hia|hie|urm|gba|sfb|tpf)/i;
-    const malePrefer = /\b(male|man|daniel|george|ryan|guy|david|mark|alex|fred|arthur|oliver|thomas|james|asad|salman|ravi|prabhat|madhur|hemant|charon|fenrir)\b|x-(hid|hic|gbd|rjs|iom|iob)/i;
-    const isEnMale = v => (v.lang || '').toLowerCase().startsWith('en') && !femaleAvoid.test(v.name);
-    const isUrMale = v => (v.lang || '').toLowerCase().startsWith('ur') && !femaleAvoid.test(v.name);
-    const isHiMale = v => (v.lang || '').toLowerCase().startsWith('hi') && !femaleAvoid.test(v.name);
-
-    let matching = [];
-    if (langGroup === 'ur') {
-      matching = voices.filter(isUrMale);
-      if (!matching.length) matching = voices.filter(isHiMale);
-    } else if (langGroup === 'roman') {
-      matching = voices.filter(isHiMale);
-      if (!matching.length) matching = voices.filter(isUrMale);
-    } else {
-      matching = voices.filter(isEnMale);
-    }
-
-    const nonFemaleAll = voices.filter(v => !femaleAvoid.test(v.name));
-    const pool = matching.length ? matching : (voices.filter(isEnMale).length ? voices.filter(isEnMale) : (nonFemaleAll.length ? nonFemaleAll : voices));
-    return (
-      pool.find(v => malePrefer.test(v.name)) ||
-      pool.find(v => (langGroup === 'roman' ? /hi-in|ur-pk/i : langGroup === 'ur' ? /ur-pk|hi-in/i : /en-gb|en-us/i).test(v.lang) && !femaleAvoid.test(v.name)) ||
-      pool[0] ||
-      null
-    );
-  }
-
-  function speakBrowserFallback(text, isAutoIntro = false, forceAudio = false, meta = {}) {
-    // STRICT RULE: Browser speechSynthesis is ONLY allowed if user explicitly turned on "Backup voice" in Settings.
-    if (!backupVoiceEnabled) {
-      if (meta.expectedVoice || meta.latencyMs || meta.wasTtsFailure) {
-        setVoiceStatusChip('loading', '⏳ Voice loading');
-        recordVoiceDiagEvent({
-          source: 'none',
-          voice: meta.expectedVoice || voiceConfig.voiceName,
-          expectedVoice: meta.expectedVoice || voiceConfig.voiceName,
-          lang: meta.language || 'en',
-          latencyMs: meta.latencyMs || 0,
-          anomaly: Boolean(meta.wasTtsFailure),
-          skipAssert: true,
-          note: 'Skipped speech (Gemini TTS unavailable; Backup voice OFF)',
-        });
-      }
-      isPlayingAudio = false;
-      setState(activeCallType ? 'listening' : 'idle');
-      return;
-    }
-    if (!text || !('speechSynthesis' in window) || masterVolume <= 0.02 || (!forceAudio && !shouldSpeakOutput())) {
-      isPlayingAudio = false;
-      setState(activeCallType ? 'listening' : 'idle');
-      return;
-    }
-    if (!audioUnlocked) {
-      updateVoiceStatusLabel();
-      setState('idle');
-      return;
-    }
-    try {
-      clearTimeout(speechFallbackTimer);
-      window.speechSynthesis.cancel();
-      const myGen = ++speechFallbackGen;
-      const utter = new SpeechSynthesisUtterance(text);
-      window.__jarvisActiveUtter = utter;
-      const hasUrduScript = /[\u0600-\u06FF]/.test(text);
-      const hasRoman = !hasUrduScript && looksLikeRomanUrduClient(text);
-      const langPref = langMode.value || 'auto';
-      let langGroup = 'en';
-      if (hasUrduScript || langPref === 'ur') {
-        langGroup = 'ur';
-        utter.lang = 'ur-PK';
-      } else if (hasRoman || langPref === 'roman') {
-        langGroup = 'roman';
-        utter.lang = 'hi-IN';
-      } else {
-        langGroup = 'en';
-        utter.lang = 'en-GB';
-      }
-      utter.volume = masterVolume;
-      utter.rate = langGroup === 'en' ? 0.98 : 0.94;
-      utter.pitch = 0.84;
-      const chosen = pickMaleBrowserVoice(langGroup);
-      if (chosen) utter.voice = chosen;
-      const chosenName = chosen ? `${chosen.name} (${chosen.lang})` : `Browser default (${utter.lang})`;
-
-      setVoiceStatusChip('backup', chosen?.name || utter.lang);
-      recordVoiceDiagEvent({
-        source: 'browser',
-        voice: chosenName,
-        expectedVoice: meta.expectedVoice || voiceConfig.voiceName,
-        lang: utter.lang,
-        latencyMs: meta.latencyMs || 0,
-        cached: false,
-        anomaly: true,
-        note: 'User-enabled backup browser TTS',
-      });
-
-      const finish = () => {
-        if (myGen !== speechFallbackGen) return;
-        clearTimeout(speechFallbackTimer);
-        window.__jarvisActiveUtter = null;
-        isPlayingAudio = false;
-        setState('idle');
-      };
-
-      utter.onstart = () => {
-        if (myGen !== speechFallbackGen) return;
-        markClientFirstAudio();
-        isPlayingAudio = true;
-        setState('speaking', null, { caption: text });
-      };
-      utter.onend = finish;
-      utter.onerror = finish;
-      window.speechSynthesis.speak(utter);
-
-      setTimeout(() => {
-        if (myGen === speechFallbackGen && !window.speechSynthesis.speaking && !window.speechSynthesis.pending) {
-          finish();
-        }
-      }, 2200);
-      speechFallbackTimer = setTimeout(finish, Math.max(5000, Math.min(28000, text.length * 105)));
-    } catch {
-      isPlayingAudio = false;
-      setState('idle');
-    }
-  }
-
   function playAudioBase64(b64, text = '', isFirst = false, mimeType = 'audio/wav', forceAudio = false, meta = {}) {
     if (!b64 || (!forceAudio && !shouldSpeakOutput())) return;
-    const reqId = meta.requestId || '';
-    const srcType = meta.source || 'gemini';
-    const langTag = meta.language || langMode.value || 'en';
-    const lockedForTurn = reqId ? turnLockedVoiceMap.get(reqId) : null;
-    const expectedVoice = meta.expectedVoice || lockedForTurn || resolveExpectedVoiceClient(langTag, text);
-    const actualVoice = meta.voiceName || expectedVoice;
-    if (reqId && !lockedForTurn && expectedVoice) {
-      turnLockedVoiceMap.set(reqId, expectedVoice);
-    }
-
-    const check = assertVoiceConsistency({
-      source: srcType,
-      voice: actualVoice,
-      expectedVoice,
-      lang: langTag,
-      text,
-    });
-    if (check.isAnomaly) {
-      recordVoiceDiagEvent({
-        source: srcType,
-        voice: actualVoice,
-        expectedVoice,
-        lang: langTag,
-        latencyMs: meta.latencyMs || 0,
-        cached: Boolean(meta.cached),
-        anomaly: true,
-        note: 'Blocked non-consistent audio playback',
-      });
-      if (!backupVoiceEnabled) {
-        setVoiceStatusChip('loading', '⏳ Voice blocked');
-        return;
-      }
-    }
-
     if (!audioUnlocked && !forceAudio) {
       if (meta.isAutoIntro) {
         pendingUnlockGreeting = {
-          requestId: reqId || `intro-${Date.now()}`,
+          requestId: meta.requestId || `intro-${Date.now()}`,
           text,
           audio_base64: b64,
           audio_mime: mimeType || 'audio/wav',
-          voice_name: actualVoice,
-          detected_language: langTag,
-          tts_source: srcType,
+          voice_name: meta.voiceName || voiceConfig.voiceName,
+          tts_model: meta.model || voiceConfig.model,
+          active_key: meta.key || currentActiveKeyLabel || 'auto',
+          detected_language: meta.language || langMode.value || 'en',
+          tts_source: normalizeClientVoiceSource(meta.source || 'gemini-tts'),
           tts_latency_ms: meta.latencyMs || 0,
           cached: Boolean(meta.cached),
         };
@@ -3034,17 +2806,36 @@
       return;
     }
 
-    try {
-      setVoiceStatusChip('off');
-      recordVoiceDiagEvent({
+    const reqId = meta.requestId || '';
+    const srcType = normalizeClientVoiceSource(meta.source || 'gemini-tts');
+    const langTag = meta.language || langMode.value || 'en';
+    const lockedForTurn = reqId ? turnLockedVoiceMap.get(reqId) : null;
+    const expectedVoice = meta.expectedVoice || lockedForTurn || voiceConfig.voiceName;
+    const actualVoice = meta.voiceName || expectedVoice;
+    if (reqId && !lockedForTurn && expectedVoice) {
+      turnLockedVoiceMap.set(reqId, expectedVoice);
+    }
+
+    // Record attempt & enforce strict Gemini TTS + configured voiceName assertion (throws in dev if invalid)
+    const rec = recordVoiceDiagEvent(
+      {
         source: srcType,
-        voice: actualVoice,
+        voiceName: actualVoice,
         expectedVoice,
-        lang: langTag,
+        model: meta.model || voiceConfig.model,
+        key: meta.key || currentActiveKeyLabel || 'auto',
+        language: langTag,
         latencyMs: meta.latencyMs || 0,
         cached: Boolean(meta.cached),
-        note: meta.note || (isFirst ? 'First chunk' : 'Stream chunk'),
-      });
+        note: meta.note || (isFirst ? 'Sentence audio' : 'Stream chunk'),
+      },
+      { throwOnAnomaly: true }
+    );
+    if (rec.anomaly) {
+      return;
+    }
+
+    try {
       const bin = atob(b64);
       const bytes = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
@@ -3056,6 +2847,7 @@
         source: srcType,
         voiceName: actualVoice,
         expectedVoice,
+        model: meta.model || voiceConfig.model,
         language: langTag,
       });
       if (!isPlayingAudio && !isPreparingAudio) processAudioQueue();
@@ -3077,7 +2869,7 @@
     const myGen = ++audioPlaybackGen;
     const unlocked = await ensureAudioUnlocked(false);
     if (!unlocked) {
-      // Wait for explicit tap gesture on "Tap to activate Jarvis" rather than falling back to female voice
+      // Wait cleanly for "Tap to activate Jarvis" — zero substitute voice
       isPreparingAudio = false;
       isPlayingAudio = false;
       updateVoiceStatusLabel();
@@ -3092,6 +2884,13 @@
       setState('idle');
       return;
     }
+
+    voiceGuard.assertAudioPipeline({
+      source: item.source,
+      voiceName: item.voiceName,
+      expectedVoice: item.expectedVoice,
+      model: item.model,
+    });
 
     if (wakeEnabled && !activeCallType && !micPermissionDenied && !isRecognizing) {
       setTimeout(startRecognition, 120);
@@ -3164,12 +2963,16 @@
   function updateActiveKeyBadge(labelOrStatus) {
     if (!labelOrStatus) return;
     let shortLbl = 'Auto';
+    let rawLbl = 'auto';
     if (typeof labelOrStatus === 'string') {
+      rawLbl = labelOrStatus;
       shortLbl = labelOrStatus.replace('Gemini Key ', 'G').replace('Groq Backup ', 'Groq ').replace('Gemini Default', 'G-Def');
     } else if (labelOrStatus.activeLabel) {
+      rawLbl = labelOrStatus.activeLabel;
       const prefix = labelOrStatus.selectedId === 'auto' ? 'Auto: ' : '';
       shortLbl = prefix + labelOrStatus.activeLabel.replace('Gemini Key ', 'G').replace('Groq Backup ', 'Groq ').replace('Gemini Default', 'G-Def');
     }
+    currentActiveKeyLabel = rawLbl || 'auto';
     if (btnKeySelect) btnKeySelect.textContent = `🔑 ${shortLbl}`;
     if (mobKeySelect) mobKeySelect.textContent = `🔑 API Key: ${shortLbl}`;
   }
@@ -3384,6 +3187,8 @@
       if (msg.type === 'auth_ok') {
         authRole = msg.role || authRole;
         authTrustLevel = msg.trust_level || authTrustLevel;
+        if (msg.voice_config) applyVoiceConfigClient(msg.voice_config);
+        if (msg.build_version) syncBuildVersionClient(msg.build_version);
         updateAuthRoleUi();
         ws.send(JSON.stringify({ type: 'set_language', language: langMode.value || 'auto' }));
         ws.send(JSON.stringify({ type: 'set_output_mode', mode: outputMode }));
@@ -3444,21 +3249,17 @@
         else recordLiveTranscript('jarvis', textMsg);
         showToast(msg.title ? `📌 ${msg.title}` : '📌 Proactive Alert');
         playHudSfx('alert');
-        if (shouldSpeakOutput()) {
-          if (msg.audio_base64 && (msg.tts_source || 'gemini') === 'gemini') {
-            playAudioBase64(msg.audio_base64, msg.text || '', true, msg.audio_mime || 'audio/wav', false, {
-              source: 'gemini',
-              voiceName: msg.voice_name,
-              language: msg.detected_language || 'en',
-              latencyMs: msg.tts_latency_ms || 0,
-            });
-          } else if (msg.tts_failed) {
-            speakBrowserFallback(msg.text || '', false, false, {
-              expectedVoice: msg.voice_name,
-              language: msg.detected_language || 'en',
-              wasTtsFailure: true,
-            });
-          }
+        if (shouldSpeakOutput() && msg.audio_base64 && normalizeClientVoiceSource(msg.tts_source) === 'gemini-tts') {
+          playAudioBase64(msg.audio_base64, msg.text || '', true, msg.audio_mime || 'audio/wav', false, {
+            source: msg.tts_source || 'gemini-tts',
+            voiceName: msg.voice_name,
+            expectedVoice: msg.voice_name,
+            model: msg.tts_model || voiceConfig.model,
+            key: msg.active_key || currentActiveKeyLabel || 'auto',
+            language: msg.detected_language || 'en',
+            latencyMs: msg.tts_latency_ms || 0,
+            note: 'Proactive alert',
+          });
         }
         if (document.getElementById('proactive-modal')?.classList.contains('open')) void refreshProactiveInsights();
         renderHudThoughtStream();
@@ -3472,22 +3273,17 @@
         activeJarvisBubble = null;
         if (shouldShowAssistantText()) addChatBubble('jarvis', `⏰ ${msg.text}`);
         else recordLiveTranscript('jarvis', `⏰ ${msg.text}`);
-        if (!msg.silent_quiet_hours && shouldSpeakOutput()) {
-          if (msg.audio_base64 && (msg.tts_source || 'gemini') === 'gemini') {
-            playAudioBase64(msg.audio_base64, msg.text, true, msg.audio_mime || 'audio/wav', false, {
-              source: 'gemini',
-              voiceName: msg.voice_name,
-              language: msg.detected_language || 'en',
-              latencyMs: msg.tts_latency_ms || 0,
-            });
-          } else {
-            speakBrowserFallback(msg.text, false, false, {
-              expectedVoice: msg.voice_name,
-              language: msg.detected_language || 'en',
-              latencyMs: msg.tts_latency_ms || 0,
-              wasTtsFailure: true,
-            });
-          }
+        if (!msg.silent_quiet_hours && shouldSpeakOutput() && msg.audio_base64 && normalizeClientVoiceSource(msg.tts_source) === 'gemini-tts') {
+          playAudioBase64(msg.audio_base64, msg.text, true, msg.audio_mime || 'audio/wav', false, {
+            source: msg.tts_source || 'gemini-tts',
+            voiceName: msg.voice_name,
+            expectedVoice: msg.voice_name,
+            model: msg.tts_model || voiceConfig.model,
+            key: msg.active_key || currentActiveKeyLabel || 'auto',
+            language: msg.detected_language || 'en',
+            latencyMs: msg.tts_latency_ms || 0,
+            note: 'Reminder alert',
+          });
         }
         const remActions = (msg.todo_id && msg.can_snooze)
           ? [
@@ -3586,25 +3382,17 @@
         const lockedV = msg.locked_voice || (msg.request_id ? turnLockedVoiceMap.get(msg.request_id) : null) || msg.voice_name;
         playAudioBase64(msg.audio_base64, captionForAudio, isFirst, msg.audio_mime || 'audio/wav', isTestAudio, {
           requestId: msg.request_id || (msg.action === 'intro' ? 'intro' : null),
-          source: msg.tts_source || 'gemini',
+          source: msg.tts_source || 'gemini-tts',
           voiceName: msg.voice_name || lockedV,
           expectedVoice: lockedV,
+          model: msg.tts_model || voiceConfig.model,
+          key: msg.active_key || currentActiveKeyLabel || 'auto',
           latencyMs: msg.tts_latency_ms || 0,
           cached: Boolean(msg.tts_cached),
           language: msg.detected_language || msg.language || 'en',
           isAutoIntro: msg.action === 'intro',
+          note: isTestAudio ? 'Test audio' : (isFirst ? 'First sentence' : 'Stream chunk'),
         });
-      } else if (msg.type === 'response' && sentenceText && (isTestAudio || shouldSpeakOutput())) {
-        const expectedV = msg.locked_voice || msg.voice_name || resolveExpectedVoiceClient(msg.detected_language || msg.language, sentenceText);
-        if (msg.tts_failed || !msg.suppress_audio) {
-          speakBrowserFallback(sentenceText, msg.action === 'intro', isTestAudio, {
-            requestId: msg.request_id || (msg.action === 'intro' ? 'intro' : null),
-            expectedVoice: expectedV,
-            language: msg.detected_language || msg.language || 'en',
-            latencyMs: msg.tts_latency_ms || 0,
-            wasTtsFailure: Boolean(msg.tts_failed),
-          });
-        }
       }
     };
     ws.onerror = () => {
@@ -3647,7 +3435,8 @@
 
   async function sendUserMessage(text) {
     if (!text?.trim() && !pendingImageBase64) return;
-    void ensureAudioUnlocked(true);
+    pendingUnlockGreeting = null;
+    await ensureAudioUnlocked(true);
     const clean = (text || 'What do you see in this image?').trim();
     const hasLiveScreen = Boolean(screenStream && screenStream.getVideoTracks().some(t => t.readyState === 'live'));
     const shouldAttachLiveVisual =
@@ -3694,22 +3483,20 @@
         if (res.ok && data.reply) {
           markFirstTokenArrived();
           appendJarvisLine(data.reply, true, null);
-          if (data.audio_base64 && shouldSpeakOutput()) {
+          if (data.audio_base64 && shouldSpeakOutput() && normalizeClientVoiceSource(data.tts_source) === 'gemini-tts') {
             playAudioBase64(data.audio_base64, data.reply, true, data.audio_mime || 'audio/wav', false, {
-              source: data.tts_source || 'gemini',
+              source: data.tts_source || 'gemini-tts',
               voiceName: data.voice_name,
               expectedVoice: data.voice_name,
+              model: data.tts_model || voiceConfig.model,
+              key: data.active_key || currentActiveKeyLabel || 'auto',
               language: data.detected_language || selectedLang,
               latencyMs: data.tts_latency_ms || 0,
+              note: 'Vision reply',
             });
-          } else if (shouldSpeakOutput()) {
-            speakBrowserFallback(data.reply, false, false, {
-              expectedVoice: data.voice_name,
-              language: data.detected_language || selectedLang,
-              latencyMs: data.tts_latency_ms || 0,
-              wasTtsFailure: Boolean(data.tts_failed),
-            });
-          } else setState('idle');
+          } else {
+            setState('idle');
+          }
         } else {
           transitionError(data?.detail || 'Could not analyze photo right now.');
         }
@@ -3763,10 +3550,49 @@
     return btoa(binary);
   }
 
-  async function playLivePcm24k(base64Str) {
+  let liveTurnMeta = {
+    model: voiceConfig.liveModel,
+    voiceName: voiceConfig.voiceName,
+    key: 'auto',
+    language: 'auto',
+  };
+  let liveTurnAudioLogged = false;
+
+  async function playLivePcm24k(base64Str, msgMeta = {}) {
     if (!base64Str || !shouldSpeakOutput()) return;
-    const unlocked = await ensureAudioUnlocked();
-    if (!unlocked || !audioCtx) return;
+    if (!audioUnlocked || !audioCtx || audioCtx.state !== 'running') {
+      updateVoiceStatusLabel();
+      return;
+    }
+
+    const sourceTag = normalizeClientVoiceSource(msgMeta.tts_source || 'gemini-live');
+    const voiceUsed = msgMeta.voice_name || liveTurnMeta.voiceName || voiceConfig.voiceName;
+    const modelUsed = msgMeta.model || liveTurnMeta.model || voiceConfig.liveModel;
+    const keyUsed = msgMeta.active_key || liveTurnMeta.key || currentActiveKeyLabel || 'auto';
+    const langUsed = msgMeta.language || liveTurnMeta.language || langMode.value || 'auto';
+
+    voiceGuard.assertAudioPipeline({
+      source: sourceTag,
+      voiceName: voiceUsed,
+      expectedVoice: voiceConfig.voiceName,
+      model: modelUsed,
+    });
+
+    if (!liveTurnAudioLogged) {
+      liveTurnAudioLogged = true;
+      recordVoiceDiagEvent(
+        {
+          source: sourceTag,
+          voiceName: voiceUsed,
+          expectedVoice: voiceConfig.voiceName,
+          model: modelUsed,
+          key: keyUsed,
+          language: langUsed,
+          note: 'Live audio turn',
+        },
+        { throwOnAnomaly: true }
+      );
+    }
 
     try {
       const bin = atob(base64Str);
@@ -3817,6 +3643,7 @@
 
   function stopLiveVoiceEngine() {
     liveReady = false;
+    liveTurnAudioLogged = false;
     liveVadActive = false;
     liveVadSpeechFrames = 0;
     liveUserBubble = null;
@@ -3940,21 +3767,53 @@
 
       if (msg.type === 'live_ready') {
         liveReady = true;
+        liveTurnAudioLogged = false;
+        liveTurnMeta = {
+          model: msg.model || voiceConfig.liveModel,
+          voiceName: msg.voice_name || voiceConfig.voiceName,
+          key: msg.active_key || currentActiveKeyLabel || 'auto',
+          language: langMode.value || 'auto',
+        };
+        voiceGuard.setLiveMeta(liveTurnMeta);
+        if (msg.voice_name && msg.voice_name !== voiceConfig.voiceName) {
+          recordVoiceDiagEvent(
+            {
+              source: msg.tts_source || 'gemini-live',
+              voiceName: msg.voice_name,
+              expectedVoice: voiceConfig.voiceName,
+              model: liveTurnMeta.model,
+              key: liveTurnMeta.key,
+              language: liveTurnMeta.language,
+              note: msg.reconnected ? 'Live reconnect voice mismatch' : 'Live ready voice mismatch',
+            },
+            { throwOnAnomaly: true }
+          );
+        }
         document.getElementById('call-type-label').innerText =
-          type === 'video' ? '⚡ GEMINI LIVE VIDEO + BARGE-IN' : '⚡ GEMINI LIVE AUDIO + BARGE-IN';
-        showToast('⚡ Gemini Live Voice active — speak naturally');
+          type === 'video' ? `⚡ GEMINI LIVE VIDEO (${liveTurnMeta.voiceName})` : `⚡ GEMINI LIVE (${liveTurnMeta.voiceName})`;
+        showToast(msg.reconnected ? `⚡ Live reconnected (${liveTurnMeta.voiceName})` : `⚡ Gemini Live active (${liveTurnMeta.voiceName})`);
         startLiveMicPump(stream, myCallGen);
         ensureLiveVideoLoop();
         return;
       }
 
       if (msg.type === 'live_audio' && msg.data) {
-        void playLivePcm24k(msg.data);
+        if (msg.voice_name || msg.model || msg.active_key) {
+          liveTurnMeta = {
+            model: msg.model || liveTurnMeta.model,
+            voiceName: msg.voice_name || liveTurnMeta.voiceName,
+            key: msg.active_key || liveTurnMeta.key,
+            language: msg.language || liveTurnMeta.language,
+          };
+          voiceGuard.setLiveMeta(liveTurnMeta);
+        }
+        void playLivePcm24k(msg.data, msg);
         return;
       }
 
       if (msg.type === 'live_interrupted') {
         clearLivePlaybackQueue();
+        liveTurnAudioLogged = false;
         isPlayingAudio = false;
         currentVoiceRms = 0;
         liveAssistantBubble = null;
@@ -3999,6 +3858,7 @@
         const aTxt = liveAssistantBubble?.querySelector('.msg-body')?.textContent || liveAssistantBubble?.querySelector('span')?.textContent;
         if (uTxt) recordLiveTranscript('user', uTxt);
         if (aTxt) recordLiveTranscript('jarvis', aTxt);
+        liveTurnAudioLogged = false;
         liveUserBubble = null;
         liveAssistantBubble = null;
         refreshDashboard();
@@ -4050,7 +3910,7 @@
   }
 
   async function startCall(type) {
-    await ensureAudioUnlocked();
+    await ensureAudioUnlocked(true);
     if (activeCallType === type) { endCall(); return; }
     if (activeCallType) endCall(false);
     stopRecognition();
@@ -5882,9 +5742,7 @@
       vHdr.append(vTitle, vTestBtn);
       voiceCard.appendChild(vHdr);
 
-      const curVoiceName = voiceConfig.perLanguageVoiceEnabled
-        ? `${voiceConfig.englishVoiceName}/${voiceConfig.urduVoiceName}`
-        : (vdSrv.configuredVoice || voiceConfig.voiceName || 'Charon');
+      const curVoiceName = vdSrv.configuredVoice || voiceConfig.voiceName || 'Charon';
       const activeSrc = voiceDiagnostics.lastSource !== 'none' ? voiceDiagnostics.lastSource : (vdSrv.lastSource || 'none');
       const acState = audioCtx ? audioCtx.state : 'uninitialized';
       const lastTtsMs = voiceDiagnostics.lastLatencyMs || vdSrv.lastLatencyMs || 0;
@@ -5892,8 +5750,8 @@
       vStatGrid.className = 'stat-grid';
       vStatGrid.style.marginTop = '6px';
       vStatGrid.innerHTML = `
-        <div class="stat-box"><div class="num" style="font-size:13px;color:var(--accent-cyan);">${escapeHtml(curVoiceName)}</div><div class="lbl">${voiceConfig.perLanguageVoiceEnabled ? 'EN/UR Voices' : 'Single Voice'}</div></div>
-        <div class="stat-box"><div class="num" style="font-size:13px;color:${activeSrc === 'browser' ? '#f87171' : activeSrc === 'gemini' ? 'var(--accent-green)' : 'var(--accent-gold)'};">${escapeHtml(String(activeSrc).toUpperCase())}</div><div class="lbl">Provider</div></div>
+        <div class="stat-box"><div class="num" style="font-size:13px;color:var(--accent-cyan);">${escapeHtml(curVoiceName)}</div><div class="lbl">Single Voice</div></div>
+        <div class="stat-box"><div class="num" style="font-size:13px;color:${activeSrc === 'gemini-tts' || activeSrc === 'gemini-live' ? 'var(--accent-green)' : '#f87171'};">${escapeHtml(String(activeSrc).toUpperCase())}</div><div class="lbl">Provider</div></div>
         <div class="stat-box"><div class="num" style="font-size:13px;color:${acState === 'running' ? 'var(--accent-green)' : '#f87171'};">${escapeHtml(acState)}</div><div class="lbl">AudioContext</div></div>
         <div class="stat-box"><div class="num" style="font-size:13px;color:${voiceDiagnostics.anomalyCount > 0 ? '#f87171' : 'var(--accent-cyan)'};">${Math.round(lastTtsMs)}ms</div><div class="lbl">${voiceDiagnostics.anomalyCount > 0 ? `${voiceDiagnostics.anomalyCount} Anomalies` : 'Last TTS'}${voiceDiagnostics.lastCached || vdSrv.lastCached ? ' (cached)' : ''}</div></div>`;
       voiceCard.appendChild(vStatGrid);
@@ -5901,25 +5759,40 @@
       const vMeta = document.createElement('div');
       vMeta.style.cssText = 'font-family:var(--font-mono);font-size:10px;color:var(--text-muted);margin-top:6px;line-height:1.5;white-space:pre-line;';
       vMeta.textContent =
-        `Model: ${voiceConfig.model} • Last Spoken: ${voiceDiagnostics.lastVoiceUsed || vdSrv.lastVoiceUsed || curVoiceName} [${voiceDiagnostics.lastLang}]\n` +
+        `TTS Model: ${voiceConfig.model} • Live Model: ${voiceConfig.liveModel} • Key: ${vdSrv.lastKeyLabel || currentActiveKeyLabel}\n` +
+        `Last Spoken: ${voiceDiagnostics.lastVoiceUsed || vdSrv.lastVoiceUsed || curVoiceName} [${voiceDiagnostics.lastLang}]\n` +
         `Audio Unlocked: ${audioUnlocked ? 'YES' : 'NO (Tap overlay required)'} • Greeting: ${voiceDiagnostics.greetingStatus}\n` +
-        `Per-Lang Voice: ${voiceConfig.perLanguageVoiceEnabled ? `ON (EN:${voiceConfig.englishVoiceName}, UR:${voiceConfig.urduVoiceName})` : 'OFF (1 voice everywhere)'}\n` +
-        `Backup Browser Fallback: ${backupVoiceEnabled ? 'ON (User Enabled)' : 'OFF (Strict Gemini only)'} • Retries: ${vdSrv.lastRetries || 0}\n` +
+        `Strict Mode: Single Gemini voice across ALL languages (no browser voice fallback) • Retries: ${vdSrv.lastRetries || 0}\n` +
         `Build: ${latestDash.build_version || voiceDiagnostics.buildVersion} • SW: ${swControllerStatus}`;
       voiceCard.appendChild(vMeta);
 
-      if (voiceDiagnostics.events.length) {
+      const diagEntries = voiceGuard.getRecentEntries(50);
+      if (diagEntries.length) {
         const veTitle = document.createElement('div');
-        veTitle.style.cssText = 'font-size:10.5px;color:var(--accent-cyan);margin-top:8px;font-weight:700;letter-spacing:0.04em;';
-        veTitle.textContent = 'PER-SENTENCE VOICE LOG';
+        veTitle.style.cssText = 'display:flex;justify-content:space-between;align-items:center;font-size:10.5px;color:var(--accent-cyan);margin-top:8px;font-weight:700;letter-spacing:0.04em;';
+        const veTitleTxt = document.createElement('span');
+        veTitleTxt.textContent = `PER-SENTENCE VOICE LOG (${diagEntries.length}/50)`;
+        const copyLogBtn = document.createElement('button');
+        copyLogBtn.type = 'button';
+        copyLogBtn.className = 'small-btn';
+        copyLogBtn.textContent = '📋 Copy debug log';
+        copyLogBtn.onclick = async () => {
+          try {
+            await navigator.clipboard.writeText(voiceGuard.formatDebugLog());
+            showToast(`Copied ${diagEntries.length} voice debug entries`);
+          } catch {
+            showToast('Could not copy debug log', 'warn');
+          }
+        };
+        veTitle.append(veTitleTxt, copyLogBtn);
         const veBox = document.createElement('div');
-        veBox.style.cssText = 'max-height:140px;overflow-y:auto;margin-top:4px;padding:6px;border-radius:7px;background:rgba(2,6,23,0.65);border:1px solid rgba(56,189,248,0.14);font-family:var(--font-mono);font-size:10px;line-height:1.5;display:flex;flex-direction:column;gap:3px;';
-        voiceDiagnostics.events.forEach(ev => {
+        veBox.style.cssText = 'max-height:160px;overflow-y:auto;margin-top:4px;padding:6px;border-radius:7px;background:rgba(2,6,23,0.65);border:1px solid rgba(56,189,248,0.14);font-family:var(--font-mono);font-size:10px;line-height:1.5;display:flex;flex-direction:column;gap:3px;';
+        diagEntries.forEach(ev => {
           const line = document.createElement('div');
           if (ev.anomaly) {
             line.style.cssText = 'color:#f87171;background:rgba(239,68,68,0.14);border-left:2px solid #ef4444;padding:2px 5px;border-radius:3px;';
           }
-          line.innerHTML = `<span style="color:${ev.anomaly ? '#fca5a5' : 'var(--text-muted)'};">[${escapeHtml(ev.time)}]</span> <b>${escapeHtml(ev.source)}</b> • ${escapeHtml(ev.voice)} • lang:${escapeHtml(ev.lang)} • AC:${escapeHtml(ev.acState || acState)} • ${Math.round(ev.latencyMs)}ms${ev.cached ? ' (cached)' : ''}${ev.note ? ` — ${escapeHtml(ev.note)}` : ''}`;
+          line.textContent = `[${ev.time}] ${ev.source} • ${ev.voiceName} • ${ev.model} • ${ev.key} • lang:${ev.language} • ${Math.round(ev.latencyMs)}ms${ev.cached ? ' (cached)' : ''} • ${ev.buildVersion}${ev.note ? ` — ${ev.note}` : ''}`;
           veBox.appendChild(line);
         });
         voiceCard.append(veTitle, veBox);
@@ -6235,6 +6108,7 @@
       });
       if (latestDash.key_status) updateActiveKeyBadge(latestDash.key_status);
       if (latestDash.voice_config) applyVoiceConfigClient(latestDash.voice_config);
+      if (latestDash.build_version) syncBuildVersionClient(latestDash.build_version);
       if (latestDash.desktop_agent) updatePcAgentBadge(Boolean(latestDash.desktop_agent.connected), latestDash.desktop_agent.agent || null);
       if (latestDash.user_mood) setMood(latestDash.user_mood);
       if (latestDash.location_context) applyResolvedContext(latestDash.location_context, latestDash.time_debug || null);
@@ -6792,10 +6666,7 @@
       if (ws?.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({ type: 'test_audio' }));
         showToast('Testing Gemini voice output...');
-      } else if (backupVoiceEnabled) {
-        speakBrowserFallback('Audio test from backup browser voice, Sir.', false, true);
       } else {
-        setVoiceStatusChip('loading', '⏳ Voice loading');
         showToast('Connecting to Gemini voice server...', 'warn');
       }
     });
@@ -6917,21 +6788,21 @@
         body: JSON.stringify({ voiceName, language }),
       });
       const d = await r.json();
-      if (r.ok && d.audio_base64) {
+      if (r.ok && d.audio_base64 && normalizeClientVoiceSource(d.tts_source) === 'gemini-tts') {
         playAudioBase64(d.audio_base64, d.text || `Previewing ${voiceName}`, true, d.audio_mime || 'audio/wav', true, {
-          source: 'gemini',
+          source: d.tts_source || 'gemini-tts',
           voiceName: d.voice_name || voiceName,
           expectedVoice: voiceName,
+          model: d.tts_model || voiceConfig.model,
+          key: d.active_key || currentActiveKeyLabel || 'auto',
           language: d.detected_language || language,
           latencyMs: d.tts_latency_ms || 0,
           note: 'Voice preview',
         });
       } else {
-        setVoiceStatusChip('loading', '⏳ Voice loading');
         showToast(`Gemini preview unavailable for ${voiceName}`, 'warn');
       }
     } catch {
-      setVoiceStatusChip('loading', '⏳ Voice loading');
       showToast('Voice preview failed', 'warn');
     } finally {
       if (btnEl) { btnEl.disabled = false; }
@@ -6949,56 +6820,6 @@
       const v = voiceSelectEl?.value || voiceConfig.voiceName || 'Charon';
       const lp = langMode.value === 'ur' || langMode.value === 'roman' ? 'ur' : 'en';
       void previewGeminiVoice(v, lp, voicePreviewBtn);
-    };
-  }
-  if (perLangVoiceToggle) {
-    perLangVoiceToggle.onchange = () => {
-      const enabled = Boolean(perLangVoiceToggle.checked);
-      void saveVoiceConfigPatch(
-        {
-          perLanguageVoiceEnabled: enabled,
-          englishVoiceName: voiceEnSelectEl?.value || voiceConfig.voiceName,
-          urduVoiceName: voiceUrSelectEl?.value || voiceConfig.voiceName,
-        },
-        enabled ? 'Per-language Gemini voice enabled' : 'Single Gemini voice enabled everywhere'
-      );
-    };
-  }
-  if (voiceEnSelectEl) {
-    voiceEnSelectEl.onchange = () => {
-      const nextEn = voiceEnSelectEl.value || 'Charon';
-      void saveVoiceConfigPatch({ englishVoiceName: nextEn }, `English voice: ${nextEn}`);
-    };
-  }
-  if (voiceUrSelectEl) {
-    voiceUrSelectEl.onchange = () => {
-      const nextUr = voiceUrSelectEl.value || 'Charon';
-      void saveVoiceConfigPatch({ urduVoiceName: nextUr }, `Urdu/Roman voice: ${nextUr}`);
-    };
-  }
-  if (voiceEnPreviewBtn) {
-    voiceEnPreviewBtn.onclick = () => void previewGeminiVoice(voiceEnSelectEl?.value || voiceConfig.englishVoiceName || 'Charon', 'en', voiceEnPreviewBtn);
-  }
-  if (voiceUrPreviewBtn) {
-    voiceUrPreviewBtn.onclick = () => void previewGeminiVoice(voiceUrSelectEl?.value || voiceConfig.urduVoiceName || 'Charon', 'ur', voiceUrPreviewBtn);
-  }
-  if (backupVoiceToggle) {
-    backupVoiceToggle.checked = backupVoiceEnabled;
-    backupVoiceToggle.onchange = () => {
-      backupVoiceEnabled = Boolean(backupVoiceToggle.checked);
-      localStorage.setItem('jarvis_backup_voice_enabled', backupVoiceEnabled ? 'true' : 'false');
-      if (!backupVoiceEnabled) {
-        if ('speechSynthesis' in window) { try { window.speechSynthesis.cancel(); } catch {} }
-        setVoiceStatusChip('off');
-      }
-      showToast(backupVoiceEnabled ? 'Backup browser voice enabled' : 'Strict Gemini-only voice active');
-    };
-  }
-  if (backupVoiceChip) {
-    backupVoiceChip.onclick = () => {
-      activeMindSubtab = 'issues';
-      document.querySelectorAll('.subtab-btn[data-mind]').forEach(b => b.classList.toggle('active', b.dataset.mind === 'issues'));
-      switchTab('memory', false);
     };
   }
   document.getElementById('mob-volume-slider').oninput = (e) => { masterVolume = parseFloat(e.target.value); syncVolumeSliders(); };
@@ -7112,7 +6933,7 @@
     if (wakeEnabled) micPermissionDenied = false;
     else deactivateConvWindow();
     updateWakeBadge();
-    ensureAudioUnlocked();
+    ensureAudioUnlocked(true);
     if (wakeEnabled) {
       startRecognition();
       showToast('Always-On "Jarvis" wake word active');
@@ -7427,7 +7248,7 @@
   };
 
   async function runVisionCortexAnalysis(mode, forcePcScreenshot = false) {
-    await ensureAudioUnlocked();
+    await ensureAudioUnlocked(true);
     const promptInput = document.getElementById('vis-prompt').value.trim();
     const defaultPrompts = {
       screen_summary: "What's on my screen right now? Summarize the active apps and key details.",
@@ -7486,24 +7307,19 @@
       } else {
         recordLiveTranscript('jarvis', d.reply);
       }
-      if (d.audio_base64 && shouldSpeakOutput()) {
+      if (d.audio_base64 && shouldSpeakOutput() && normalizeClientVoiceSource(d.tts_source) === 'gemini-tts') {
         playAudioBase64(d.audio_base64, d.reply, true, d.audio_mime || 'audio/wav', false, {
-          source: d.tts_source || 'gemini',
+          source: d.tts_source || 'gemini-tts',
           voiceName: d.voice_name,
           expectedVoice: d.voice_name,
+          model: d.tts_model || voiceConfig.model,
+          key: d.active_key || currentActiveKeyLabel || 'auto',
           language: d.detected_language || selectedLang,
           latencyMs: d.tts_latency_ms || 0,
+          note: 'Vision analysis',
         });
       } else {
         setState('idle');
-        if (shouldSpeakOutput()) {
-          speakBrowserFallback(d.reply, false, false, {
-            expectedVoice: d.voice_name,
-            language: d.detected_language || selectedLang,
-            latencyMs: d.tts_latency_ms || 0,
-            wasTtsFailure: Boolean(d.tts_failed),
-          });
-        }
       }
     } catch {
       resBox.textContent = 'Vision analysis request failed.';
@@ -8022,22 +7838,17 @@
       if (d.message) {
         if (shouldShowAssistantText()) addChatBubble('jarvis', `☀️ ${d.message}`, null, null, null, null, null, 'Give me my proactive briefing');
         else recordLiveTranscript('jarvis', `☀️ ${d.message}`);
-        if (shouldSpeakOutput()) {
-          if (d.audio_base64) {
-            playAudioBase64(d.audio_base64, d.message, true, d.audio_mime || 'audio/wav', false, {
-              source: d.tts_source || 'gemini',
-              voiceName: d.voice_name,
-              expectedVoice: d.voice_name,
-              language: d.detected_language || 'en',
-              latencyMs: d.tts_latency_ms || 0,
-            });
-          } else if (d.tts_failed) {
-            speakBrowserFallback(d.message, false, false, {
-              expectedVoice: d.voice_name,
-              language: d.detected_language || 'en',
-              wasTtsFailure: true,
-            });
-          }
+        if (shouldSpeakOutput() && d.audio_base64 && normalizeClientVoiceSource(d.tts_source) === 'gemini-tts') {
+          playAudioBase64(d.audio_base64, d.message, true, d.audio_mime || 'audio/wav', false, {
+            source: d.tts_source || 'gemini-tts',
+            voiceName: d.voice_name,
+            expectedVoice: d.voice_name,
+            model: d.tts_model || voiceConfig.model,
+            key: d.active_key || currentActiveKeyLabel || 'auto',
+            language: d.detected_language || 'en',
+            latencyMs: d.tts_latency_ms || 0,
+            note: 'Proactive briefing',
+          });
         }
       }
     } catch {
@@ -8090,22 +7901,17 @@
       if (d.message) {
         if (shouldShowAssistantText()) addChatBubble('jarvis', `🤖 ${d.message}`);
         else recordLiveTranscript('jarvis', `🤖 ${d.message}`);
-        if (shouldSpeakOutput()) {
-          if (d.audio_base64) {
-            playAudioBase64(d.audio_base64, d.message, true, d.audio_mime || 'audio/wav', false, {
-              source: d.tts_source || 'gemini',
-              voiceName: d.voice_name,
-              expectedVoice: d.voice_name,
-              language: d.detected_language || 'en',
-              latencyMs: d.tts_latency_ms || 0,
-            });
-          } else if (d.tts_failed) {
-            speakBrowserFallback(d.message, false, false, {
-              expectedVoice: d.voice_name,
-              language: d.detected_language || 'en',
-              wasTtsFailure: true,
-            });
-          }
+        if (shouldSpeakOutput() && d.audio_base64 && normalizeClientVoiceSource(d.tts_source) === 'gemini-tts') {
+          playAudioBase64(d.audio_base64, d.message, true, d.audio_mime || 'audio/wav', false, {
+            source: d.tts_source || 'gemini-tts',
+            voiceName: d.voice_name,
+            expectedVoice: d.voice_name,
+            model: d.tts_model || voiceConfig.model,
+            key: d.active_key || currentActiveKeyLabel || 'auto',
+            language: d.detected_language || 'en',
+            latencyMs: d.tts_latency_ms || 0,
+            note: 'Agent plan report',
+          });
         }
       }
       void refreshProactiveInsights();
@@ -8313,7 +8119,7 @@
   window.addEventListener('keydown', (e) => {
     if (e.ctrlKey && e.code === 'Space') {
       e.preventDefault();
-      ensureAudioUnlocked();
+      ensureAudioUnlocked(true);
       switchTab('chat');
       (window.innerWidth < 1024 ? mobInput : userInput).focus();
     } else if (e.altKey && e.key.toLowerCase() === 'w') {
@@ -8731,9 +8537,23 @@
     showAuthScreen({ panicLocked: true, error: 'Global Panic Lock activated. All devices & PC locked.' });
   });
 
-  // Service Worker registration with immediate update activation + "Updated, reload" toast
+  // Service Worker registration with immediate update activation + clean auto-reload on new build hash
   let swUpdateNotified = false;
+  function maybeAutoReloadForUpdate(verLabel = '') {
+    if (verLabel && verLabel !== clientBuildVersion && !activeCallType && !isRecordingVoiceNote) {
+      const guardKey = `jarvis_sw_reloaded_${verLabel}`;
+      try {
+        if (!sessionStorage.getItem(guardKey)) {
+          sessionStorage.setItem(guardKey, '1');
+          window.location.reload();
+          return true;
+        }
+      } catch {}
+    }
+    return false;
+  }
   function notifySwUpdateAvailable(verLabel = '') {
+    if (maybeAutoReloadForUpdate(verLabel)) return;
     if (swUpdateNotified) return;
     swUpdateNotified = true;
     showToast(
@@ -8748,12 +8568,14 @@
       .register(`/face/sw.js?v=${encodeURIComponent(clientBuildVersion)}`, { scope: '/', updateViaCache: 'none' })
       .then((reg) => {
         swControllerStatus = reg.active ? 'active' : reg.installing ? 'installing' : 'registered';
+        voiceGuard.setRuntimeStatus({ swStatus: swControllerStatus });
         reg.addEventListener('updatefound', () => {
           const nw = reg.installing;
           if (!nw) return;
           nw.addEventListener('statechange', () => {
             if (nw.state === 'installed' && navigator.serviceWorker.controller) {
               swControllerStatus = 'updated';
+              voiceGuard.setRuntimeStatus({ swStatus: swControllerStatus });
               try { nw.postMessage({ type: 'SKIP_WAITING' }); } catch {}
               notifySwUpdateAvailable();
             }
@@ -8764,15 +8586,20 @@
           if (!document.hidden) void reg.update().catch(() => {});
         });
       })
-      .catch(() => { swControllerStatus = 'unavailable'; });
+      .catch(() => {
+        swControllerStatus = 'unavailable';
+        voiceGuard.setRuntimeStatus({ swStatus: swControllerStatus });
+      });
 
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       swControllerStatus = 'active';
+      voiceGuard.setRuntimeStatus({ swStatus: swControllerStatus });
       if (hadController) notifySwUpdateAvailable();
     });
     navigator.serviceWorker.addEventListener('message', (ev) => {
       if (ev.data?.type === 'SW_UPDATED') {
         swControllerStatus = 'active';
+        voiceGuard.setRuntimeStatus({ swStatus: swControllerStatus });
         if (hadController || (ev.data.version && ev.data.version !== clientBuildVersion)) {
           notifySwUpdateAvailable(ev.data.version);
         }

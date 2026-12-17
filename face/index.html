@@ -581,19 +581,52 @@
     #audio-prompt .audio-prompt-sub {
       font-size: 10.5px; font-weight: 500; opacity: 0.88; font-family: var(--font-mono);
     }
-    #backup-voice-chip {
-      position: absolute; top: calc(var(--topbar-h, 58px) + 10px); right: 16px;
-      display: none; align-items: center; gap: 6px; z-index: 205;
+    #voice-debug-badge {
+      position: absolute; bottom: 132px; left: 50%; transform: translateX(-50%);
+      z-index: 155; display: inline-flex; flex-direction: column; align-items: center; gap: 6px;
+      max-width: min(560px, calc(100vw - 24px)); pointer-events: auto;
+    }
+    #vdb-pill {
+      display: inline-flex; align-items: center; gap: 6px; max-width: 100%;
       padding: 4px 10px; border-radius: var(--radius-pill);
-      background: rgba(15, 23, 42, 0.88); border: 1px solid rgba(245, 194, 107, 0.65);
-      color: var(--accent-gold); font-family: var(--font-mono); font-size: 10.5px; font-weight: 700;
-      box-shadow: var(--shadow-hud); cursor: pointer;
+      background: rgba(15, 23, 42, 0.84); border: 1px solid rgba(56, 189, 248, 0.32);
+      color: var(--text-muted); font-family: var(--font-mono); font-size: 10px; font-weight: 600;
+      box-shadow: var(--shadow-hud); cursor: pointer; backdrop-filter: blur(8px);
     }
-    #backup-voice-chip.loading {
-      border-color: rgba(34, 211, 238, 0.65);
-      color: var(--accent-cyan);
+    #vdb-pill:hover { border-color: var(--accent-cyan); color: var(--text-primary); }
+    #vdb-dot { width: 7px; height: 7px; border-radius: 50%; background: #10b981; flex-shrink: 0; }
+    #vdb-summary { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #voice-debug-badge.has-alert #vdb-pill,
+    #voice-debug-badge[data-anomaly="true"] #vdb-pill {
+      background: rgba(127, 29, 29, 0.94); border-color: #ef4444; color: #fecaca;
+      box-shadow: 0 0 18px rgba(239, 68, 68, 0.45);
     }
-    #backup-voice-chip.open { display: inline-flex; }
+    #vdb-panel {
+      display: none; flex-direction: column; gap: 6px; width: min(520px, calc(100vw - 24px));
+      padding: 8px 10px; border-radius: 12px;
+      background: rgba(5, 9, 20, 0.96); border: 1px solid rgba(56, 189, 248, 0.38);
+      box-shadow: var(--shadow-hud); font-family: var(--font-mono); font-size: 10px; color: var(--text-primary);
+    }
+    #voice-debug-badge.has-alert #vdb-panel,
+    #voice-debug-badge[data-anomaly="true"] #vdb-panel {
+      border-color: #ef4444;
+    }
+    .vdb-panel-hdr {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.2); padding-bottom: 5px;
+    }
+    .vdb-panel-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+    #vdb-detail-meta { color: var(--accent-cyan); font-size: 9.5px; word-break: break-word; }
+    #vdb-list {
+      max-height: 170px; overflow-y: auto; display: flex; flex-direction: column; gap: 3px;
+    }
+    .vdb-row {
+      padding: 3px 6px; border-radius: 6px; background: rgba(15, 23, 42, 0.72);
+      border-left: 2px solid #10b981; line-height: 1.4; word-break: break-word;
+    }
+    .vdb-row.anomaly {
+      background: rgba(127, 29, 29, 0.45); border-left-color: #ef4444; color: #fecaca;
+    }
     .sw-reload-btn {
       margin-left: 8px; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--accent-cyan);
       background: rgba(34,211,238,0.22); color: #fff; font-size: 11px; font-weight: 700; cursor: pointer;
@@ -1034,10 +1067,14 @@
         bottom: calc(136px + env(safe-area-inset-bottom)); width: calc(100% - 24px); max-width: 640px; max-height: 66px;
         font-size: 12.5px; padding: 8px 12px; line-height: 1.5;
       }
+      #voice-debug-badge {
+        bottom: calc(206px + env(safe-area-inset-bottom));
+        max-width: calc(100vw - 16px);
+      }
       #thinking-hud-pill {
         bottom: calc(136px + env(safe-area-inset-bottom));
       }
-      #action-banner { bottom: calc(210px + env(safe-area-inset-bottom)); }
+      #action-banner { bottom: calc(236px + env(safe-area-inset-bottom)); }
       #webcam-box { width: 132px; height: 102px; bottom: calc(210px + env(safe-area-inset-bottom)); right: 10px; }
 
       #mob-image-preview {
@@ -1177,6 +1214,7 @@
       #halo-ring { top: 44%; width: 148px; height: 148px; }
       .holo-floor { display: none; }
       #live-subtitle { bottom: calc(116px + env(safe-area-inset-bottom)); max-height: 46px; padding: 5px 10px; font-size: 11.5px; }
+      #voice-debug-badge { bottom: calc(166px + env(safe-area-inset-bottom)); }
       .sidebar { height: 90dvh; }
       #mobile-fab-wrap { bottom: calc(58px + env(safe-area-inset-bottom)); }
       .mob-nav-btn { min-height: 44px; }
@@ -1338,7 +1376,8 @@
       "three": "/face/vendor/three.module.js",
       "three/addons/loaders/GLTFLoader.js": "/face/vendor/GLTFLoader.js",
       "three/addons/controls/OrbitControls.js": "/face/vendor/OrbitControls.js",
-      "@pixiv/three-vrm": "/face/vendor/three-vrm.module.js"
+      "@pixiv/three-vrm": "/face/vendor/three-vrm.module.js",
+      "jarvis-voice-guard": "/face/voiceGuard.js"
     }
   }
   </script>
@@ -2051,7 +2090,7 @@
         <button type="button" class="output-seg-btn active" data-output-mode="voice_text">🔊 Voice+Text</button>
         <button type="button" class="output-seg-btn" data-output-mode="voice">🎧 Voice only</button>
       </div>
-      <div class="pop-hdr" style="margin-top:2px;">Voice Identity (Gemini TTS)</div>
+      <div class="pop-hdr" style="margin-top:2px;">Voice Identity (Gemini TTS &amp; Live)</div>
       <div class="card-row">
         <select id="voice-select" class="lang-select" style="flex:1;" aria-label="Jarvis Voice Identity">
           <option value="Charon">🎙️ Charon (Deep Male • Default)</option>
@@ -2064,42 +2103,6 @@
         </select>
         <button type="button" class="small-btn" id="voice-preview-btn" title="Preview selected Gemini voice">▶ Preview</button>
       </div>
-      <label class="setting-toggle-row" title="Use separate Gemini voices for English vs Urdu/Roman Urdu (default OFF)">
-        <input type="checkbox" id="per-lang-voice-toggle">
-        <span>🌐 Different voice per language</span>
-      </label>
-      <div id="per-lang-voice-box" style="display:none;flex-direction:column;gap:6px;padding:7px 9px;border-radius:10px;background:rgba(15,23,42,0.45);border:1px solid rgba(56,189,248,0.18);">
-        <div class="card-row" style="gap:5px;">
-          <span style="font-size:10.5px;color:var(--text-muted);min-width:52px;">English:</span>
-          <select id="voice-en-select" class="lang-select" style="flex:1;" aria-label="English Gemini Voice">
-            <option value="Charon">🎙️ Charon (Default)</option>
-            <option value="Fenrir">🎙️ Fenrir (Bold Male)</option>
-            <option value="Orus">🎙️ Orus (Crisp Male)</option>
-            <option value="Puck">🎙️ Puck (Upbeat Male)</option>
-            <option value="Zephyr">🎙️ Zephyr (Bright)</option>
-            <option value="Aoede">🎙️ Aoede (Soft Female)</option>
-            <option value="Kore">🎙️ Kore (Clear Female)</option>
-          </select>
-          <button type="button" class="small-btn" id="voice-en-preview-btn" title="Preview English voice">▶</button>
-        </div>
-        <div class="card-row" style="gap:5px;">
-          <span style="font-size:10.5px;color:var(--text-muted);min-width:52px;">Urdu/Rom:</span>
-          <select id="voice-ur-select" class="lang-select" style="flex:1;" aria-label="Urdu Gemini Voice">
-            <option value="Charon">🎙️ Charon (Default)</option>
-            <option value="Fenrir">🎙️ Fenrir (Bold Male)</option>
-            <option value="Orus">🎙️ Orus (Crisp Male)</option>
-            <option value="Puck">🎙️ Puck (Upbeat Male)</option>
-            <option value="Zephyr">🎙️ Zephyr (Bright)</option>
-            <option value="Aoede">🎙️ Aoede (Soft Female)</option>
-            <option value="Kore">🎙️ Kore (Clear Female)</option>
-          </select>
-          <button type="button" class="small-btn" id="voice-ur-preview-btn" title="Preview Urdu/Roman voice">▶</button>
-        </div>
-      </div>
-      <label class="setting-toggle-row" title="Use browser speechSynthesis fallback when Gemini TTS fails (default OFF — stays silent with text when OFF)">
-        <input type="checkbox" id="backup-voice-toggle">
-        <span>🔊 Backup voice (browser fallback)</span>
-      </label>
       <label class="setting-toggle-row" title="Speak key switch notices aloud (default OFF)">
         <input type="checkbox" id="pop-announce-toggle">
         <span>🔊 Announce key switches</span>
@@ -2119,7 +2122,22 @@
       <span>🔊 Tap to activate Jarvis</span>
       <span class="audio-prompt-sub" id="audio-prompt-sub">Unlock Gemini voice • silent until tapped</span>
     </div>
-    <button type="button" id="backup-voice-chip" title="Voice status — click to open Voice Diagnostics">⏳ Voice loading</button>
+    <div id="voice-debug-badge" data-anomaly="false">
+      <button type="button" id="vdb-pill" title="Toggle Voice Pipeline Debug Log">
+        <span id="vdb-dot"></span>
+        <span id="vdb-summary">gemini • Charon • auto • __JARVIS_BUILD_HASH__</span>
+      </button>
+      <div id="vdb-panel" role="region" aria-label="Voice Debug Log">
+        <div class="vdb-panel-hdr">
+          <span id="vdb-detail-meta">Voice pipeline initializing...</span>
+          <div class="vdb-panel-actions">
+            <button type="button" class="small-btn" id="vdb-copy-btn">📋 Copy debug log</button>
+            <button type="button" class="small-btn" id="vdb-close-btn" aria-label="Collapse debug log">✕</button>
+          </div>
+        </div>
+        <div id="vdb-list" class="no-scrollbars"></div>
+      </div>
+    </div>
     <div id="call-banner"><span id="call-type-label">CALL</span><span id="call-timer">00:00</span></div>
     <div id="hud-notice-chip" role="status" aria-live="polite">
       <span id="hud-notice-icon">ℹ️</span>
@@ -2159,6 +2177,7 @@
       <span>MIC: <b id="sys-mic-lbl">ON</b></span>
       <span>CAM: <b id="sys-cam-lbl">OFF</b></span>
       <span>VOICE: <b id="sys-voice-lbl">READY</b></span>
+      <span>BUILD: <b id="sys-build-lbl">__JARVIS_BUILD_HASH__</b></span>
     </div>
 
     <div id="mob-image-preview">

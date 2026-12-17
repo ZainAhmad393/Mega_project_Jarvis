@@ -3,6 +3,7 @@ const BUILD_HASH = "__JARVIS_BUILD_HASH__";
 const CACHE_NAME = `jarvis-hud-${BUILD_HASH}`;
 const STATIC_ASSETS = [
   `/face/app.js?v=${BUILD_HASH}`,
+  `/face/voiceGuard.js?v=${BUILD_HASH}`,
   `/face/manifest.json?v=${BUILD_HASH}`,
   `/face/icons/icon-192.png?v=${BUILD_HASH}`,
   `/face/icons/icon-512.png?v=${BUILD_HASH}`,
@@ -26,7 +27,7 @@ self.addEventListener("activate", (event) => {
       const keys = await caches.keys();
       await Promise.all(
         keys
-          .filter((k) => k.startsWith("jarvis-hud-") && k !== CACHE_NAME)
+          .filter((k) => k !== CACHE_NAME)
           .map((k) => caches.delete(k))
       );
       await self.clients.claim();
@@ -74,12 +75,13 @@ self.addEventListener("fetch", (event) => {
   // Versioned JS / vendor / icon assets: network-first when unversioned, cache only exact ?v= build hash match
   if (
     url.pathname === "/face/app.js" ||
+    url.pathname === "/face/voiceGuard.js" ||
     url.pathname.startsWith("/face/vendor/") ||
     url.pathname.startsWith("/face/icons/") ||
     url.pathname === "/favicon.jpg" ||
     url.pathname === "/face/manifest.json"
   ) {
-    if (!url.searchParams.has("v")) {
+    if (!url.searchParams.has("v") || url.searchParams.get("v") !== BUILD_HASH) {
       event.respondWith(
         fetch(new Request(req, { cache: "no-store" })).catch(() => caches.match(req))
       );
@@ -89,7 +91,7 @@ self.addEventListener("fetch", (event) => {
       caches.open(CACHE_NAME).then(async (cache) => {
         const cached = await cache.match(req);
         if (cached) return cached;
-        const fresh = await fetch(req);
+        const fresh = await fetch(new Request(req, { cache: "no-store" }));
         if (fresh && fresh.ok) {
           cache.put(req, fresh.clone()).catch(() => {});
         }
