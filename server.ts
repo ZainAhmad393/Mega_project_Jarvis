@@ -301,6 +301,7 @@ function getAllowedOriginSet(): Set<string> {
     process.env.APP_URL,
     process.env.SHARED_APP_URL,
     process.env.RENDER_EXTERNAL_URL,
+    process.env.RENDER_EXTERNAL_HOSTNAME ? `https://${process.env.RENDER_EXTERNAL_HOSTNAME}` : "",
     process.env.PUBLIC_URL,
   ]) {
     const clean = String(envUrl || "").trim().replace(/\/+$/, "");
@@ -4073,4 +4074,9 @@ const shutdown = async () => {
 process.on("SIGINT", () => void shutdown());
 process.on("SIGTERM", () => void shutdown());
 
-void startServer();
+void startServer().catch((err) => {
+  logger.error("server", "Fatal startup failure", {
+    error: err instanceof Error ? err.message : String(err),
+  });
+  process.exit(1);
+});

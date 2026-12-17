@@ -13,3 +13,11 @@ services:
         value: Asia/Karachi
       - key: PORT
         value: "10000"
+      - key: AUTH_SECRET
+        generateValue: true
+      - key: JWT_ACCESS_SECRET
+        generateValue: true
+      - key: DATA_ENCRYPTION_KEY
+        generateValue: true
+      - key: VAULT_SIGNING_SECRET
+        generateValue: true

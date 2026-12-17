@@ -8,6 +8,9 @@ import {
   decryptString,
   encryptJson,
   encryptString,
+  generateRuntimeKeys,
+  setPersistedRuntimeKeys,
+  type PersistedRuntimeKeys,
   type PersistedSecurityState,
 } from "../core/security.js";
 import { createDefaultPushConfig, type PersistedPushConfig } from "../core/pushService.js";
@@ -78,6 +81,7 @@ export interface PersistedDatabaseState {
   agentPlanRuns: AgentPlanRunRecord[];
   securityState: PersistedSecurityState;
   pushConfig: PersistedPushConfig;
+  runtimeKeys: PersistedRuntimeKeys | null;
   counters: {
     nextTodoId: number;
     nextCompletionId: number;
@@ -158,6 +162,7 @@ function emptyState(): PersistedDatabaseState {
     agentPlanRuns: [],
     securityState: createDefaultSecurityState(),
     pushConfig: createDefaultPushConfig(),
+    runtimeKeys: null,
     counters: {
       nextTodoId: 1,
       nextCompletionId: 1,
@@ -413,6 +418,14 @@ export class JarvisDatabase {
         payload TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS jarvis_runtime_keys (
+        id INTEGER PRIMARY KEY DEFAULT 1,
+        jwt_secret TEXT NOT NULL,
+        enc_secret TEXT NOT NULL,
+        vault_secret TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
     `);
 
     if (this.pgVectorEnabled) {
@@ -447,6 +460,43 @@ export class JarvisDatabase {
   private async loadFromPostgres(): Promise<void> {
     if (!this.pool) return;
     const s = emptyState();
+
+    // Ensure runtime encryption/JWT fallback keys are loaded BEFORE decrypting any persisted rows
+    try {
+      const keyRes = await this.pool.query(
+        "SELECT jwt_secret, enc_secret, vault_secret FROM jarvis_runtime_keys WHERE id = 1"
+      );
+      if (keyRes.rows[0]?.jwt_secret && keyRes.rows[0]?.enc_secret && keyRes.rows[0]?.vault_secret) {
+        s.runtimeKeys = {
+          jwtSecret: String(keyRes.rows[0].jwt_secret),
+          encSecret: String(keyRes.rows[0].enc_secret),
+          vaultSecret: String(keyRes.rows[0].vault_secret),
+        };
+      } else {
+        const gen = generateRuntimeKeys();
+        await this.pool.query(
+          `INSERT INTO jarvis_runtime_keys (id, jwt_secret, enc_secret, vault_secret, created_at)
+           VALUES (1, $1, $2, $3, $4)
+           ON CONFLICT (id) DO NOTHING`,
+          [gen.jwtSecret, gen.encSecret, gen.vaultSecret, new Date().toISOString()]
+        );
+        const recheck = await this.pool.query(
+          "SELECT jwt_secret, enc_secret, vault_secret FROM jarvis_runtime_keys WHERE id = 1"
+        );
+        s.runtimeKeys = recheck.rows[0]
+          ? {
+              jwtSecret: String(recheck.rows[0].jwt_secret),
+              encSecret: String(recheck.rows[0].enc_secret),
+              vaultSecret: String(recheck.rows[0].vault_secret),
+            }
+          : gen;
+      }
+      setPersistedRuntimeKeys(s.runtimeKeys);
+    } catch {
+      const gen = generateRuntimeKeys();
+      s.runtimeKeys = gen;
+      setPersistedRuntimeKeys(gen);
+    }
 
     const [
       todosRes,
@@ -588,7 +638,10 @@ export class JarvisDatabase {
   private loadFromLocalFile(): void {
     try {
       if (!fs.existsSync(this.localFilePath)) {
-        this.state = emptyState();
+        const fresh = emptyState();
+        fresh.runtimeKeys = generateRuntimeKeys();
+        setPersistedRuntimeKeys(fresh.runtimeKeys);
+        this.state = fresh;
         return;
       }
       const raw = fs.readFileSync(this.localFilePath, "utf8");
@@ -597,6 +650,12 @@ export class JarvisDatabase {
         pushConfigEnc?: string;
       };
       const s = emptyState();
+      if (parsed.runtimeKeys?.jwtSecret && parsed.runtimeKeys?.encSecret && parsed.runtimeKeys?.vaultSecret) {
+        s.runtimeKeys = parsed.runtimeKeys;
+      } else {
+        s.runtimeKeys = generateRuntimeKeys();
+      }
+      setPersistedRuntimeKeys(s.runtimeKeys);
       if (Array.isArray(parsed.todos)) s.todos = parsed.todos;
       if (Array.isArray(parsed.taskCompletions)) s.taskCompletions = parsed.taskCompletions;
       if (Array.isArray(parsed.memories)) {
@@ -706,6 +765,7 @@ export class JarvisDatabase {
         agentPlanRuns: this.state.agentPlanRuns,
         securityStateEnc: encryptJson(this.state.securityState),
         pushConfigEnc: encryptJson(this.state.pushConfig),
+        runtimeKeys: this.state.runtimeKeys,
         counters: this.state.counters,
       };
       const tmp = `${this.localFilePath}.tmp`;

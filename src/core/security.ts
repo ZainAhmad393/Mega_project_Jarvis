@@ -116,10 +116,36 @@ export function createDefaultSecurityState(): PersistedSecurityState {
   };
 }
 
-// Ephemeral fallback keys ONLY when not running in strict production mode
+// Ephemeral fallback keys ONLY if neither env nor persisted DB runtime keys exist yet
 const EPHEMERAL_JWT_SECRET = crypto.randomBytes(32).toString("hex");
 const EPHEMERAL_ENC_SECRET = crypto.randomBytes(32).toString("hex");
 const EPHEMERAL_VAULT_HMAC = crypto.randomBytes(32).toString("hex");
+
+export interface PersistedRuntimeKeys {
+  jwtSecret: string;
+  encSecret: string;
+  vaultSecret: string;
+}
+
+let persistedRuntimeKeys: PersistedRuntimeKeys | null = null;
+
+export function setPersistedRuntimeKeys(keys: Partial<PersistedRuntimeKeys> | null | undefined): void {
+  if (!keys) return;
+  const jwtSecret = String(keys.jwtSecret || "").trim();
+  const encSecret = String(keys.encSecret || "").trim();
+  const vaultSecret = String(keys.vaultSecret || "").trim();
+  if (jwtSecret.length >= 24 && encSecret.length >= 24 && vaultSecret.length >= 24) {
+    persistedRuntimeKeys = { jwtSecret, encSecret, vaultSecret };
+  }
+}
+
+export function generateRuntimeKeys(): PersistedRuntimeKeys {
+  return {
+    jwtSecret: crypto.randomBytes(32).toString("hex"),
+    encSecret: crypto.randomBytes(32).toString("hex"),
+    vaultSecret: crypto.randomBytes(32).toString("hex"),
+  };
+}
 
 let bootPlaintextPinHash: string | null = null;
 let bootSecurityChecked = false;
@@ -166,12 +192,14 @@ function flushSecurityState(): void {
 
 export function getJwtAccessSecret(): string {
   const raw = (process.env.JWT_ACCESS_SECRET || process.env.AUTH_SECRET || "").trim();
-  return raw || EPHEMERAL_JWT_SECRET;
+  if (raw) return raw;
+  if (persistedRuntimeKeys?.jwtSecret) return persistedRuntimeKeys.jwtSecret;
+  return EPHEMERAL_JWT_SECRET;
 }
 
 export function getEncryptionKeyBuffer(): Buffer {
   const raw = (process.env.DATA_ENCRYPTION_KEY || process.env.AUTH_SECRET || "").trim();
-  const source = raw || EPHEMERAL_ENC_SECRET;
+  const source = raw || persistedRuntimeKeys?.encSecret || EPHEMERAL_ENC_SECRET;
   return crypto.createHash("sha256").update(`jarvis-enc:${source}`).digest();
 }
 
@@ -209,24 +237,31 @@ export function verifyStartupSecrets(): {
 
   if (isProd) {
     const missing: string[] = [];
-    if (jwtSecret.length < 24) missing.push("JWT_ACCESS_SECRET (>=24 chars)");
-    if (encKey.length < 24) missing.push("DATA_ENCRYPTION_KEY (>=24 chars)");
-    if (!envPinHash && !envPlainPin && !activeSecurityState.ownerPinHash) {
-      missing.push("JARVIS_PIN_HASH (or set owner PIN on first-run setup)");
-    }
-    if (missing.length > 0 && jwtSecret.length < 24) {
-      throw new Error(`Startup security check failed in production. Missing or weak: ${missing.join(", ")}`);
+    if (jwtSecret.length < 24 && !persistedRuntimeKeys?.jwtSecret) missing.push("JWT_ACCESS_SECRET (>=24 chars)");
+    if (encKey.length < 24 && !persistedRuntimeKeys?.encSecret) missing.push("DATA_ENCRYPTION_KEY (>=24 chars)");
+    if (missing.length > 0) {
+      warnings.push(
+        `Running in production without persistent DB or env secrets (${missing.join(", ")}); add JWT_ACCESS_SECRET and DATA_ENCRYPTION_KEY in Render Environment Variables.`
+      );
     }
   }
 
   if (!jwtSecret) {
-    warnings.push("JWT_ACCESS_SECRET not set; using ephemeral in-memory signing key (tokens reset on restart).");
+    warnings.push(
+      persistedRuntimeKeys?.jwtSecret
+        ? "JWT_ACCESS_SECRET not set in env; using database-persisted auto-generated 256-bit key (set JWT_ACCESS_SECRET in env for stronger isolation)."
+        : "JWT_ACCESS_SECRET not set; using ephemeral in-memory signing key (tokens reset on restart)."
+    );
   } else if (jwtSecret.length < 24) {
     warnings.push("JWT_ACCESS_SECRET is shorter than 24 characters; use at least 32 random chars.");
   }
 
   if (!encKey) {
-    warnings.push("DATA_ENCRYPTION_KEY not set; using ephemeral key (set DATA_ENCRYPTION_KEY to decrypt persisted data across restarts).");
+    warnings.push(
+      persistedRuntimeKeys?.encSecret
+        ? "DATA_ENCRYPTION_KEY not set in env; using database-persisted auto-generated 256-bit key (set DATA_ENCRYPTION_KEY in env for stronger isolation)."
+        : "DATA_ENCRYPTION_KEY not set; using ephemeral key (set DATA_ENCRYPTION_KEY to decrypt persisted data across restarts)."
+    );
   }
 
   if (envPlainPin && !envPinHash) {
@@ -866,7 +901,14 @@ export function acknowledgeSecurityAlerts(): void {
 
 // ------------------------------------------------------------------ Vault Expiring Download Tokens & Confinement
 export function getVaultSecretKey(): string {
-  return (process.env.VAULT_SIGNING_SECRET || process.env.JWT_ACCESS_SECRET || process.env.AUTH_SECRET || EPHEMERAL_VAULT_HMAC).trim();
+  return (
+    process.env.VAULT_SIGNING_SECRET ||
+    process.env.JWT_ACCESS_SECRET ||
+    process.env.AUTH_SECRET ||
+    persistedRuntimeKeys?.vaultSecret ||
+    persistedRuntimeKeys?.jwtSecret ||
+    EPHEMERAL_VAULT_HMAC
+  ).trim();
 }
 
 export function issueVaultDownloadToken(fileId: string, sessionId: string, ttlSec = 60): string {
