@@ -1381,15 +1381,27 @@
     if (passkeyBtn) passkeyBtn.style.display = canShowPasskey ? 'block' : 'none';
 
     if (authSetupRequired) {
-      if (titleEl) titleEl.textContent = '🛡️ Owner Passphrase Setup';
-      if (subEl) subEl.textContent = 'Create a strong owner passphrase to lock your J.A.R.V.I.S workspace.';
-      if (pinEl) { pinEl.style.display = 'block'; pinEl.placeholder = 'New passphrase (6+ chars)'; pinEl.classList.add('auth-text-in'); pinEl.autocomplete = 'new-password'; }
-      if (confirmEl) confirmEl.style.display = 'block';
+      if (titleEl) titleEl.textContent = '🛡️ Owner 4-Digit PIN Setup';
+      if (subEl) subEl.textContent = 'Create a 4-digit PIN to lock your J.A.R.V.I.S workspace.';
+      if (pinEl) {
+        pinEl.style.display = 'block';
+        pinEl.placeholder = 'New 4-digit PIN';
+        pinEl.maxLength = 4;
+        pinEl.inputMode = 'numeric';
+        pinEl.classList.add('auth-text-in');
+        pinEl.autocomplete = 'new-password';
+      }
+      if (confirmEl) {
+        confirmEl.style.display = 'block';
+        confirmEl.maxLength = 4;
+        confirmEl.inputMode = 'numeric';
+      }
+      if (setupHint) setupHint.textContent = 'First-time setup: Choose a 4-digit PIN (0–9). It will be hashed with bcrypt on the server.';
       if (totpWrap) totpWrap.style.display = 'none';
       if (guestWrap) guestWrap.style.display = 'none';
       if (pairWrap) pairWrap.style.display = 'none';
       if (setupHint) setupHint.style.display = 'block';
-      if (submitBtn) submitBtn.textContent = 'Create Owner Passphrase';
+      if (submitBtn) submitBtn.textContent = 'Set 4-Digit PIN';
       if (pairBtn) pairBtn.style.display = 'none';
       if (guestBtn) guestBtn.style.display = 'none';
       return;
@@ -1426,8 +1438,15 @@
     }
 
     if (titleEl) titleEl.textContent = '🔒 J.A.R.V.I.S';
-    if (subEl) subEl.textContent = 'Enter your owner passphrase or PIN to unlock Stark-Tech HUD.';
-    if (pinEl) { pinEl.style.display = 'block'; pinEl.placeholder = '••••••'; pinEl.classList.remove('auth-text-in'); pinEl.autocomplete = 'current-password'; }
+    if (subEl) subEl.textContent = 'Enter your 4-digit owner PIN to unlock Stark-Tech HUD.';
+    if (pinEl) {
+      pinEl.style.display = 'block';
+      pinEl.placeholder = '••••';
+      pinEl.maxLength = 4;
+      pinEl.inputMode = 'numeric';
+      pinEl.classList.remove('auth-text-in');
+      pinEl.autocomplete = 'current-password';
+    }
     if (confirmEl) confirmEl.style.display = 'none';
     if (totpWrap) totpWrap.style.display = authTotpEnabled ? 'flex' : 'none';
     if (guestWrap) guestWrap.style.display = 'none';
@@ -6518,8 +6537,8 @@
 
     try {
       if (authSetupRequired) {
-        if (pin.length < 6) { errEl.textContent = 'Passphrase must be at least 6 characters.'; return; }
-        if (pin !== confirmPin) { errEl.textContent = 'Passphrases do not match.'; return; }
+        if (!/^\d{4}$/.test(pin)) { errEl.textContent = 'PIN must be exactly 4 digits (0–9).'; return; }
+        if (pin !== confirmPin) { errEl.textContent = '4-digit PINs do not match.'; return; }
         const r = await fetch('/api/auth/setup', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'JarvisHUD' },
@@ -6527,7 +6546,7 @@
           body: JSON.stringify({ pin }),
         });
         const d = await r.json().catch(() => ({}));
-        if (!r.ok) { errEl.textContent = d.detail || 'Could not configure passphrase.'; return; }
+        if (!r.ok) { errEl.textContent = d.detail || 'Could not configure 4-digit PIN.'; return; }
         errEl.textContent = '';
         await onAuthSucceeded(d);
         return;

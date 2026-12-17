@@ -1409,10 +1409,10 @@
 <div id="auth-overlay">
   <div class="auth-card">
     <h2 id="auth-title">🔒 J.A.R.V.I.S</h2>
-    <p id="auth-subtitle">Enter your owner passphrase or PIN to unlock Stark-Tech HUD.</p>
+    <p id="auth-subtitle">Enter your 4-digit owner PIN to unlock Stark-Tech HUD.</p>
     <div id="panic-lock-banner">🛡️ Panic Lock Active — All sessions terminated. Only owner credentials can unlock Jarvis.</div>
-    <input type="password" id="pin-input" placeholder="••••••" autocomplete="current-password" aria-label="Security PIN or Passphrase">
-    <input type="password" id="setup-pin-confirm" class="auth-text-in" placeholder="Confirm passphrase (min 6 chars)" autocomplete="new-password" style="display:none;" aria-label="Confirm Passphrase">
+    <input type="password" id="pin-input" inputmode="numeric" maxlength="4" placeholder="••••" autocomplete="current-password" aria-label="4-Digit Owner PIN">
+    <input type="password" id="setup-pin-confirm" class="auth-text-in" inputmode="numeric" maxlength="4" placeholder="Confirm 4-digit PIN" autocomplete="new-password" style="display:none;" aria-label="Confirm 4-Digit PIN">
     <div id="totp-wrap" style="display:none;flex-direction:column;gap:6px;">
       <input type="text" id="totp-input" class="auth-text-in" inputmode="numeric" maxlength="20" placeholder="6-digit 2FA or recovery code" autocomplete="one-time-code" aria-label="2FA Code">
     </div>
@@ -1423,7 +1423,7 @@
       <input type="text" id="pair-code-input" class="auth-text-in" maxlength="32" placeholder="JRV-XXXX-XXXX-XXXX" autocomplete="off" aria-label="Companion Pairing Code">
       <input type="text" id="pair-device-label" class="auth-text-in" maxlength="48" placeholder="Device label (e.g. Zain's Pixel)" autocomplete="off" aria-label="Device Label">
     </div>
-    <div id="setup-hint">First-time setup: Choose a strong 6+ character passphrase. It will be hashed with bcrypt on the server.</div>
+    <div id="setup-hint">First-time setup: Choose a 4-digit PIN (0–9). It will be hashed with bcrypt on the server.</div>
     <div id="auth-error"></div>
     <button type="button" id="pin-submit-btn">Unlock Access</button>
     <button type="button" id="passkey-login-btn">🔐 Unlock with FaceID / Fingerprint</button>

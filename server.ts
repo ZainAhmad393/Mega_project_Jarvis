@@ -289,18 +289,36 @@ function isHttpsRequest(req: Request): boolean {
 }
 
 function getAllowedOriginSet(): Set<string> {
-  const raw = (process.env.ALLOWED_ORIGINS || "").trim();
   const set = new Set<string>();
+  const raw = (process.env.ALLOWED_ORIGINS || "").trim();
   if (raw) {
     for (const part of raw.split(",")) {
       const clean = part.trim().replace(/\/+$/, "");
       if (clean) set.add(clean);
     }
   }
+  for (const envUrl of [
+    process.env.APP_URL,
+    process.env.SHARED_APP_URL,
+    process.env.RENDER_EXTERNAL_URL,
+    process.env.PUBLIC_URL,
+  ]) {
+    const clean = String(envUrl || "").trim().replace(/\/+$/, "");
+    if (clean) {
+      try {
+        set.add(new URL(clean).origin);
+      } catch {
+        set.add(clean);
+      }
+    }
+  }
   return set;
 }
 
-function isOriginAllowed(origin: string | undefined, reqHostHeader?: string | string[]): boolean {
+function isOriginAllowed(
+  origin: string | undefined,
+  reqOrHost?: Pick<http.IncomingMessage, "headers"> | string | string[]
+): boolean {
   if (!origin || origin === "null") return false;
   let parsed: URL;
   try {
@@ -313,36 +331,85 @@ function isOriginAllowed(origin: string | undefined, reqHostHeader?: string | st
   const cleanOrigin = `${parsed.protocol}//${parsed.host}`;
   if (getAllowedOriginSet().has(cleanOrigin)) return true;
 
-  const hostVal = Array.isArray(reqHostHeader) ? reqHostHeader[0] : reqHostHeader;
-  if (hostVal && parsed.host.toLowerCase() === String(hostVal).trim().toLowerCase()) {
+  const candidateHosts: string[] = [];
+  if (typeof reqOrHost === "string") {
+    candidateHosts.push(reqOrHost);
+  } else if (Array.isArray(reqOrHost)) {
+    candidateHosts.push(...reqOrHost);
+  } else if (reqOrHost && typeof reqOrHost === "object" && reqOrHost.headers) {
+    for (const rawHdr of [
+      reqOrHost.headers["x-forwarded-host"],
+      reqOrHost.headers["x-original-host"],
+      reqOrHost.headers.host,
+    ]) {
+      if (typeof rawHdr === "string") {
+        rawHdr.split(",").forEach((h) => candidateHosts.push(h.trim()));
+      } else if (Array.isArray(rawHdr)) {
+        rawHdr.forEach((h) => candidateHosts.push(String(h).trim()));
+      }
+    }
+  }
+
+  const originHostLower = parsed.host.toLowerCase();
+  const originHostnameLower = parsed.hostname.toLowerCase();
+  for (const h of candidateHosts) {
+    const cleanH = h.toLowerCase();
+    if (!cleanH) continue;
+    if (originHostLower === cleanH || originHostnameLower === cleanH) {
+      return true;
+    }
+  }
+
+  // AI Studio / Cloud Run HTTPS preview iframe proxy support when proxy rewrites Host to localhost
+  if (
+    parsed.protocol === "https:" &&
+    /^ais-(dev|pre)-[a-z0-9-]+(?:\.[a-z0-9-]+)*\.run\.app$/i.test(originHostnameLower)
+  ) {
     return true;
   }
 
   if (process.env.NODE_ENV !== "production") {
-    const h = parsed.hostname.toLowerCase();
     const p = parsed.port || (parsed.protocol === "https:" ? "443" : "80");
-    if ((h === "localhost" || h === "127.0.0.1") && p === String(PORT)) {
+    if ((originHostnameLower === "localhost" || originHostnameLower === "127.0.0.1") && p === String(PORT)) {
       return true;
     }
   }
   return false;
 }
 
+function getRefreshCookieSameSite(req: Request): "strict" | "none" {
+  if (!isHttpsRequest(req)) return "strict";
+  const hostHints = [
+    String(req.headers["x-forwarded-host"] || ""),
+    String(req.headers.origin || ""),
+    String(req.headers.host || ""),
+  ]
+    .join(" ")
+    .toLowerCase();
+  const secFetchSite = String(req.headers["sec-fetch-site"] || "").toLowerCase();
+  if (secFetchSite === "cross-site" || /\.run\.app\b/.test(hostHints)) {
+    return "none";
+  }
+  return "strict";
+}
+
 function setRefreshCookie(req: Request, res: Response, rawRefreshToken: string, maxAgeMs: number): void {
+  const https = isHttpsRequest(req);
   res.cookie(REFRESH_COOKIE_NAME, rawRefreshToken, {
     httpOnly: true,
-    sameSite: "strict",
-    secure: isHttpsRequest(req),
+    sameSite: getRefreshCookieSameSite(req),
+    secure: https,
     path: "/api/auth",
     maxAge: maxAgeMs,
   });
 }
 
 function clearRefreshCookie(req: Request, res: Response): void {
+  const https = isHttpsRequest(req);
   res.clearCookie(REFRESH_COOKIE_NAME, {
     httpOnly: true,
-    sameSite: "strict",
-    secure: isHttpsRequest(req),
+    sameSite: getRefreshCookieSameSite(req),
+    secure: https,
     path: "/api/auth",
   });
 }
@@ -352,14 +419,14 @@ function requireCsrfHeaderOrSameOrigin(req: Request, res: Response, next: NextFu
   const origin = req.headers.origin;
   const referer = req.headers.referer;
 
-  if (origin && !isOriginAllowed(origin, req.headers.host)) {
+  if (origin && !isOriginAllowed(origin, req)) {
     res.status(403).json({ detail: "Cross-origin request rejected." });
     return;
   }
   if (!origin && referer) {
     try {
       const refOrigin = new URL(referer).origin;
-      if (!isOriginAllowed(refOrigin, req.headers.host)) {
+      if (!isOriginAllowed(refOrigin, req)) {
         res.status(403).json({ detail: "Invalid request referer." });
         return;
       }
@@ -417,7 +484,7 @@ function resolveWebAuthnContext(req: Request): { rpID: string; origin: string } 
   const proto = xfp || (req.secure ? "https" : "http");
   const hostHdr = String(req.headers["x-forwarded-host"] || req.headers.host || `localhost:${PORT}`).split(",")[0].trim();
   const origin =
-    reqOriginRaw && isOriginAllowed(reqOriginRaw, req.headers.host)
+    reqOriginRaw && isOriginAllowed(reqOriginRaw, req)
       ? reqOriginRaw.replace(/\/+$/, "")
       : `${proto}://${hostHdr}`;
   let rpID = "localhost";
@@ -732,7 +799,7 @@ const wsMessageLimiter = new SlidingWindowLimiter({
 app.use((req: Request, res: Response, next: NextFunction) => {
   const origin = req.headers.origin;
   if (origin) {
-    if (!isOriginAllowed(origin, req.headers.host)) {
+    if (!isOriginAllowed(origin, req)) {
       if (req.method === "OPTIONS" || req.path.startsWith("/api/")) {
         res.status(403).json({ detail: "CORS origin not allowed." });
         return;
@@ -803,7 +870,7 @@ app.use("/api", apiRateLimiter);
 
 // ---------------- Mandatory Auth, Setup, TOTP 2FA, Rotating Refresh & Security Endpoints ----------------
 const setupPinSchema = z.object({
-  pin: z.string().min(6, "Passphrase must be at least 6 characters").max(128),
+  pin: z.string().trim().regex(/^\d{4}$/, "Owner PIN must be exactly 4 digits (0-9)"),
 });
 
 const loginSchema = z.object({
@@ -817,9 +884,12 @@ app.get("/api/auth/status", (req: Request, res: Response) => {
   const tok = extractBearerToken(req);
   const claims = !isPanicLocked() ? verifyAccessToken(tok) : null;
   const sec = getSecurityStateSnapshot();
+  const pinSrc = getActiveOwnerPinHash().source;
   res.json({
     auth_required: true,
     setup_required: isOwnerSetupRequired(),
+    pin_source: pinSrc === "none" ? "none" : pinSrc === "db_claimed" ? "db" : "env",
+    storage_mode: db.getMode(),
     totp_enabled: Boolean(sec.totpEnabled),
     passkey_enabled: getPasskeySummary().enabled,
     panic_locked: isPanicLocked(),
@@ -2924,7 +2994,7 @@ httpServer.on("upgrade", (req, socket, head) => {
   const origin = req.headers.origin;
 
   if (pathname === "/ws" || pathname === "/ws/live") {
-    if (origin && !isOriginAllowed(origin, req.headers.host)) {
+    if (origin && !isOriginAllowed(origin, req)) {
       recordSecurityAudit("ws_origin_rejected", "warn", "anonymous", "guest", extractClientIp(req), `Rejected WebSocket origin: ${origin}`);
       socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
       socket.destroy();
@@ -2940,7 +3010,7 @@ httpServer.on("upgrade", (req, socket, head) => {
       });
     }
   } else if (pathname === "/ws/agent") {
-    if (origin && !isOriginAllowed(origin, req.headers.host)) {
+    if (origin && !isOriginAllowed(origin, req)) {
       socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
       socket.destroy();
       return;

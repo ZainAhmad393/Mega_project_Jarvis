@@ -259,19 +259,15 @@ export async function verifyPin(plainPin: string, hash: string): Promise<boolean
 
 export async function claimInitialOwnerPin(plainPin: string, actorIp: string): Promise<{ ok: boolean; error?: string }> {
   if (!isOwnerSetupRequired()) {
-    return { ok: false, error: "Owner passphrase is already configured." };
+    return { ok: false, error: "Owner PIN is already configured." };
   }
   const clean = plainPin.trim();
-  if (clean.length < 6 || clean.length > 128) {
-    return { ok: false, error: "Passphrase/PIN must be 6 to 128 characters." };
-  }
-  const weakPins = new Set(["123456", "000000", "111111", "password", "jarvis", "12345678", "qwerty"]);
-  if (weakPins.has(clean.toLowerCase())) {
-    return { ok: false, error: "Please choose a stronger PIN or passphrase (avoid simple defaults like 123456)." };
+  if (!/^\d{4}$/.test(clean)) {
+    return { ok: false, error: "Owner PIN must be exactly 4 digits (0-9)." };
   }
   activeSecurityState.ownerPinHash = await hashPin(clean);
   flushSecurityState();
-  recordSecurityAudit("owner_pin_claimed", "info", "owner", "owner", actorIp, "Initial owner passphrase hash persisted");
+  recordSecurityAudit("owner_pin_claimed", "info", "owner", "owner", actorIp, "Initial 4-digit owner PIN hash persisted");
   return { ok: true };
 }
 
