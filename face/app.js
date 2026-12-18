@@ -4428,12 +4428,23 @@
         throw new Error(keyData.detail || 'Could not load VAPID public key');
       }
 
+      const expectedAppKey = urlBase64ToUint8Array(keyData.publicKey);
       const reg = await navigator.serviceWorker.ready;
       let sub = await reg.pushManager.getSubscription();
+      if (sub?.options?.applicationServerKey) {
+        const curKey = new Uint8Array(sub.options.applicationServerKey);
+        const mismatch =
+          curKey.length !== expectedAppKey.length ||
+          curKey.some((b, i) => b !== expectedAppKey[i]);
+        if (mismatch) {
+          await sub.unsubscribe().catch(() => {});
+          sub = null;
+        }
+      }
       if (!sub) {
         sub = await reg.pushManager.subscribe({
           userVisibleOnly: true,
-          applicationServerKey: urlBase64ToUint8Array(keyData.publicKey),
+          applicationServerKey: expectedAppKey,
         });
       }
       const subJson = sub.toJSON();
@@ -4506,7 +4517,12 @@
     const d = await r.json().catch(() => ({}));
     if (r.ok) {
       const sent = Number(d.push?.sent || 0);
-      showToast(sent > 0 ? `🔔 Push sent to ${sent} device(s)` : '🔔 In-app test alert sent (enable browser Push for background alerts)');
+      const failed = Number(d.push?.failed || 0);
+      if (latestDash && d.push_status) latestDash.push_status = d.push_status;
+      void syncPushStatusUi();
+      if (sent > 0) showToast(`🔔 Push sent to ${sent} device(s)`);
+      else if (failed > 0) showToast(`⚠️ Old push key expired — tap Enable Push to re-link (${d.push?.lastError || 're-sync needed'})`, 'warn');
+      else showToast('🔔 In-app test alert sent (enable browser Push for background alerts)');
     } else {
       showToast(d.detail || 'Test alert failed', 'error');
     }
@@ -6459,6 +6475,7 @@
       void syncHudTelemetry();
       void fetchHudWeather(activeHudCity);
       void syncPushStatusUi();
+      if ('Notification' in window && Notification.permission === 'granted') void subscribeToWebPush(true);
       const deepTab = new URLSearchParams(window.location.search).get('tab');
       if (deepTab && TAB_ORDER.includes(deepTab)) switchTab(deepTab);
     }
@@ -6663,6 +6680,7 @@
           void syncHudTelemetry();
           void fetchHudWeather(activeHudCity);
           void syncPushStatusUi();
+          if ('Notification' in window && Notification.permission === 'granted') void subscribeToWebPush(true);
           const deepTab = new URLSearchParams(window.location.search).get('tab');
           if (deepTab && TAB_ORDER.includes(deepTab)) switchTab(deepTab);
         }

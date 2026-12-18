@@ -741,6 +741,8 @@ app.use((req: Request, res: Response, next: NextFunction) => {
           mediaSrc: ["'self'", "blob:", "data:"],
           connectSrc: [
             "'self'",
+            "blob:",
+            "data:",
             "ws:",
             "wss:",
             "https://www.gstatic.com",

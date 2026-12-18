@@ -396,7 +396,7 @@ export async function sendWebPushToAll(input: {
   dueTime?: string | null;
   tag?: string;
   urgent?: boolean;
-}): Promise<{ sent: number; failed: number; removed: number }> {
+}): Promise<{ sent: number; failed: number; removed: number; lastError?: string }> {
   if (isPanicLocked() || !activePushConfig.preferences.pushEnabled) {
     return { sent: 0, failed: 0, removed: 0 };
   }
@@ -438,6 +438,7 @@ export async function sendWebPushToAll(input: {
   let sent = 0;
   let failed = 0;
   let removed = 0;
+  let lastError = "";
   const keepSubs: PushSubscriptionRecord[] = [];
 
   for (const sub of activePushConfig.subscriptions) {
@@ -466,9 +467,12 @@ export async function sendWebPushToAll(input: {
       sent++;
     } catch (err: any) {
       const statusCode = Number(err?.statusCode || 0);
-      if (statusCode === 404 || statusCode === 410) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      lastError = statusCode ? `HTTP ${statusCode}: ${errMsg}` : errMsg;
+      if (statusCode === 404 || statusCode === 410 || statusCode === 401 || statusCode === 403) {
         removed++;
-        logger.info("push", "Pruned expired Web Push subscription", { id: sub.id, statusCode });
+        if (statusCode === 401 || statusCode === 403) failed++;
+        logger.info("push", "Pruned invalid/VAPID-mismatched Web Push subscription", { id: sub.id, statusCode });
       } else {
         sub.failureCount = (sub.failureCount || 0) + 1;
         if (sub.failureCount < 8) {
@@ -480,7 +484,7 @@ export async function sendWebPushToAll(input: {
         logger.warn("push", "Web Push delivery failed", {
           id: sub.id,
           statusCode,
-          error: err instanceof Error ? err.message : String(err),
+          error: errMsg,
         });
       }
     }
@@ -488,7 +492,7 @@ export async function sendWebPushToAll(input: {
 
   activePushConfig.subscriptions = keepSubs;
   flushPushConfig();
-  return { sent, failed, removed };
+  return lastError ? { sent, failed, removed, lastError } : { sent, failed, removed };
 }
 
 export async function sendBackupEmailReminder(subject: string, textBody: string): Promise<boolean> {
