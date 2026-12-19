@@ -5,8 +5,19 @@
   import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.1.0/firebase-app.js';
   import { getAuth, signInWithPopup, signOut, GoogleAuthProvider, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/11.1.0/firebase-auth.js';
   import { VoiceGuard, normalizeClientVoiceSource } from 'jarvis-voice-guard';
+  import {
+    TurnManager,
+    EnergyVAD,
+    PATIENCE_PRESETS,
+    detectSpokenCorrection,
+    detectNegativeFeedback,
+    detectLowConfidenceOrNoise,
+    runBlockGScriptedTests,
+  } from 'jarvis-turn-manager';
+  import { initResponsiveShell } from 'jarvis-shell';
 
   const IS_MOBILE = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+  let responsiveShell = null;
   let firebaseApp = null, firebaseAuth = null, workspaceConfig = null;
   let googleAccessToken = null; // Strictly in-memory ONLY — never stored in localStorage/sessionStorage
   let workspaceUserEmail = null;
@@ -30,7 +41,7 @@
   let mouthLevel = 0, mouthTarget = 0;
   let requestSeq = 0, latestReqId = '';
   let activeJarvisBubble = null, activeSubtitleText = '', lastPreviewSentence = '', activeLiveCaption = '';
-  let lastUserPromptText = '';
+  let lastUserPromptText = '', lastJarvisReplyText = '';
   let hasFirstTokenForTurn = false;
   let thinkingSlowTimer = null, thinkingTimeoutTimer = null, errorResetTimer = null;
   let pendingImageBase64 = null, historyLoaded = false;
@@ -148,6 +159,413 @@
   let announceKeySwitches = localStorage.getItem('jarvis_announce_key_switches') === 'true';
   let outputMode = normalizeOutputModeClient(localStorage.getItem('jarvis_output_mode') || 'voice_text');
   let hudNoticeTimer = null;
+
+  // Smart End-of-Speech (Block G): TurnManager, Patience Presets, Hold-to-Talk, Ring & Live Bar
+  let patienceLevel = PATIENCE_PRESETS[localStorage.getItem('jarvis_patience')] ? localStorage.getItem('jarvis_patience') : 'normal';
+  let holdToTalkMode = localStorage.getItem('jarvis_hold_to_talk') === 'true';
+  let lastSttMs = 0;
+  let lastScriptedTestResults = null;
+  let lastMobileSelfTest = null;
+  let permHelpRetryFn = null;
+
+  function createEmptyStateEl(icon, title, sub, ctaLabel, onCta) {
+    const wrap = document.createElement('div');
+    wrap.className = 'ui-empty-state';
+    const ic = document.createElement('div');
+    ic.className = 'ui-empty-icon';
+    ic.setAttribute('aria-hidden', 'true');
+    ic.textContent = icon;
+    const t = document.createElement('div');
+    t.className = 'ui-empty-title';
+    t.textContent = title;
+    const s = document.createElement('div');
+    s.className = 'ui-empty-sub';
+    s.textContent = sub;
+    wrap.append(ic, t, s);
+    if (ctaLabel && typeof onCta === 'function') {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'small-btn green';
+      btn.textContent = ctaLabel;
+      btn.onclick = onCta;
+      wrap.appendChild(btn);
+    }
+    return wrap;
+  }
+
+  function showPermissionHelp(kind = 'mic', onRetry = null) {
+    const modal = document.getElementById('perm-help-modal');
+    if (!modal) {
+      showToast(kind === 'notifications' ? 'Notification permission blocked in browser settings.' : 'Permission denied. Check browser site settings.', 'warn');
+      return;
+    }
+    const isIos = /iPhone|iPad|iPod/i.test(navigator.userAgent);
+    const meta = {
+      mic: {
+        icon: '🎙️',
+        title: 'Microphone Access',
+        heading: 'Microphone is blocked',
+        sub: 'Jarvis needs mic access for voice notes and live calls.',
+        steps: isIos
+          ? [
+              'Tap the "AA" or website menu icon in Safari\'s address bar.',
+              'Open Website Settings and set Microphone to Allow.',
+              'Reload the page or tap Try Again below.',
+            ]
+          : [
+              'Tap the lock/tune icon next to the site URL in Chrome.',
+              'Open Permissions and allow Microphone.',
+              'Tap Try Again below (or keep chatting by text).',
+            ],
+      },
+      camera: {
+        icon: '📷',
+        title: 'Camera & Mic Access',
+        heading: 'Camera or microphone is blocked',
+        sub: 'Enable access to start live video vision calls.',
+        steps: isIos
+          ? [
+              'Open Safari Settings → Website Settings for this app.',
+              'Set Camera and Microphone to Allow.',
+              'Return here and tap Try Again.',
+            ]
+          : [
+              'Tap the lock/tune icon next to the address bar.',
+              'Set Camera and Microphone to Allow.',
+              'Tap Try Again below to restart the call.',
+            ],
+      },
+      notifications: {
+        icon: '🔔',
+        title: 'Push Alerts Blocked',
+        heading: 'Notifications are blocked',
+        sub: 'In-app and email backups still work, or re-enable browser alerts anytime.',
+        steps: isIos
+          ? [
+              'On iOS, install Jarvis to Home Screen first (Share → Add to Home Screen).',
+              'Open iPhone Settings → Notifications → J.A.R.V.I.S.',
+              'Turn on Allow Notifications, then tap Try Again.',
+            ]
+          : [
+              'Tap the lock/tune icon beside the address bar.',
+              'Open Permissions → Notifications and select Allow.',
+              'Tap Try Again to subscribe this device.',
+            ],
+      },
+    };
+    const cfg = meta[kind] || meta.mic;
+    const iconEl = document.getElementById('perm-help-icon');
+    const titleEl = document.getElementById('perm-help-title');
+    const headEl = document.getElementById('perm-help-heading');
+    const subEl = document.getElementById('perm-help-sub');
+    const stepsEl = document.getElementById('perm-help-steps');
+    if (iconEl) iconEl.textContent = cfg.icon;
+    if (titleEl) titleEl.textContent = cfg.title;
+    if (headEl) headEl.textContent = cfg.heading;
+    if (subEl) subEl.textContent = cfg.sub;
+    if (stepsEl) {
+      stepsEl.innerHTML = '';
+      cfg.steps.forEach((step) => {
+        const li = document.createElement('li');
+        li.textContent = step;
+        stepsEl.appendChild(li);
+      });
+    }
+    permHelpRetryFn = typeof onRetry === 'function' ? onRetry : null;
+    modal.classList.add('open');
+  }
+
+  async function runMobileSelfTest() {
+    const checks = [];
+    const pushCheck = (name, status, detail) => checks.push({ name, status, detail });
+
+    // 1. Secure context & APIs
+    pushCheck('HTTPS / Secure Context', window.isSecureContext ? 'pass' : 'fail', window.isSecureContext ? 'Enabled' : 'Required for Mic & Push');
+    pushCheck('AudioContext', typeof (window.AudioContext || window.webkitAudioContext) === 'function' ? (audioCtx?.state === 'running' ? 'pass' : 'warn') : 'fail', audioCtx ? audioCtx.state : 'Tap to unlock');
+    pushCheck('Microphone API', navigator.mediaDevices?.getUserMedia ? (micPermissionDenied ? 'fail' : 'pass') : 'fail', micPermissionDenied ? 'Blocked' : (navigator.mediaDevices?.getUserMedia ? 'Available' : 'Unsupported'));
+    pushCheck('Service Worker', 'serviceWorker' in navigator ? (navigator.serviceWorker.controller ? 'pass' : 'warn') : 'fail', swControllerStatus || 'Unavailable');
+
+    // 2. Push Notifications
+    const notifState = 'Notification' in window ? Notification.permission : 'unsupported';
+    pushCheck('Push Permission', notifState === 'granted' ? 'pass' : (notifState === 'denied' ? 'fail' : 'warn'), notifState);
+
+    // 3. Local storage
+    let storageOk = false;
+    try {
+      localStorage.setItem('__jrv_st', '1');
+      storageOk = localStorage.getItem('__jrv_st') === '1';
+      localStorage.removeItem('__jrv_st');
+    } catch {}
+    pushCheck('Local Storage', storageOk ? 'pass' : 'fail', storageOk ? 'Read/Write OK' : 'Unavailable');
+
+    // 4. Smart Turn Manager
+    try {
+      const tm = runBlockGScriptedTests();
+      pushCheck('Smart End-of-Speech', tm.passed === tm.total ? 'pass' : 'warn', `${tm.passed}/${tm.total} passed`);
+    } catch {
+      pushCheck('Smart End-of-Speech', 'fail', 'Check error');
+    }
+
+    // 5. Server API Ping
+    const t0 = performance.now();
+    try {
+      const r = await apiFetch('/api/dashboard');
+      const ms = Math.round(performance.now() - t0);
+      pushCheck('API Connectivity', r.ok ? 'pass' : 'fail', r.ok ? `HTTP ${r.status} • ${ms}ms` : `HTTP ${r.status}`);
+    } catch {
+      pushCheck('API Connectivity', 'fail', 'Network error');
+    }
+
+    // 6. Viewport & Mobile Layout
+    const overflow = document.documentElement.scrollWidth > window.innerWidth + 1;
+    pushCheck('No Horizontal Overflow', overflow ? 'fail' : 'pass', `${window.innerWidth}×${window.innerHeight}px`);
+
+    const passed = checks.filter((c) => c.status === 'pass').length;
+    lastMobileSelfTest = { checks, passed, total: checks.length, at: new Date().toTimeString().slice(0, 8) };
+    renderMindPane();
+  }
+  let voiceNoteVadTimer = null, voiceNoteVadCtx = null, voiceNoteVad = null, voiceNoteAutoStopped = false, voiceNoteCancelled = false;
+  let voiceNoteHoldActive = false, voiceNoteSkipClick = false;
+  let srConsecutiveErrors = 0;
+  let activeWakeCommandPending = false;
+  const patienceTopBtn = document.getElementById('patience-top-btn');
+  const popPatienceSeg = document.getElementById('pop-patience-seg');
+  const popHoldTalkToggle = document.getElementById('pop-hold-talk-toggle');
+  const turnLiveBar = document.getElementById('turn-live-bar');
+  const turnLiveStatus = document.getElementById('turn-live-status');
+  const turnLiveText = document.getElementById('turn-live-text');
+  const turnLiveWait = document.getElementById('turn-live-wait');
+  const turnLiveCancel = document.getElementById('turn-live-cancel');
+  const mobMicRingWrap = document.getElementById('mob-mic-ring-wrap');
+  const mobMicRingProg = document.getElementById('mob-mic-ring-prog');
+  const deskMicRingWrap = document.getElementById('desk-mic-ring-wrap');
+  const deskMicRingProg = document.getElementById('desk-mic-ring-prog');
+  const MOB_RING_CIRC = 144.51;
+  const DESK_RING_CIRC = 125.66;
+
+  function pickRecorderMime() {
+    const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/aac'];
+    if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') {
+      return { mime: '', ext: 'webm' };
+    }
+    for (const mime of candidates) {
+      try {
+        if (MediaRecorder.isTypeSupported(mime)) {
+          return { mime, ext: mime.includes('mp4') || mime.includes('aac') ? 'm4a' : 'webm' };
+        }
+      } catch {}
+    }
+    return { mime: '', ext: 'webm' };
+  }
+
+  async function getOptimizedMicStream() {
+    try {
+      return await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+    } catch {
+      return await navigator.mediaDevices.getUserMedia({ audio: true });
+    }
+  }
+
+  function renderTurnUi(snap) {
+    if (!snap) return;
+    const showBar = Boolean(snap.active && !isPlayingAudio);
+    if (turnLiveBar) {
+      turnLiveBar.style.display = showBar ? 'flex' : 'none';
+      turnLiveBar.classList.toggle('extended', Boolean(snap.extended));
+      turnLiveBar.classList.toggle('continuing', Boolean(snap.merged && !snap.extended));
+    }
+    if (showBar) {
+      if (turnLiveStatus) {
+        if (snap.holdToTalk) turnLiveStatus.textContent = 'Hold — release to send';
+        else if (snap.holdActive) turnLiveStatus.textContent = 'Waiting for you...';
+        else if (snap.speaking) turnLiveStatus.textContent = snap.merged ? 'Continuing...' : 'Listening...';
+        else turnLiveStatus.textContent = snap.label || 'Listening...';
+      }
+      if (turnLiveText) {
+        turnLiveText.textContent = snap.transcript || (isRecordingVoiceNote ? 'Speak naturally — pause anytime...' : '');
+      }
+      if (turnLiveWait) {
+        if (snap.holdToTalk) {
+          turnLiveWait.textContent = 'HOLD';
+        } else {
+          const remMs = snap.speaking ? snap.waitMs : Math.max(0, snap.waitMs - snap.silenceMs);
+          turnLiveWait.textContent = `${(remMs / 1000).toFixed(1)}s`;
+        }
+      }
+    }
+
+    const prog = showBar && !snap.speaking && !snap.holdToTalk ? snap.progress : 0;
+    const showRing = Boolean(showBar && prog > 0.01);
+    if (mobMicRingWrap && mobMicRingProg) {
+      mobMicRingWrap.classList.toggle('ring-active', showRing);
+      mobMicRingWrap.classList.toggle('ring-extended', Boolean(snap.extended));
+      mobMicRingProg.style.strokeDashoffset = String((MOB_RING_CIRC * (1 - prog)).toFixed(2));
+    }
+    if (deskMicRingWrap && deskMicRingProg) {
+      deskMicRingWrap.classList.toggle('ring-active', showRing);
+      deskMicRingWrap.classList.toggle('ring-extended', Boolean(snap.extended));
+      deskMicRingProg.style.strokeDashoffset = String((DESK_RING_CIRC * (1 - prog)).toFixed(2));
+    }
+  }
+
+  function handleTurnMergeCancel({ previousText }) {
+    stopActiveAudioSource();
+    audioQueue = [];
+    latestReqId = `merged-${++requestSeq}`;
+    clearThinkingTimers();
+    clearErrorTimer();
+    if (ws?.readyState === WebSocket.OPEN) {
+      try { ws.send(JSON.stringify({ type: 'interrupt' })); } catch {}
+    }
+    setState('listening');
+    if (previousText) showToast('Continuing your thought...');
+  }
+
+  function handleTurnPrefetch(transcript) {
+    if (ws?.readyState === WebSocket.OPEN && authTrustLevel === 'owner' && transcript) {
+      try {
+        ws.send(JSON.stringify({ type: 'prefetch_context', text: String(transcript).slice(0, 240) }));
+      } catch {}
+    }
+  }
+
+  async function submitReplyFeedback(rating, promptTxt, replyTxt, note = '', btnEl = null, peerBtn = null) {
+    if (!isAuthed || authTrustLevel !== 'owner') {
+      showToast('Owner sign-in required for feedback', 'warn');
+      return;
+    }
+    try {
+      const res = await apiFetch('/api/feedback', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          rating: rating === 'down' ? 'down' : 'up',
+          prompt: String(promptTxt || '').slice(0, 400),
+          reply: String(replyTxt || '').slice(0, 600),
+          note: String(note || '').slice(0, 300),
+        }),
+      });
+      if (!res.ok) throw new Error('feedback failed');
+      if (btnEl) {
+        btnEl.classList.toggle('fb-up-active', rating === 'up');
+        btnEl.classList.toggle('fb-down-active', rating === 'down');
+      }
+      if (peerBtn) {
+        peerBtn.classList.remove('fb-up-active', 'fb-down-active');
+      }
+      showToast(rating === 'down' ? 'Noted — Jarvis saved this correction (high priority)' : 'Thanks — preference remembered!');
+    } catch {
+      showToast('Could not save feedback', 'warn');
+    }
+  }
+
+  async function sendCorrectionTurn(correctedText) {
+    const clean = String(correctedText || '').trim();
+    if (!clean) return;
+    await ensureAudioUnlocked(true);
+    stopActiveAudioSource();
+    audioQueue = [];
+    activeJarvisBubble = null;
+    activeSubtitleText = '';
+    lastPreviewSentence = '';
+    addChatBubble('user', `↩ Correction: ${clean}`);
+    playHudSfx('send');
+    latestReqId = `corr-${++requestSeq}`;
+    clientTurnTiming = { reqId: latestReqId, sentAt: performance.now(), ttftMs: null, ttfaMs: null, sttMs: lastSttMs, serverMeta: null };
+    beginThinkingState();
+    if (ws?.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({
+        type: 'correct_last_turn',
+        text: clean,
+        language: langMode.value || 'auto',
+        output_mode: outputMode,
+        request_id: latestReqId,
+        is_mobile: IS_MOBILE,
+      }));
+      showToast('Re-running your previous turn...');
+    } else {
+      void sendUserMessage(clean, { fromTurnManager: true });
+    }
+  }
+
+  function handleTurnCommit(rec) {
+    if (!rec) return;
+    // In MediaRecorder voice-note mode, stop recorder so STT uploads complete utterance
+    if (rec.mode === 'mediarecorder' && isRecordingVoiceNote && mediaRecorder && mediaRecorder.state === 'recording') {
+      voiceNoteAutoStopped = true;
+      try { mediaRecorder.stop(); } catch {}
+      return;
+    }
+    const text = String(rec.transcript || '').trim();
+    if (!text) return;
+
+    // 1. Spoken undo / correction ("nahi maine ye kaha tha ...")
+    const corrected = detectSpokenCorrection(text);
+    if (corrected) {
+      void sendCorrectionTurn(corrected);
+      return;
+    }
+
+    // 2. Spoken negative feedback ("nahi ye galat tha" / "mera matlab ye tha")
+    if (detectNegativeFeedback(text)) {
+      void submitReplyFeedback('down', lastUserPromptText, lastJarvisReplyText, text);
+    }
+
+    // 3. Low-confidence / noise check — ask short confirming question instead of blind guess
+    const confCheck = detectLowConfidenceOrNoise(text, rec.confidence);
+    if (confCheck.isUncertain && rec.reason !== 'hold-release') {
+      addChatBubble('jarvis', confCheck.confirmPrompt);
+      showToast(confCheck.confirmPrompt, 'warn');
+      setState('idle');
+      return;
+    }
+
+    activeWakeCommandPending = false;
+    activateConvWindow();
+    void sendUserMessage(text, { fromTurnManager: true, merged: rec.merged, sttMs: lastSttMs });
+  }
+
+  function renderTurnDiagIfOpen() {
+    if (typeof activeTabName !== 'undefined' && activeTabName === 'memory' && typeof activeMindSubtab !== 'undefined' && activeMindSubtab === 'diag') {
+      if (typeof renderMindPane === 'function') renderMindPane();
+    }
+  }
+
+  const turnManager = new TurnManager({
+    patience: patienceLevel,
+    holdToTalk: holdToTalkMode,
+    onStateChange: renderTurnUi,
+    onCommit: handleTurnCommit,
+    onMergeCancel: handleTurnMergeCancel,
+    onPrefetch: handleTurnPrefetch,
+    onDiagUpdate: renderTurnDiagIfOpen,
+  });
+
+  function applyPatienceLevel(level) {
+    const valid = PATIENCE_PRESETS[level] ? level : 'normal';
+    patienceLevel = valid;
+    try { localStorage.setItem('jarvis_patience', valid); } catch {}
+    turnManager.setPatience(valid);
+    const preset = PATIENCE_PRESETS[valid];
+    if (patienceTopBtn) {
+      patienceTopBtn.textContent = `⏱ ${preset.label}`;
+      patienceTopBtn.title = `Speech Patience: ${preset.label} (${(preset.baseMs / 1000).toFixed(1)}s / ${(preset.incompleteMs / 1000).toFixed(1)}s) — click to cycle`;
+    }
+    if (popPatienceSeg) {
+      popPatienceSeg.querySelectorAll('.patience-btn').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.patience === valid);
+      });
+    }
+    if (popHoldTalkToggle) {
+      popHoldTalkToggle.checked = holdToTalkMode;
+    }
+  }
 
   // Voice consistency, silent-buffer AudioContext lock, IndexedDB greeting cache (2s cap), & dev assertion
   const IS_DEV_MODE = ['localhost', '127.0.0.1'].includes(location.hostname) || location.protocol === 'http:';
@@ -1542,6 +1960,13 @@
   }
 
   function scrollDown(el) {
+    if (!el) return;
+    if (el === chatMessages && typeof responsiveShell !== 'undefined' && responsiveShell) {
+      if (!responsiveShell.shouldAutoScroll(el)) {
+        responsiveShell.onNewChatMessage();
+        return;
+      }
+    }
     requestAnimationFrame(() => { el.scrollTop = el.scrollHeight; setTimeout(() => { el.scrollTop = el.scrollHeight; }, 40); });
   }
 
@@ -1590,6 +2015,12 @@
       statusText.innerText = next.toUpperCase();
       statusText.style.color = c;
       syncStopButtons(next);
+      if (typeof responsiveShell !== 'undefined' && responsiveShell) {
+        responsiveShell.announceState(next);
+      }
+      if (next === 'thinking' || next === 'speaking' || next === 'idle') {
+        turnManager.notifyAssistantState(next, latestReqId);
+      }
 
       if (next === 'thinking') {
         clearErrorTimer();
@@ -1733,6 +2164,7 @@
   function addChatBubble(role, text, actionUrl = null, thumbUrl = null, fileObj = null, extractedText = null, visionMode = null, promptForRegen = null, msgTimestamp = null) {
     if (!text && !thumbUrl && !fileObj && !extractedText) return null;
     if (role === 'user' && text) lastUserPromptText = text;
+    if (role === 'jarvis' && text) lastJarvisReplyText = text;
     const div = document.createElement('div');
     div.className = `msg ${role}`;
     if (role === 'jarvis') {
@@ -1801,6 +2233,26 @@
           };
           actions.appendChild(regenBtn);
         }
+
+        const upBtn = document.createElement('button');
+        upBtn.type = 'button';
+        upBtn.className = 'msg-act-btn';
+        upBtn.title = 'Good reply (remember preference)';
+        upBtn.textContent = '👍';
+        const downBtn = document.createElement('button');
+        downBtn.type = 'button';
+        downBtn.className = 'msg-act-btn';
+        downBtn.title = 'Wrong/unhelpful reply (save high-priority correction)';
+        downBtn.textContent = '👎';
+        upBtn.onclick = () => {
+          const bodyTxt = div.querySelector('.msg-body')?.textContent?.trim() || '';
+          void submitReplyFeedback('up', div.dataset.prompt || lastUserPromptText, bodyTxt, '', upBtn, downBtn);
+        };
+        downBtn.onclick = () => {
+          const bodyTxt = div.querySelector('.msg-body')?.textContent?.trim() || '';
+          void submitReplyFeedback('down', div.dataset.prompt || lastUserPromptText, bodyTxt, '', downBtn, upBtn);
+        };
+        actions.append(upBtn, downBtn);
         footer.appendChild(actions);
       }
       div.appendChild(footer);
@@ -1861,27 +2313,38 @@
   }
 
   function switchTab(tabName, toggleIfSame = false) {
-    const curSheet = sidebar.getAttribute('data-sheet');
-    if (toggleIfSame && window.innerWidth < 1024 && activeTabName === tabName && curSheet !== 'closed') {
-      setSheetState('closed');
+    if (tabName === 'more') {
+      if (typeof responsiveShell !== 'undefined' && responsiveShell) {
+        responsiveShell.openMoreSheet();
+      } else {
+        document.getElementById('more-popover')?.classList.add('open');
+      }
       return;
     }
-    activeTabName = tabName;
-    const idx = Math.max(0, TAB_ORDER.indexOf(tabName));
+    let resolvedTab = tabName;
+    if (tabName === 'life') {
+      resolvedTab = 'memory';
+      activeMindSubtab = 'journal';
+      document.querySelectorAll('.subtab-btn[data-mind]').forEach(b => b.classList.toggle('active', b.dataset.mind === 'journal'));
+    }
+    activeTabName = resolvedTab;
+    const idx = Math.max(0, TAB_ORDER.indexOf(resolvedTab));
     document.getElementById('tab-indicator').style.transform = `translateX(${idx * 100}%)`;
     const sheetTitleEl = document.getElementById('sheet-title');
-    if (sheetTitleEl) sheetTitleEl.textContent = SHEET_TITLES[tabName] || 'J.A.R.V.I.S Command Hub';
+    if (sheetTitleEl) sheetTitleEl.textContent = SHEET_TITLES[resolvedTab] || 'J.A.R.V.I.S Command Hub';
     document.querySelectorAll('.tab-btn').forEach(b => {
-      const act = b.dataset.tab === tabName;
+      const act = b.dataset.tab === resolvedTab;
       b.classList.toggle('active', act);
       b.setAttribute('aria-selected', act ? 'true' : 'false');
     });
-    document.querySelectorAll('.mob-nav-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tabName));
-    document.querySelectorAll('.tab-pane').forEach(p => p.classList.toggle('active', p.id === 'tab-' + tabName));
-    if (window.innerWidth < 1024) {
-      if (curSheet === 'closed') setSheetState(tabName === 'chat' ? 'half' : 'full');
-      else syncSheetExpandBtn();
+    const navMatch = tabName === 'life' || (resolvedTab === 'memory' && activeMindSubtab === 'journal') ? 'life' : resolvedTab;
+    document.querySelectorAll('.mob-nav-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === navMatch));
+    document.querySelectorAll('.tab-pane').forEach(p => p.classList.toggle('active', p.id === 'tab-' + resolvedTab));
+    if (typeof responsiveShell !== 'undefined' && responsiveShell) {
+      responsiveShell.setMobileView(navMatch === 'life' ? 'life' : resolvedTab);
     }
+    if (resolvedTab === 'memory') renderMindPane();
+    if (responsiveShell) responsiveShell.triggerHaptic('tap');
     playHudSfx('tab');
     refreshDashboard();
   }
@@ -2123,8 +2586,13 @@
     }
   }
 
+  let sceneInitDone = false;
+  let stageResizeObserver = null;
+
   function updateCameraFraming() {
+    if (!sceneInitDone || !camera || !renderer || !controls) return;
     const container = document.getElementById('canvas-container');
+    if (!container || container.clientWidth < 10 || container.clientHeight < 10) return;
     const isPortrait = container.clientWidth < container.clientHeight;
     camera.aspect = container.clientWidth / container.clientHeight;
     camera.updateProjectionMatrix();
@@ -2175,9 +2643,14 @@
   }
 
   function initScene() {
+    if (sceneInitDone) return;
     const container = document.getElementById('canvas-container');
+    if (!container) return;
+    sceneInitDone = true;
+    const w = Math.max(container.clientWidth, 160);
+    const h = Math.max(container.clientHeight, 160);
     clock = new THREE.Clock(); scene = new THREE.Scene();
-    camera = new THREE.PerspectiveCamera(34, container.clientWidth / container.clientHeight, 0.1, 25);
+    camera = new THREE.PerspectiveCamera(34, w / h, 0.1, 25);
     renderer = new THREE.WebGLRenderer({ antialias: hudFxEffective !== 'lite', alpha: true, powerPreference: 'high-performance' });
     renderer.setPixelRatio(fxDiagnostics.targetPixelRatio || 1);
     renderer.outputEncoding = THREE.sRGBEncoding;
@@ -2204,6 +2677,10 @@
     buildHoloParticles();
     avatarPivot = new THREE.Group(); scene.add(avatarPivot);
     window.addEventListener('resize', updateCameraFraming);
+    if ('ResizeObserver' in window && !stageResizeObserver) {
+      stageResizeObserver = new ResizeObserver(() => updateCameraFraming());
+      stageResizeObserver.observe(container);
+    }
 
     const buildHoloFallback = () => {
       if (avatarPivot.children.length > 0) return;
@@ -2245,7 +2722,11 @@
   let audioSampleBuf = null, audioFreqBuf = null;
   function animate() {
     requestAnimationFrame(animate);
-    if (document.hidden) {
+    if (document.hidden || !sceneInitDone || !renderer || !scene || !camera) {
+      clock?.getDelta();
+      return;
+    }
+    if (typeof responsiveShell !== 'undefined' && responsiveShell && responsiveShell.getAvatarMode() !== 'avatar') {
       clock?.getDelta();
       return;
     }
@@ -2911,8 +3392,9 @@
       model: item.model,
     });
 
-    if (wakeEnabled && !activeCallType && !micPermissionDenied && !isRecognizing) {
-      setTimeout(startRecognition, 120);
+    // Avoid running continuous Web Speech while Jarvis TTS is playing to prevent echo loops & premature cuts
+    if (isRecognizing && !activeCallType) {
+      stopRecognition();
     }
 
     try {
@@ -2966,6 +3448,7 @@
       listeningHoldUntil = Date.now() + 3500;
       setState('listening');
     } else {
+      turnManager.cancelTurn();
       listeningHoldUntil = 0;
       setState(activeCallType ? 'listening' : 'idle');
     }
@@ -3366,6 +3849,7 @@
         const e2eMs = Math.round(performance.now() - clientTurnTiming.sentAt);
         const mergedLat = {
           ...msg.latency,
+          sttMs: clientTurnTiming.sttMs || msg.latency.sttMs || 0,
           clientTtftMs: clientTurnTiming.ttftMs ?? msg.latency.llmTtftMs ?? e2eMs,
           clientTtfaMs: clientTurnTiming.ttfaMs ?? msg.latency.serverTtfaMs ?? e2eMs,
           clientE2eMs: e2eMs,
@@ -3452,7 +3936,7 @@
 
   const VISION_INTENT_REGEX = /\b(what'?s on my screen|whats on my screen|on my screen|read this document|read this text|ocr|debug this|what error|summarize screenshot|summarize my screen|what do you see|look at this|what am i holding)\b/i;
 
-  async function sendUserMessage(text) {
+  async function sendUserMessage(text, opts = {}) {
     if (!text?.trim() && !pendingImageBase64) return;
     pendingUnlockGreeting = null;
     await ensureAudioUnlocked(true);
@@ -3465,13 +3949,27 @@
     const userThumb = pendingImageBase64 || liveVisualFrame;
     clearPendingImage();
 
+    if (!opts.fromTurnManager && turnManager.active) {
+      turnManager.cancelTurn();
+    }
     stopActiveAudioSource(); audioQueue = [];
     activeJarvisBubble = null; activeSubtitleText = ''; lastPreviewSentence = '';
     addChatBubble('user', clean, null, userThumb);
+    if (responsiveShell) responsiveShell.triggerHaptic('commit');
+    if (typeof recordPwaEngagement === 'function') recordPwaEngagement('message');
     playHudSfx('send');
     latestReqId = `req-${++requestSeq}`;
-    clientTurnTiming = { reqId: latestReqId, sentAt: performance.now(), ttftMs: null, ttfaMs: null, serverMeta: null };
+    clientTurnTiming = {
+      reqId: latestReqId,
+      sentAt: performance.now(),
+      ttftMs: null,
+      ttfaMs: null,
+      sttMs: typeof opts.sttMs === 'number' ? opts.sttMs : 0,
+      serverMeta: null,
+    };
+    lastSttMs = 0;
     beginThinkingState();
+    if (opts.merged) showToast('Merged into one turn');
 
     if (liveReady && liveWs?.readyState === WebSocket.OPEN && !imgToSend) {
       liveUserBubble = null;
@@ -3702,6 +4200,8 @@
       const silentGain = liveAudioCtx.createGain();
       silentGain.gain.value = 0;
 
+      const liveVad = new EnergyVAD({ initialNoiseFloor: 0.012, minThreshold: 0.028, hangoverMs: 300, minSpeechMs: 250 });
+
       liveProcessorNode.onaudioprocess = (ev) => {
         if (myCallGen !== callGen || !activeCallType || !liveReady || !liveWs || liveWs.readyState !== WebSocket.OPEN) {
           return;
@@ -3710,15 +4210,16 @@
         let sum = 0;
         for (let i = 0; i < ch.length; i++) sum += ch[i] * ch[i];
         const rms = Math.sqrt(sum / ch.length);
+        const vadRes = liveVad.processFrame(rms, Date.now());
 
-        if (rms > 0.03) {
+        if (vadRes.speaking) {
           liveVadSpeechFrames++;
           liveVadActive = true;
           setMicVisual(true);
           listeningHoldUntil = Date.now() + 1200;
 
           // Instant local barge-in on sustained human voice over Jarvis speech
-          if (isActuallyAudioActive() && liveVadSpeechFrames >= 2 && rms > 0.045) {
+          if (isActuallyAudioActive() && liveVadSpeechFrames >= 2 && rms > Math.max(0.048, vadRes.threshold * 1.45)) {
             clearLivePlaybackQueue();
             isPlayingAudio = false;
             currentVoiceRms = 0;
@@ -3949,7 +4450,7 @@
           video: type === 'video',
         });
       } catch {
-        showToast('Microphone / Camera permission denied.');
+        showPermissionHelp(type === 'video' ? 'camera' : 'mic', () => void startCall(type));
         return;
       }
     }
@@ -3985,6 +4486,8 @@
     vadAnalyser = vadAudioCtx.createAnalyser(); vadAnalyser.fftSize = 512; src.connect(vadAnalyser);
     const buf = new Uint8Array(vadAnalyser.fftSize);
     const audioOnlyStream = new MediaStream(stream.getAudioTracks());
+    const callEnergyVad = new EnergyVAD({ initialNoiseFloor: 0.012, minThreshold: 0.026, hangoverMs: 300, minSpeechMs: 250 });
+    const recFmt = pickRecorderMime();
 
     vadTimer = setInterval(() => {
       if (!activeCallType || vadSending || currentState === 'thinking') {
@@ -3995,10 +4498,11 @@
       let sum = 0;
       for (let i = 0; i < buf.length; i++) { const v = (buf[i] - 128) / 128; sum += v * v; }
       const rms = Math.sqrt(sum / buf.length), now = Date.now();
+      const vadRes = callEnergyVad.processFrame(rms, now);
 
-      // Allow voice barge-in even in Classic VAD call
+      // Allow voice barge-in even in Classic VAD call (requires real speech, not a cough)
       if (isPlayingAudio) {
-        if (rms > 0.075) {
+        if (vadRes.speaking && rms > Math.max(0.068, vadRes.threshold * 1.8)) {
           interruptSpeech();
         } else {
           if (vadSpeaking && vadRecorder && vadRecorder.state === 'recording') { vadSpeaking = false; try { vadRecorder.stop(); } catch {} }
@@ -4006,25 +4510,35 @@
         }
       }
 
-      if (rms > 0.032) {
+      const targetWaitMs = (PATIENCE_PRESETS[patienceLevel] || PATIENCE_PRESETS.normal).baseMs;
+      if (vadRes.speaking) {
         vadLastSpeech = now;
         if (!vadSpeaking) {
           vadSpeaking = true; vadStartTime = now; vadChunks = [];
           setMicVisual(true); setState('listening');
-          vadRecorder = new MediaRecorder(audioOnlyStream);
+          vadRecorder = recFmt.mime
+            ? new MediaRecorder(audioOnlyStream, { mimeType: recFmt.mime })
+            : new MediaRecorder(audioOnlyStream);
           vadRecorder.ondataavailable = (e) => { if (e.data.size) vadChunks.push(e.data); };
           vadRecorder.onstop = async () => {
             setMicVisual(false);
-            const blob = new Blob(vadChunks, { type: vadRecorder.mimeType || 'audio/webm' });
+            const blob = new Blob(vadChunks, { type: vadRecorder.mimeType || recFmt.mime || 'audio/webm' });
             if (blob.size < 2500) { setState('idle'); return; }
             vadSending = true; setState('thinking');
             let sent = false;
             try {
-              const form = new FormData(); form.append('file', blob, 'call.webm');
+              const form = new FormData(); form.append('file', blob, `call.${recFmt.ext}`);
               const langQ = (langMode.value === 'en' || langMode.value === 'ur') ? `?language=${langMode.value}` : '';
               const r = await apiFetch(`/api/voice/note${langQ}`, { method: 'POST', body: form });
               const d = await r.json();
-              if (r.ok && d.text && d.text.trim().length > 1) { sent = true; sendUserMessage(d.text.trim()); }
+              lastSttMs = Number(d.stt_ms) || 0;
+              if (r.ok && d.text && d.text.trim().length > 1) {
+                sent = true;
+                const cleanTxt = d.text.trim();
+                const corrected = detectSpokenCorrection(cleanTxt);
+                if (corrected) void sendCorrectionTurn(corrected);
+                else void sendUserMessage(cleanTxt, { sttMs: lastSttMs });
+              }
             } catch {} finally {
               vadSending = false;
               if (!sent && !isPlayingAudio) setState('idle');
@@ -4032,11 +4546,11 @@
           };
           vadRecorder.start();
         }
-      } else if (vadSpeaking && (now - vadLastSpeech > 1100 || now - vadStartTime > 10000)) {
+      } else if (vadSpeaking && (now - vadLastSpeech > targetWaitMs || now - vadStartTime > 30000)) {
         vadSpeaking = false;
         if (vadRecorder && vadRecorder.state === 'recording') { try { vadRecorder.stop(); } catch {} }
       }
-    }, 70);
+    }, 65);
   }
 
   function endCall(notify = true) {
@@ -4092,54 +4606,109 @@
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR) return;
     recognition = new SR();
-    recognition.continuous = false; recognition.interimResults = false;
+    // Block G: continuous + interim accumulation owned by TurnManager (NEVER commit on single isFinal)
+    recognition.continuous = true;
+    recognition.interimResults = true;
     recognition.lang = langMode.value === 'ur' ? 'ur-PK' : 'en-US';
-    recognition.onstart = () => { isRecognizing = true; };
+    recognition.onstart = () => {
+      isRecognizing = true;
+      srConsecutiveErrors = 0;
+    };
     recognition.onresult = (e) => {
-      const t = e.results[0][0].transcript.trim();
-      if (!t) return;
+      if (isRecordingVoiceNote) return;
+      let finalChunk = '';
+      let interimChunk = '';
+      let confidence = null;
 
-      // Voice Barge-in: allow interrupting Jarvis mid-speech with stop/wait/pardon/listen keywords
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const res = e.results[i];
+        const alt = res && res[0];
+        if (!alt) continue;
+        const txt = String(alt.transcript || '').trim();
+        if (!txt) continue;
+        if (typeof alt.confidence === 'number' && alt.confidence > 0) {
+          confidence = confidence === null ? alt.confidence : (confidence + alt.confidence) / 2;
+        }
+        if (res.isFinal) finalChunk += `${finalChunk ? ' ' : ''}${txt}`;
+        else interimChunk += `${interimChunk ? ' ' : ''}${txt}`;
+      }
+
+      const combined = `${finalChunk} ${interimChunk}`.trim();
+      if (!combined) return;
+
+      // Voice Barge-in / Merge Window check while Jarvis is speaking
       if (isPlayingAudio) {
-        if (BARGE_IN_REGEX.test(t) || WAKE_REGEX.test(t)) {
+        if (BARGE_IN_REGEX.test(combined) || WAKE_REGEX.test(combined)) {
           interruptSpeech();
           activateConvWindow();
-          const rest = t.replace(BARGE_IN_REGEX, '').replace(WAKE_REGEX, '').replace(/^[,:\s]+/, '').trim();
-          if (rest.length > 3) sendUserMessage(rest);
-          else showToast('Stopped — listening, Sir');
+          const rest = combined.replace(BARGE_IN_REGEX, '').replace(WAKE_REGEX, '').replace(/^[,:\s]+/, '').trim();
+          if (rest.length > 3) {
+            turnManager.onRecognitionSegment({ finalText: finalChunk ? rest : '', interimText: finalChunk ? '' : rest, confidence, mode: 'speech' });
+          } else {
+            showToast('Stopped — listening, Sir');
+          }
         }
         return;
       }
 
       if (wakeEnabled && !activeCallType) {
-        if (SLEEP_REGEX.test(t)) {
+        if (SLEEP_REGEX.test(combined)) {
+          turnManager.cancelTurn();
+          activeWakeCommandPending = false;
           deactivateConvWindow();
           setState('idle');
           showToast('Standby mode');
           return;
         }
-        if (WAKE_REGEX.test(t)) {
+
+        const hasWake = WAKE_REGEX.test(combined);
+        if (hasWake && !activeWakeCommandPending && !isConvActive()) {
+          // Instant wake-word acknowledgment chime/flash while keeping TurnManager adaptive!
+          playHudSfx('send');
           activateConvWindow();
-          const cmd = t.replace(WAKE_REGEX, '').replace(/^[,:\s]+/, '').trim();
-          if (!cmd && liveVoiceEnabled) {
+          activeWakeCommandPending = true;
+          const cmdOnly = combined.replace(WAKE_REGEX, '').replace(/^[,:\s]+/, '').trim();
+          if (!cmdOnly && liveVoiceEnabled && finalChunk) {
+            activeWakeCommandPending = false;
             showToast('🎙️ "Jarvis" heard — opening Live Voice...');
             void startCall('audio');
-          } else {
-            sendUserMessage(cmd || 'hi jarvis');
+            return;
           }
+          turnManager.onRecognitionSegment({
+            finalText: finalChunk,
+            interimText: interimChunk,
+            confidence,
+            mode: 'speech',
+          });
+          setState('listening');
           return;
         }
-        if (isConvActive()) {
+
+        if (isConvActive() || hasWake || turnManager.active || turnManager.canMergeNow()) {
           activateConvWindow();
-          sendUserMessage(t);
+          turnManager.onRecognitionSegment({
+            finalText: finalChunk,
+            interimText: interimChunk,
+            confidence,
+            mode: 'speech',
+          });
+          setState('listening');
           return;
         }
         return;
       }
-      sendUserMessage(t);
+
+      turnManager.onRecognitionSegment({
+        finalText: finalChunk,
+        interimText: interimChunk,
+        confidence,
+        mode: 'speech',
+      });
+      setState('listening');
     };
     recognition.onerror = (ev) => {
       isRecognizing = false;
+      srConsecutiveErrors++;
       if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
         micPermissionDenied = true;
         wakeEnabled = false;
@@ -4149,13 +4718,15 @@
     };
     recognition.onend = () => {
       isRecognizing = false;
-      if (wakeEnabled && !micPermissionDenied && !activeCallType) {
-        setTimeout(startRecognition, 350);
+      // Never commit an incomplete turn simply because Web Speech fired onend!
+      if (wakeEnabled && !micPermissionDenied && !activeCallType && !isPlayingAudio && !isRecordingVoiceNote) {
+        const delay = srConsecutiveErrors >= 3 ? 950 : 320;
+        setTimeout(startRecognition, delay);
       }
     };
   }
   function startRecognition() {
-    if (activeCallType || !isAuthed || micPermissionDenied) return;
+    if (activeCallType || !isAuthed || micPermissionDenied || isPlayingAudio || isRecordingVoiceNote) return;
     if (!recognition) initRecognition();
     if (!recognition || isRecognizing) return;
     recognition.lang = langMode.value === 'ur' ? 'ur-PK' : 'en-US';
@@ -4165,32 +4736,130 @@
     if (recognition && isRecognizing) { try { recognition.stop(); } catch {} isRecognizing = false; }
   }
 
-  async function toggleVoiceNote() {
+  function cleanupVoiceNoteVad() {
+    if (voiceNoteVadTimer) { clearInterval(voiceNoteVadTimer); voiceNoteVadTimer = null; }
+    if (voiceNoteVadCtx) { try { voiceNoteVadCtx.close(); } catch {} voiceNoteVadCtx = null; }
+    voiceNoteVad = null;
+  }
+
+  async function stopVoiceNoteIfRecording(cancel = false) {
+    cleanupVoiceNoteVad();
+    if (cancel) voiceNoteCancelled = true;
+    if (isRecordingVoiceNote && mediaRecorder && mediaRecorder.state === 'recording') {
+      try { mediaRecorder.stop(); } catch {}
+    }
+  }
+
+  async function startVoiceNote(opts = {}) {
     await ensureAudioUnlocked();
     if (isActuallyAudioActive()) { interruptSpeech(); return; }
-    if (isRecordingVoiceNote) { mediaRecorder.stop(); return; }
+    if (isRecordingVoiceNote) {
+      voiceNoteAutoStopped = false;
+      turnManager.cancelTurn();
+      await stopVoiceNoteIfRecording(true);
+      return;
+    }
+    const isHold = Boolean(opts.holdMode || holdToTalkMode);
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      voiceNoteChunks = []; mediaRecorder = new MediaRecorder(stream);
+      stopRecognition();
+      const stream = await getOptimizedMicStream();
+      const recFmt = pickRecorderMime();
+      voiceNoteChunks = [];
+      voiceNoteAutoStopped = false;
+      voiceNoteCancelled = false;
+      mediaRecorder = recFmt.mime
+        ? new MediaRecorder(stream, { mimeType: recFmt.mime })
+        : new MediaRecorder(stream);
+
+      // Attach adaptive EnergyVAD so short pauses stay open & TurnManager owns stop timing
+      try {
+        voiceNoteVadCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const vSrc = voiceNoteVadCtx.createMediaStreamSource(stream);
+        const vAn = voiceNoteVadCtx.createAnalyser();
+        vAn.fftSize = 512;
+        vSrc.connect(vAn);
+        const vBuf = new Uint8Array(vAn.fftSize);
+        voiceNoteVad = new EnergyVAD({ initialNoiseFloor: 0.012, minThreshold: 0.025, hangoverMs: 300, minSpeechMs: 250 });
+        turnManager.onSpeechStart(isHold ? 'hold' : 'mediarecorder');
+        voiceNoteVadTimer = setInterval(() => {
+          if (!isRecordingVoiceNote) return;
+          vAn.getByteTimeDomainData(vBuf);
+          let sum = 0;
+          for (let i = 0; i < vBuf.length; i++) { const v = (vBuf[i] - 128) / 128; sum += v * v; }
+          const rms = Math.sqrt(sum / vBuf.length);
+          const vadRes = voiceNoteVad.processFrame(rms, Date.now());
+          turnManager.onVadSpeakingChange(vadRes.speaking, isHold ? 'hold' : 'mediarecorder');
+        }, 65);
+      } catch {
+        turnManager.onSpeechStart(isHold ? 'hold' : 'mediarecorder');
+      }
+
       mediaRecorder.ondataavailable = (e) => { if (e.data.size) voiceNoteChunks.push(e.data); };
       mediaRecorder.onstop = async () => {
-        stream.getTracks().forEach(t => t.stop()); isRecordingVoiceNote = false; setMicVisual(false);
+        cleanupVoiceNoteVad();
+        stream.getTracks().forEach(t => t.stop());
+        isRecordingVoiceNote = false;
+        setMicVisual(false);
+        const wasCancelled = voiceNoteCancelled;
+        voiceNoteCancelled = false;
+        const blob = new Blob(voiceNoteChunks, { type: mediaRecorder.mimeType || recFmt.mime || 'audio/webm' });
+        if (wasCancelled || blob.size < 1600) {
+          turnManager.cancelTurn();
+          setState('idle');
+          if (wakeEnabled && !activeCallType) setTimeout(startRecognition, 300);
+          return;
+        }
         setState('thinking');
-        const blob = new Blob(voiceNoteChunks, { type: mediaRecorder.mimeType || 'audio/webm' });
-        const form = new FormData(); form.append('file', blob, 'voice.webm');
+        const form = new FormData();
+        form.append('file', blob, `voice.${recFmt.ext}`);
         const langQ = (langMode.value === 'en' || langMode.value === 'ur') ? `?language=${langMode.value}` : '';
         try {
           const r = await apiFetch(`/api/voice/note${langQ}`, { method: 'POST', body: form });
           const d = await r.json();
-          if (r.ok && d.text) { activateConvWindow(); sendUserMessage(d.text); }
-          else { showToast('Could not transcribe voice note'); setState('idle'); }
+          lastSttMs = Number(d.stt_ms) || 0;
+          if (r.ok && d.text && d.text.trim()) {
+            const cleanTxt = d.text.trim();
+            const corrected = detectSpokenCorrection(cleanTxt);
+            if (corrected) {
+              void sendCorrectionTurn(corrected);
+            } else {
+              if (detectNegativeFeedback(cleanTxt)) {
+                void submitReplyFeedback('down', lastUserPromptText, lastJarvisReplyText, cleanTxt);
+              }
+              activateConvWindow();
+              void sendUserMessage(cleanTxt, { fromTurnManager: true, sttMs: lastSttMs });
+            }
+          } else {
+            showToast('Could not transcribe voice note');
+            setState('idle');
+          }
         } catch {
           showToast('Voice upload failed');
           setState('idle');
+        } finally {
+          if (wakeEnabled && !activeCallType && !isPlayingAudio) setTimeout(startRecognition, 450);
         }
       };
-      mediaRecorder.start(); isRecordingVoiceNote = true; setMicVisual(true); setState('listening');
-    } catch { showToast('Microphone permission denied.'); setState('idle'); }
+
+      mediaRecorder.start(200);
+      isRecordingVoiceNote = true;
+      setMicVisual(true);
+      setState('listening');
+    } catch {
+      cleanupVoiceNoteVad();
+      turnManager.cancelTurn();
+      micPermissionDenied = true;
+      showPermissionHelp('mic', () => {
+        micPermissionDenied = false;
+        void startVoiceNote({ holdMode: false });
+      });
+      setState('idle');
+    }
+  }
+
+  async function toggleVoiceNote() {
+    if (voiceNoteSkipClick) { voiceNoteSkipClick = false; return; }
+    await startVoiceNote({ holdMode: false });
   }
 
   // =========================================================================
@@ -4221,6 +4890,7 @@
   async function completeTaskById(todoId) {
     const r = await apiFetch(`/api/todos/${encodeURIComponent(todoId)}/complete`, { method: 'POST' });
     if (r.ok) {
+      if (responsiveShell) responsiveShell.triggerHaptic('commit');
       showToast('✓ Task completed');
       refreshDashboard();
     } else {
@@ -4376,8 +5046,8 @@
       dot.className = 'push-dot warn';
       txt.textContent = 'Push blocked in browser settings';
       toggleBtn.style.display = 'inline-flex';
-      toggleBtn.textContent = '🔒 Blocked';
-      toggleBtn.disabled = true;
+      toggleBtn.textContent = '🔒 How to Allow';
+      toggleBtn.disabled = false;
       testBtn.style.display = ps?.subscriptionCount ? 'inline-flex' : 'none';
       return;
     }
@@ -4537,25 +5207,36 @@
     body.innerHTML = '';
 
     if (activeTaskSubtab === 'pending') {
-      if (!latestDash.todos.length) { body.innerHTML = '<div class="card">All clear, Sir — no pending tasks today.</div>'; return; }
+      if (!latestDash.todos.length) {
+        body.appendChild(createEmptyStateEl('✅', 'All clear today', 'No pending tasks on your schedule. Add one above or ask Jarvis by voice.', '+ New Task', () => {
+          document.getElementById('new-task-text')?.focus();
+        }));
+        return;
+      }
       const todayTasks = latestDash.todos.filter(t => !t.due_readable || t.due_readable.startsWith('Today'));
       const upcomingTasks = latestDash.todos.filter(t => t.due_readable && !t.due_readable.startsWith('Today'));
 
       const renderGroup = (title, items) => {
         if (!items.length) return;
-        const hdr = document.createElement('div'); hdr.className = 'section-hdr'; hdr.textContent = title; body.appendChild(hdr);
+        const hdr = document.createElement('div'); hdr.className = 'section-hdr'; hdr.textContent = `${title} (${items.length})`; body.appendChild(hdr);
         items.forEach((t, idx) => {
-          const c = document.createElement('div'); c.className = 'card';
-          const leadTxt = typeof t.remind_before_mins === 'number' && t.remind_before_mins > 0 ? ` • 🔔 ${t.remind_before_mins}m early` : '';
-          const snoozeTxt = t.snoozed_readable ? ` • 💤 Snoozed: ${t.snoozed_readable}` : '';
+          const c = document.createElement('div'); c.className = 'card task-card';
           const prioBadge = t.priority === 'high' ? ' <span class="priority-pill">HIGH</span>' : '';
-          c.innerHTML = `<div class="card-row"><strong>#${idx + 1} ${escapeHtml(t.task)}${prioBadge}</strong>
-            <div style="display:flex;gap:4px;flex-wrap:wrap;">
+          const tags = [
+            `<span class="meta-tag">🗓 ${escapeHtml(t.due_readable || 'No deadline')}</span>`,
+            `<span class="meta-tag">↻ ${escapeHtml(t.recurrence || 'once')}</span>`,
+            ...(typeof t.remind_before_mins === 'number' && t.remind_before_mins > 0 ? [`<span class="meta-tag">🔔 ${t.remind_before_mins}m early</span>`] : []),
+            ...(t.snoozed_readable ? [`<span class="meta-tag urgent">💤 ${escapeHtml(t.snoozed_readable)}</span>`] : []),
+          ].join('');
+          c.innerHTML = `<div class="task-card-top">
+              <strong class="task-card-title">#${idx + 1} ${escapeHtml(t.task)}${prioBadge}</strong>
+            </div>
+            <div class="task-card-meta">${tags}</div>
+            <div class="task-card-actions">
               <button class="small-btn green" data-done="${escapeHtml(String(t.id))}">✓ Done</button>
               <button class="small-btn gold" data-snooze="${escapeHtml(String(t.id))}" title="Snooze 15m">⏰ +15m</button>
-              <button class="small-btn danger" data-del="${escapeHtml(String(t.id))}">🗑️</button>
-            </div></div>
-            <span style="color:var(--text-muted);font-family:var(--font-mono);font-size:11px;">${escapeHtml(t.due_readable || 'No deadline')} • ${escapeHtml(t.recurrence || 'once')}${escapeHtml(leadTxt)}${escapeHtml(snoozeTxt)}</span>`;
+              <button class="small-btn danger" data-del="${escapeHtml(String(t.id))}" aria-label="Delete task">🗑️</button>
+            </div>`;
           c.querySelector('[data-done]').onclick = () => void completeTaskById(t.id);
           c.querySelector('[data-snooze]').onclick = () => void snoozeTask(t.id, 15);
           c.querySelector('[data-del]').onclick = async () => { await apiFetch(`/api/todos/${encodeURIComponent(t.id)}`, { method: 'DELETE' }); showToast('Task removed'); refreshDashboard(); };
@@ -4566,11 +5247,14 @@
       renderGroup('Upcoming', upcomingTasks);
     } else if (activeTaskSubtab === 'completed') {
       const list = latestDash.completed_tasks || [];
-      if (!list.length) { body.innerHTML = '<div class="card">No completed tasks logged yet.</div>'; return; }
+      if (!list.length) {
+        body.appendChild(createEmptyStateEl('🎯', 'No completed tasks yet', 'Finished tasks and streak history will appear here once you mark items done.'));
+        return;
+      }
       list.forEach(t => {
-        const c = document.createElement('div'); c.className = 'card';
-        c.innerHTML = `<div class="card-row"><strong>✓ ${escapeHtml(t.task)}</strong><span style="color:var(--accent-green);font-size:11px;">${escapeHtml(t.recurrence || 'once')}</span></div>
-          <span style="color:var(--text-muted);font-size:11px;">Completed: ${escapeHtml(t.completed_readable || t.completed_at || '')}</span>`;
+        const c = document.createElement('div'); c.className = 'card task-card';
+        c.innerHTML = `<div class="task-card-top"><strong class="task-card-title">✓ ${escapeHtml(t.task)}</strong><span class="meta-tag">${escapeHtml(t.recurrence || 'once')}</span></div>
+          <div class="task-card-meta"><span class="meta-tag">Completed: ${escapeHtml(t.completed_readable || t.completed_at || '')}</span></div>`;
         body.appendChild(c);
       });
     } else {
@@ -4582,7 +5266,7 @@
           <div class="stat-box"><div class="num">${Number(w.completed_count || 0)}</div><div class="lbl">Done Week</div></div>
           <div class="stat-box"><div class="num">${Number(w.pending_count || 0)}</div><div class="lbl">Pending</div></div>
         </div>
-        <button class="small-btn" id="speak-report-btn" style="justify-content:center;padding:9px;">🔊 Read Weekly Report</button>`;
+        <button class="small-btn" id="speak-report-btn" style="justify-content:center;padding:12px;">🔊 Read Weekly Report</button>`;
       body.querySelector('#speak-report-btn').onclick = () => sendUserMessage('Give me my weekly task report');
     }
   }
@@ -4592,25 +5276,47 @@
     const q = (document.getElementById('contact-search').value || '').toLowerCase();
     const cList = document.getElementById('contacts-list');
     const filtered = latestDash.contacts.filter(ct => !q || ct.display_name.toLowerCase().includes(q) || (ct.phone || '').includes(q));
-    cList.innerHTML = filtered.length ? '' : '<div class="card">No matching contacts.</div>';
+    cList.innerHTML = '';
+    if (!filtered.length) {
+      cList.appendChild(createEmptyStateEl(
+        '📇',
+        q ? 'No matching contacts' : 'Your directory is empty',
+        q ? `No contacts matched "${q}". Try a different name or number.` : 'Add contacts manually or import a .vcf file for quick WhatsApp and social actions.',
+        q ? 'Clear Search' : '+ Add Contact',
+        () => {
+          if (q) {
+            const inp = document.getElementById('contact-search');
+            if (inp) { inp.value = ''; renderContactsList(); }
+          } else {
+            const f = document.getElementById('contact-form-fields');
+            if (f) f.style.display = 'flex';
+            document.getElementById('c-name')?.focus();
+          }
+        }
+      ));
+      return;
+    }
 
     filtered.forEach(ct => {
-      const c = document.createElement('div'); c.className = 'card';
+      const c = document.createElement('div'); c.className = 'card contact-card';
       const digits = (ct.phone || '').replace(/[^\d+]/g, '');
       const initials = ct.display_name.split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase();
-      c.innerHTML = `<div class="card-row">
-          <div style="display:flex;align-items:center;gap:9px;">
+      c.innerHTML = `<div class="contact-card-head">
+          <div class="contact-card-id">
             <span class="avatar-initials">${escapeHtml(initials)}</span>
-            <div><strong>${escapeHtml(ct.display_name)}</strong><div style="color:var(--text-muted);font-size:11px;">${escapeHtml([ct.phone, ct.email].filter(Boolean).join(' • ') || 'No phone/email')}</div></div>
+            <div class="contact-card-info">
+              <strong>${escapeHtml(ct.display_name)}</strong>
+              <div class="contact-card-sub">${escapeHtml([ct.phone, ct.email].filter(Boolean).join(' • ') || 'No phone or email')}</div>
+            </div>
           </div>
-          <div style="display:flex;gap:5px;">
-            <button class="small-btn" data-edit>✏️</button>
-            <button class="small-btn danger" data-del>🗑️</button>
+          <div style="display:flex;gap:5px;flex-shrink:0;">
+            <button class="small-btn" data-edit aria-label="Edit contact">✏️</button>
+            <button class="small-btn danger" data-del aria-label="Delete contact">🗑️</button>
           </div>
         </div>
-        <div class="card-row" style="justify-content:flex-start;">
-          ${digits ? `<a class="small-btn" href="tel:${escapeHtml(digits)}">📞 SIM</a>` : ''}
-          ${digits ? `<button class="small-btn green" data-wa-quick>💬 Quick WA</button>` : ''}
+        <div class="contact-actions-strip">
+          ${digits ? `<a class="small-btn" href="tel:${escapeHtml(digits)}">📞 Call</a>` : ''}
+          ${digits ? `<button class="small-btn green" data-wa-quick>💬 WA</button>` : ''}
           ${ct.email ? `<a class="small-btn" href="mailto:${encodeURIComponent(ct.email)}">✉️ Mail</a>` : ''}
           ${ct.instagram ? `<a class="small-btn" target="_blank" rel="noopener noreferrer" href="https://ig.me/m/${encodeURIComponent(ct.instagram)}">📸 IG</a>` : ''}
           ${ct.facebook ? `<a class="small-btn" target="_blank" rel="noopener noreferrer" href="https://m.me/${encodeURIComponent(ct.facebook)}">📘 FB</a>` : ''}
@@ -4975,10 +5681,9 @@
 
     const listEl = box.querySelector('#vault-files-list');
     if (!files.length) {
-      const empty = document.createElement('div');
-      empty.style.cssText = 'font-size:11px;color:var(--text-muted);padding:4px 2px;';
-      empty.textContent = 'No Excel sheets or documents yet. Tap "+ New Excel" or say "Open my PC and make a new Excel file".';
-      listEl.appendChild(empty);
+      listEl.appendChild(createEmptyStateEl('📊', 'No documents yet', 'Create an Excel workbook or export your tasks and contacts in one tap.', '+ New Excel', () => {
+        document.getElementById('excel-modal')?.classList.add('open');
+      }));
     } else {
       files.forEach(f => {
         const fc = document.createElement('div');
@@ -5084,10 +5789,7 @@
 
     const sList = box.querySelector('#live-skills-list');
     if (!skills.length) {
-      const empty = document.createElement('div');
-      empty.style.cssText = 'font-size:11px;color:var(--text-muted);padding:4px 2px;';
-      empty.textContent = 'No custom skills yet. Tap "Auto-Learn Skill" or create one above!';
-      sList.appendChild(empty);
+      sList.appendChild(createEmptyStateEl('⚡', 'No custom skills yet', 'Tap Auto-Learn or pick a preset above to teach Jarvis a new routine.', '✨ Auto-Learn Skill', triggerAutoLearnSkill));
     } else {
       skills.forEach(s => {
         const sc = document.createElement('div');
@@ -5237,10 +5939,11 @@
           ? memRagResults
           : allMemories.filter(m => !q || String(m.key || '').toLowerCase().includes(q) || String(m.value || '').toLowerCase().includes(q) || String(m.category || '').toLowerCase().includes(q));
         if (!list.length) {
-          const empty = document.createElement('div');
-          empty.className = 'card';
-          empty.textContent = q ? 'No matching memories found.' : 'Jarvis learns your preferences & facts automatically as you chat!';
-          factsWrap.appendChild(empty);
+          factsWrap.appendChild(createEmptyStateEl(
+            '🧠',
+            q ? 'No matching memories' : 'Memory vault is empty',
+            q ? `Nothing matched "${q}". Try another keyword or semantic search.` : 'Jarvis learns your preferences and key facts automatically as you chat.'
+          ));
           return;
         }
         list.forEach(m => {
@@ -5735,12 +6438,18 @@
       if (lastLat) {
         const lastInfo = document.createElement('div');
         lastInfo.style.cssText = 'margin-top:6px;padding:6px 8px;border-radius:7px;background:rgba(15,23,42,0.45);border:1px solid rgba(56,189,248,0.16);font-family:var(--font-mono);font-size:10px;line-height:1.5;color:var(--accent-cyan);';
+        const ac = lastLat.apiCalls || null;
+        const callTxt = ac
+          ? ` | API Calls: ${ac.total} (chat:${ac.chat}, tts:${ac.tts}, stt:${ac.stt}, learn:${ac.learn})`
+          : '';
+        const sttTxt = lastLat.sttMs ? `STT ${Math.round(lastLat.sttMs)}ms | ` : '';
         lastInfo.textContent =
           `Last Turn (${lastLat.route || 'chat'} • ${lastLat.model || '--'}): ` +
-          `Prompt ${Math.round(lastLat.promptMs || 0)}ms | LLM TTFT ${Math.round(lastLat.llmTtftMs || 0)}ms | ` +
+          `${sttTxt}Prompt ${Math.round(lastLat.promptMs || 0)}ms | LLM TTFT ${Math.round(lastLat.llmTtftMs || 0)}ms | ` +
           `TTS 1st ${Math.round(lastLat.ttsFirstMs || 0)}ms${lastLat.cachedTts ? ' (cached)' : ''} | ` +
           `Server E2E ${Math.round(lastLat.serverTotalMs || 0)}ms` +
-          (lastLat.clientE2eMs ? ` | Client E2E ${Math.round(lastLat.clientE2eMs)}ms` : '');
+          (lastLat.clientE2eMs ? ` | Client E2E ${Math.round(lastLat.clientE2eMs)}ms` : '') +
+          callTxt;
         latCard.appendChild(lastInfo);
       }
 
@@ -5748,18 +6457,132 @@
       if (recentLatTurns.length) {
         const ltTitle = document.createElement('div');
         ltTitle.style.cssText = 'font-size:10.5px;color:var(--accent-cyan);margin-top:8px;font-weight:700;letter-spacing:0.04em;';
-        ltTitle.textContent = 'RECENT TURN LATENCIES';
+        ltTitle.textContent = 'LATENCY & API COST MINI-DASHBOARD (LAST 10)';
         const ltBox = document.createElement('div');
-        ltBox.style.cssText = 'max-height:125px;overflow-y:auto;margin-top:4px;padding:6px;border-radius:7px;background:rgba(2,6,23,0.65);border:1px solid rgba(56,189,248,0.14);font-family:var(--font-mono);font-size:10px;line-height:1.5;';
+        ltBox.style.cssText = 'max-height:140px;overflow-y:auto;margin-top:4px;padding:6px;border-radius:7px;background:rgba(2,6,23,0.65);border:1px solid rgba(56,189,248,0.14);font-family:var(--font-mono);font-size:10px;line-height:1.5;';
         recentLatTurns.forEach(t => {
           const line = document.createElement('div');
           const tStr = (t.timestamp || '').slice(11, 19);
-          line.innerHTML = `<span style="color:var(--text-muted);">[${escapeHtml(tStr)}]</span> <b>${escapeHtml(t.route)}</b> (${escapeHtml(t.model)}) • TTFT ${Math.round(t.llmTtftMs)}ms • TTS ${Math.round(t.ttsFirstMs)}ms • Total ${Math.round(t.serverTotalMs)}ms`;
+          const apiStr = t.apiCalls ? ` • ${t.apiCalls.total} calls (c:${t.apiCalls.chat}/t:${t.apiCalls.tts}/s:${t.apiCalls.stt}/l:${t.apiCalls.learn})` : '';
+          line.innerHTML = `<span style="color:var(--text-muted);">[${escapeHtml(tStr)}]</span> <b>${escapeHtml(t.route)}</b> (${escapeHtml(t.model)}) • TTFT ${Math.round(t.llmTtftMs)}ms • TTS ${Math.round(t.ttsFirstMs)}ms • E2E ${Math.round(t.serverTotalMs)}ms${escapeHtml(apiStr)}`;
           ltBox.appendChild(line);
         });
         latCard.append(ltTitle, ltBox);
       }
       mList.appendChild(latCard);
+
+      // Block G: Smart End-of-Speech Diagnostics (Last 10 Turns + Scripted Self-Tests)
+      // Mobile-First Built-in Self-Test Card
+      const stCard = document.createElement('div');
+      stCard.className = 'card';
+      const stHdr = document.createElement('div');
+      stHdr.className = 'card-row';
+      const stTitle = document.createElement('strong');
+      stTitle.textContent = '🩺 Mobile Self-Test';
+      const stBtn = document.createElement('button');
+      stBtn.type = 'button';
+      stBtn.className = 'small-btn green';
+      stBtn.textContent = lastMobileSelfTest ? '↻ Re-run' : '▶ Run Self-Test';
+      stBtn.onclick = () => {
+        stBtn.textContent = 'Running...';
+        stBtn.disabled = true;
+        void runMobileSelfTest();
+      };
+      stHdr.append(stTitle, stBtn);
+      stCard.appendChild(stHdr);
+      if (lastMobileSelfTest) {
+        const stSum = document.createElement('div');
+        stSum.style.cssText = 'font-family:var(--font-mono);font-size:11px;color:var(--text-muted);margin-top:4px;';
+        stSum.textContent = `${lastMobileSelfTest.passed}/${lastMobileSelfTest.total} checks passed • Last run ${lastMobileSelfTest.at}`;
+        stCard.appendChild(stSum);
+        const stBox = document.createElement('div');
+        stBox.className = 'self-test-box';
+        lastMobileSelfTest.checks.forEach((ck) => {
+          const row = document.createElement('div');
+          row.className = `self-test-row ${ck.status}`;
+          const lbl = document.createElement('span');
+          lbl.className = 'st-lbl';
+          lbl.textContent = `${ck.status === 'pass' ? '✓' : ck.status === 'warn' ? '!' : '✕'} ${ck.name}`;
+          const val = document.createElement('span');
+          val.className = 'st-val';
+          val.textContent = ck.detail;
+          row.append(lbl, val);
+          stBox.appendChild(row);
+        });
+        stCard.appendChild(stBox);
+      } else {
+        const stHint = document.createElement('div');
+        stHint.style.cssText = 'font-size:12px;color:var(--text-muted);margin-top:4px;line-height:1.4;';
+        stHint.textContent = 'Checks HTTPS, AudioContext, Mic, Service Worker, Push, Storage, Smart Turn-Manager, API speed, and horizontal overflow.';
+        stCard.appendChild(stHint);
+      }
+      mList.appendChild(stCard);
+
+      const eosCard = document.createElement('div');
+      eosCard.className = 'card';
+      const eosHdr = document.createElement('div');
+      eosHdr.className = 'card-row';
+      const eosTitle = document.createElement('strong');
+      eosTitle.textContent = '⏱ Smart End-of-Speech (Last 10 Turns)';
+      const eosTestBtn = document.createElement('button');
+      eosTestBtn.type = 'button';
+      eosTestBtn.className = 'small-btn';
+      eosTestBtn.textContent = '▶ Run Scripted Tests';
+      eosTestBtn.onclick = () => {
+        lastScriptedTestResults = runBlockGScriptedTests();
+        renderMindPane();
+      };
+      eosHdr.append(eosTitle, eosTestBtn);
+      eosCard.appendChild(eosHdr);
+
+      const curPreset = PATIENCE_PRESETS[patienceLevel] || PATIENCE_PRESETS.normal;
+      const eosMeta = document.createElement('div');
+      eosMeta.style.cssText = 'font-family:var(--font-mono);font-size:10px;color:var(--text-muted);margin-top:4px;';
+      eosMeta.textContent = `Patience: ${curPreset.label} (base ${(curPreset.baseMs / 1000).toFixed(1)}s / incomplete ${(curPreset.incompleteMs / 1000).toFixed(1)}s / hold ${(curPreset.holdMs / 1000).toFixed(1)}s) • Hold-to-Talk: ${holdToTalkMode ? 'ON' : 'OFF'}`;
+      eosCard.appendChild(eosMeta);
+
+      const turnLogs = turnManager.getDiagnostics();
+      if (turnLogs.length) {
+        const tbl = document.createElement('div');
+        tbl.className = 'diag-turn-table';
+        turnLogs.forEach((tr) => {
+          const row = document.createElement('div');
+          row.className = 'diag-turn-row';
+          const ts = new Date(tr.turn_commit_time).toTimeString().slice(0, 8);
+          const spStart = new Date(tr.speech_start).toTimeString().slice(0, 8);
+          const spEnd = new Date(tr.last_speech_end).toTimeString().slice(0, 8);
+          const badge = tr.merged ? ' • <b style="color:var(--accent-green);">MERGED</b>' : '';
+          row.innerHTML =
+            `<span style="color:var(--text-muted);">[${escapeHtml(ts)}]</span> ` +
+            `<b>${escapeHtml(tr.reason)}</b> • wait <b>${tr.silence_wait_used}ms</b> (actual ${tr.actual_silence_ms}ms)${badge} • ` +
+            `conf ${tr.confidence !== null ? tr.confidence : 'n/a'} • start ${escapeHtml(spStart)} → end ${escapeHtml(spEnd)}<br>` +
+            `<span style="color:var(--text-main);">"${escapeHtml((tr.transcript || '').slice(0, 90))}"</span>`;
+          tbl.appendChild(row);
+        });
+        eosCard.appendChild(tbl);
+      } else {
+        const empty = document.createElement('div');
+        empty.style.cssText = 'font-size:10.5px;color:var(--text-muted);margin-top:6px;';
+        empty.textContent = 'No voice turns recorded in this session yet.';
+        eosCard.appendChild(empty);
+      }
+
+      if (lastScriptedTestResults) {
+        const tBox = document.createElement('div');
+        tBox.style.cssText = 'margin-top:8px;padding:6px;border-radius:7px;background:rgba(2,6,23,0.7);border:1px solid rgba(56,189,248,0.18);font-family:var(--font-mono);font-size:10px;line-height:1.5;';
+        const sumLine = document.createElement('div');
+        sumLine.style.cssText = `font-weight:700;margin-bottom:4px;color:${lastScriptedTestResults.passed === lastScriptedTestResults.total ? 'var(--accent-green)' : '#f87171'};`;
+        sumLine.textContent = `SCRIPTED TESTS: ${lastScriptedTestResults.passed}/${lastScriptedTestResults.total} PASSED`;
+        tBox.appendChild(sumLine);
+        lastScriptedTestResults.results.forEach((r) => {
+          const item = document.createElement('div');
+          item.style.color = r.pass ? '#86efac' : '#fca5a5';
+          item.textContent = `${r.pass ? 'PASS' : 'FAIL'} • ${r.name}: ${r.actual} (expected: ${r.expected})`;
+          tBox.appendChild(item);
+        });
+        eosCard.appendChild(tBox);
+      }
+      mList.appendChild(eosCard);
 
       // Voice Consistency & Audio Diagnostics Card (highlights any non-Gemini or mismatched-voice sentence in RED)
       const vdSrv = latestDash.voice_diagnostics || {};
@@ -6480,6 +7303,7 @@
       if (deepTab && TAB_ORDER.includes(deepTab)) switchTab(deepTab);
     }
     if (wakeEnabled) startRecognition();
+    if (typeof maybeShowFirstRunOnboarding === 'function') maybeShowFirstRunOnboarding();
   }
 
   async function loginWithPasskey() {
@@ -6726,17 +7550,20 @@
   };
   document.getElementById('sheet-close-btn').onclick = () => setSheetState('closed');
 
-  // Theme
+  // Theme (Dark -> AMOLED -> Light via Block H responsiveShell)
+  responsiveShell = initResponsiveShell({
+    onEnsureScene: () => {
+      if (!sceneInitDone) initScene();
+    },
+    onResizeStage: () => updateCameraFraming(),
+    onAvatarModeChange: (mode) => {
+      if (mode === 'avatar' && !sceneInitDone) initScene();
+    },
+  });
   function toggleTheme() {
-    const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-    document.documentElement.dataset.theme = next;
-    localStorage.setItem('jarvis_theme', next);
-    const icon = next === 'dark' ? '☀️' : '🌙';
-    document.getElementById('theme-toggle').textContent = icon;
-    document.getElementById('mob-theme-toggle').textContent = icon;
+    const next = responsiveShell.cycleTheme();
+    showToast(`Theme: ${next.toUpperCase()}`);
   }
-  const savedTheme = localStorage.getItem('jarvis_theme');
-  if (savedTheme === 'light') { document.documentElement.dataset.theme = 'light'; document.getElementById('theme-toggle').textContent = '🌙'; document.getElementById('mob-theme-toggle').textContent = '🌙'; }
   document.getElementById('theme-toggle').onclick = toggleTheme;
   document.getElementById('mob-theme-toggle').onclick = toggleTheme;
 
@@ -6756,7 +7583,10 @@
   // Unified Tools & Settings Popover (Desktop + Mobile)
   const morePopover = document.getElementById('more-popover');
   document.getElementById('mobile-more-btn').onclick = (e) => { e.stopPropagation(); morePopover.classList.toggle('open'); };
-  document.addEventListener('click', (e) => { if (!morePopover.contains(e.target)) morePopover.classList.remove('open'); });
+  document.addEventListener('click', (e) => {
+    if (e.target.closest('#mobile-more-btn, .mob-nav-btn[data-tab="more"]')) return;
+    if (!morePopover.contains(e.target)) morePopover.classList.remove('open');
+  });
   document.getElementById('mob-audio-call').onclick = () => { morePopover.classList.remove('open'); startCall('audio'); };
   document.getElementById('mob-video-call').onclick = () => { morePopover.classList.remove('open'); startCall('video'); };
   document.getElementById('mob-test-voice').onclick = () => { morePopover.classList.remove('open'); triggerTestAudio(); };
@@ -6765,6 +7595,44 @@
   if (mobKeySelect) mobKeySelect.onclick = () => { morePopover.classList.remove('open'); openKeyModal(); };
   document.getElementById('btn-cmd-launcher')?.addEventListener('click', () => morePopover.classList.remove('open'));
   document.getElementById('btn-pc-agent')?.addEventListener('click', () => morePopover.classList.remove('open'));
+  document.getElementById('mob-jump-socials')?.addEventListener('click', () => {
+    morePopover.classList.remove('open');
+    switchTab('socials');
+  });
+  document.getElementById('mob-jump-excel')?.addEventListener('click', () => {
+    morePopover.classList.remove('open');
+    document.getElementById('excel-modal')?.classList.add('open');
+  });
+  document.getElementById('mob-jump-diag')?.addEventListener('click', () => {
+    morePopover.classList.remove('open');
+    activeMindSubtab = 'issues';
+    document.querySelectorAll('.subtab-btn[data-mind]').forEach(b => b.classList.toggle('active', b.dataset.mind === 'issues'));
+    switchTab('memory');
+    void runMobileSelfTest();
+  });
+  document.getElementById('perm-help-close-btn')?.addEventListener('click', () => {
+    document.getElementById('perm-help-modal')?.classList.remove('open');
+  });
+  document.getElementById('perm-help-text-btn')?.addEventListener('click', () => {
+    document.getElementById('perm-help-modal')?.classList.remove('open');
+    switchTab('chat');
+    document.getElementById('user-input')?.focus();
+  });
+  document.getElementById('perm-help-retry-btn')?.addEventListener('click', () => {
+    document.getElementById('perm-help-modal')?.classList.remove('open');
+    const fn = permHelpRetryFn;
+    permHelpRetryFn = null;
+    if (fn) fn();
+  });
+  document.getElementById('btn-how-to-use')?.addEventListener('click', () => {
+    morePopover.classList.remove('open');
+    openGuideModal(0, false);
+  });
+  document.getElementById('skip-to-chat-link')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    switchTab('chat');
+    setTimeout(() => document.getElementById('user-input')?.focus(), 40);
+  });
   const rawSavedLang = localStorage.getItem('jarvis_lang_mode') || 'auto';
   const savedLang = rawSavedLang === 'mix' ? 'roman' : (['auto', 'en', 'roman', 'ur'].includes(rawSavedLang) ? rawSavedLang : 'auto');
   langMode.value = savedLang;
@@ -6964,6 +7832,62 @@
   };
 
   micBtn.onclick = toggleVoiceNote; mobMicBtn.onclick = toggleVoiceNote;
+
+  // Block G: Patience preset selector, Hold-to-Talk mode, and live turn cancel wiring
+  applyPatienceLevel(patienceLevel);
+  if (patienceTopBtn) {
+    patienceTopBtn.onclick = () => {
+      const order = ['quick', 'normal', 'patient'];
+      const next = order[(order.indexOf(patienceLevel) + 1) % order.length];
+      applyPatienceLevel(next);
+      showToast(`Speech Patience: ${PATIENCE_PRESETS[next].label}`);
+    };
+  }
+  if (popPatienceSeg) {
+    popPatienceSeg.querySelectorAll('.patience-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const lvl = btn.dataset.patience || 'normal';
+        applyPatienceLevel(lvl);
+        showToast(`Speech Patience: ${PATIENCE_PRESETS[lvl].label}`);
+      });
+    });
+  }
+  if (popHoldTalkToggle) {
+    popHoldTalkToggle.addEventListener('change', () => {
+      holdToTalkMode = Boolean(popHoldTalkToggle.checked);
+      try { localStorage.setItem('jarvis_hold_to_talk', holdToTalkMode ? 'true' : 'false'); } catch {}
+      turnManager.setHoldToTalk(holdToTalkMode);
+      showToast(holdToTalkMode ? 'Hold-to-Talk ON (release mic to send)' : 'Hold-to-Talk OFF (smart adaptive pause)');
+    });
+  }
+  if (turnLiveCancel) {
+    turnLiveCancel.addEventListener('click', () => {
+      turnManager.cancelTurn();
+      void stopVoiceNoteIfRecording(true);
+      setState('idle');
+    });
+  }
+  [micBtn, mobMicBtn].forEach((el) => {
+    if (!el) return;
+    el.addEventListener('pointerdown', (ev) => {
+      if (!holdToTalkMode) return;
+      ev.preventDefault();
+      voiceNoteHoldActive = true;
+      voiceNoteSkipClick = true;
+      if (!isRecordingVoiceNote) void startVoiceNote({ holdMode: true });
+    });
+    const finishHold = () => {
+      if (!voiceNoteHoldActive) return;
+      voiceNoteHoldActive = false;
+      if (isRecordingVoiceNote) {
+        const rec = turnManager.releaseHoldToTalk();
+        if (!rec) void stopVoiceNoteIfRecording();
+      }
+    };
+    el.addEventListener('pointerup', finishHold);
+    el.addEventListener('pointercancel', finishHold);
+    el.addEventListener('pointerleave', finishHold);
+  });
   const toggleWakeAlwaysOn = () => {
     wakeEnabled = !wakeEnabled;
     localStorage.setItem('jarvis_wake_always_on', wakeEnabled ? 'true' : 'false');
@@ -7005,6 +7929,10 @@
   document.getElementById('volume-slider').oninput = (e) => { masterVolume = parseFloat(e.target.value); syncVolumeSliders(); };
 
   document.getElementById('push-toggle-btn')?.addEventListener('click', async () => {
+    if ('Notification' in window && Notification.permission === 'denied') {
+      showPermissionHelp('notifications', () => void subscribeToWebPush(false));
+      return;
+    }
     const sub = await getCurrentPushSubscription();
     if (sub) await unsubscribeFromWebPush();
     else await subscribeToWebPush(false);
@@ -8216,17 +9144,301 @@
     syncPwaInstallUi();
   }
 
+  // Smart PWA Install Timing: defer banner until >=2 visits OR >=1 message, respect 7-day dismiss cooldown
+  const PWA_DISMISS_KEY = 'jarvis_pwa_dismissed_at';
+  const PWA_VISITS_KEY = 'jarvis_visit_count';
+  const PWA_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000;
+  let pwaSessionEngaged = false;
+  let pwaVisitCount = 1;
+  try {
+    pwaVisitCount = (Number(localStorage.getItem(PWA_VISITS_KEY)) || 0) + 1;
+    localStorage.setItem(PWA_VISITS_KEY, String(pwaVisitCount));
+  } catch {}
+
+  function isPwaBannerCooledDown() {
+    try {
+      const ts = Number(localStorage.getItem(PWA_DISMISS_KEY) || 0);
+      return ts > 0 && Date.now() - ts < PWA_COOLDOWN_MS;
+    } catch {
+      return false;
+    }
+  }
+
+  function maybeShowPwaInstallBanner() {
+    const banner = document.getElementById('pwa-install-banner');
+    if (!banner) return;
+    const standalone = isPwaStandalone();
+    const guideOpen = document.getElementById('guide-modal')?.classList.contains('open');
+    const eligible = !standalone && Boolean(deferredInstallPrompt) && !isPwaBannerCooledDown() && !guideOpen && (pwaSessionEngaged || pwaVisitCount >= 2);
+    banner.classList.toggle('show', eligible);
+  }
+
+  function recordPwaEngagement(kind) {
+    if (kind === 'message') {
+      pwaSessionEngaged = true;
+      setTimeout(maybeShowPwaInstallBanner, 1800);
+    }
+  }
+
+  document.getElementById('pwa-banner-install-btn')?.addEventListener('click', () => {
+    document.getElementById('pwa-install-banner')?.classList.remove('show');
+    void triggerPwaInstall();
+  });
+  document.getElementById('pwa-banner-dismiss-btn')?.addEventListener('click', () => {
+    document.getElementById('pwa-install-banner')?.classList.remove('show');
+    try { localStorage.setItem(PWA_DISMISS_KEY, String(Date.now())); } catch {}
+  });
+
   window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();
     deferredInstallPrompt = e;
     syncPwaInstallUi();
+    setTimeout(maybeShowPwaInstallBanner, 1400);
   });
   window.addEventListener('appinstalled', () => {
     deferredInstallPrompt = null;
+    document.getElementById('pwa-install-banner')?.classList.remove('show');
     syncPwaInstallUi();
     showToast('📲 J.A.R.V.I.S Companion installed!');
   });
   syncPwaInstallUi();
+
+  // 3-Step First-Run Onboarding & "How to Use" Guide (EN / Roman Urdu)
+  const GUIDE_LANG_KEY = 'jarvis_guide_lang';
+  const ONBOARD_DONE_KEY = 'jarvis_onboarded_v1';
+  let guideStep = 0;
+  let guideLang = 'en';
+  try {
+    guideLang = localStorage.getItem(GUIDE_LANG_KEY) === 'roman' ? 'roman' : 'en';
+  } catch {}
+
+  const GUIDE_COPY = {
+    en: {
+      modalTitle: 'How to Use J.A.R.V.I.S',
+      welcomeTitle: 'Welcome to J.A.R.V.I.S',
+      back: '← Back',
+      skip: 'Skip',
+      next: 'Next →',
+      done: 'Get Started ✓',
+      steps: [
+        {
+          icon: '👋',
+          title: 'Your Mobile Command HUD',
+          desc: 'Everything fits in your thumb zone: Chat, Tasks, Contacts, Life, and More are one tap away at the bottom.',
+          tips: [
+            'Use the top bar for live state and quick controls.',
+            'Switch Avatar to Orb or Hidden anytime to save battery.',
+            'Swipe down on any sheet or press Esc / Back to close it.',
+          ],
+          widget: 'avatar',
+        },
+        {
+          icon: '🎙️',
+          title: 'Natural Voice & Smart Pauses',
+          desc: 'Tap the big Mic button to talk naturally. Jarvis waits longer when your sentence sounds unfinished.',
+          tips: [
+            'Pick Quick, Normal, or Patient pause timing below.',
+            'Turn on Hold-to-Talk in More if you prefer manual release.',
+            'Works smoothly in English, Roman Urdu, and Urdu.',
+          ],
+          widget: 'patience',
+        },
+        {
+          icon: '⚡',
+          title: 'Themes, Self-Test & Quick Tools',
+          desc: 'Customize your look and run diagnostics anytime from the More sheet.',
+          tips: [
+            'Choose Dark, AMOLED (true black), or Light theme below.',
+            'Use More → Self-Test to verify mic, audio, push & speed.',
+            'Reopen this guide anytime from More → How to Use.',
+          ],
+          widget: 'theme',
+        },
+      ],
+    },
+    roman: {
+      modalTitle: 'J.A.R.V.I.S Kaise Use Karein',
+      welcomeTitle: 'Khush Aamdeed — J.A.R.V.I.S',
+      back: '← Peeche',
+      skip: 'Skip',
+      next: 'Aage →',
+      done: 'Shuru Karein ✓',
+      steps: [
+        {
+          icon: '👋',
+          title: 'Aapka Mobile Command HUD',
+          desc: 'Har zaroori cheez thumb ke qareeb hai: neeche se Chat, Tasks, Contacts, Life aur More ek tap par khul jaate hain.',
+          tips: [
+            'Battery bachane ke liye Avatar ko Orb ya Hidden kar sakte hain.',
+            'Kisi bhi sheet ko neeche swipe karein ya Back/Esc dabayein.',
+            'Keyboard khulne par bhi input bar aur Send button clear rahenge.',
+          ],
+          widget: 'avatar',
+        },
+        {
+          icon: '🎙️',
+          title: 'Aawaz & Smart Pause Detection',
+          desc: 'Bada Mic button dabayein aur aaram se bolein. Agar jumla adhoora lage to Jarvis khud zyada intezar karta hai.',
+          tips: [
+            'Neeche se Quick, Normal ya Patient wait time select karein.',
+            'More mein Hold-to-Talk ON karein agar button pakad kar bolna ho.',
+            'English, Roman Urdu aur Urdu teeno mein kaam karta hai.',
+          ],
+          widget: 'patience',
+        },
+        {
+          icon: '⚡',
+          title: 'Themes, Self-Test & Quick Tools',
+          desc: 'Apni pasand ka theme chunein aur More se kisi bhi waqt Self-Test chalayein.',
+          tips: [
+            'Neeche se Dark, AMOLED (bilkul black) ya Light theme chunein.',
+            'More → Self-Test se mic, audio, push aur speed check karein.',
+            'Yeh guide dobara More → How to Use se khol sakte hain.',
+          ],
+          widget: 'theme',
+        },
+      ],
+    },
+  };
+
+  let guideIsFirstRun = false;
+
+  function renderGuideStep() {
+    const pack = GUIDE_COPY[guideLang] || GUIDE_COPY.en;
+    const step = pack.steps[guideStep] || pack.steps[0];
+    const titleEl = document.getElementById('guide-modal-title');
+    if (titleEl) titleEl.textContent = guideIsFirstRun ? pack.welcomeTitle : pack.modalTitle;
+
+    document.querySelectorAll('.guide-lang-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.guideLang === guideLang);
+    });
+    document.querySelectorAll('#guide-dots .guide-dot').forEach((d, idx) => {
+      d.classList.toggle('active', idx === guideStep);
+    });
+
+    const prevBtn = document.getElementById('guide-prev-btn');
+    const skipBtn = document.getElementById('guide-skip-btn');
+    const nextBtn = document.getElementById('guide-next-btn');
+    if (prevBtn) { prevBtn.textContent = pack.back; prevBtn.style.visibility = guideStep === 0 ? 'hidden' : 'visible'; }
+    if (skipBtn) { skipBtn.textContent = pack.skip; skipBtn.style.display = guideStep === pack.steps.length - 1 ? 'none' : 'inline-flex'; }
+    if (nextBtn) nextBtn.textContent = guideStep === pack.steps.length - 1 ? pack.done : pack.next;
+
+    const body = document.getElementById('guide-step-body');
+    if (!body) return;
+    body.innerHTML = '';
+    const ic = document.createElement('div');
+    ic.className = 'guide-hero-icon';
+    ic.setAttribute('aria-hidden', 'true');
+    ic.textContent = step.icon;
+    const st = document.createElement('div');
+    st.className = 'guide-step-title';
+    st.textContent = step.title;
+    const ds = document.createElement('div');
+    ds.className = 'guide-step-desc';
+    ds.textContent = step.desc;
+    const ul = document.createElement('ul');
+    ul.className = 'guide-tip-list';
+    step.tips.forEach((tip) => {
+      const li = document.createElement('li');
+      li.textContent = tip;
+      ul.appendChild(li);
+    });
+    body.append(ic, st, ds, ul);
+
+    const quickRow = document.createElement('div');
+    quickRow.className = 'guide-quick-row';
+    if (step.widget === 'avatar' && responsiveShell) {
+      const curMode = responsiveShell.getAvatarMode();
+      ['avatar', 'orb', 'hidden'].forEach((m) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = `small-btn${curMode === m ? ' green' : ''}`;
+        b.textContent = m === 'avatar' ? '🧑 Avatar' : m === 'orb' ? '💠 Orb' : '🚫 Hidden';
+        b.onclick = () => {
+          responsiveShell.setAvatarMode(m, true);
+          responsiveShell.triggerHaptic('tap');
+          renderGuideStep();
+        };
+        quickRow.appendChild(b);
+      });
+      body.appendChild(quickRow);
+    } else if (step.widget === 'patience') {
+      ['quick', 'normal', 'patient'].forEach((lvl) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = `small-btn${patienceLevel === lvl ? ' green' : ''}`;
+        b.textContent = lvl === 'quick' ? 'Quick 0.9s' : lvl === 'normal' ? 'Normal 1.4s' : 'Patient 2.2s';
+        b.onclick = () => {
+          if (typeof applyPatienceLevel === 'function') applyPatienceLevel(lvl);
+          if (responsiveShell) responsiveShell.triggerHaptic('tap');
+          renderGuideStep();
+        };
+        quickRow.appendChild(b);
+      });
+      body.appendChild(quickRow);
+    } else if (step.widget === 'theme' && responsiveShell) {
+      const curT = responsiveShell.getTheme();
+      ['dark', 'amoled', 'light'].forEach((t) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = `small-btn${curT === t ? ' green' : ''}`;
+        b.textContent = t === 'dark' ? '🌙 Dark' : t === 'amoled' ? '🖤 AMOLED' : '☀️ Light';
+        b.onclick = () => {
+          responsiveShell.applyTheme(t, true);
+          responsiveShell.triggerHaptic('tap');
+          renderGuideStep();
+        };
+        quickRow.appendChild(b);
+      });
+      body.appendChild(quickRow);
+    }
+  }
+
+  function closeGuideModal(markDone = true) {
+    document.getElementById('guide-modal')?.classList.remove('open');
+    if (markDone) {
+      try { localStorage.setItem(ONBOARD_DONE_KEY, 'true'); } catch {}
+    }
+    setTimeout(maybeShowPwaInstallBanner, 600);
+  }
+
+  function openGuideModal(startStep = 0, isFirstRun = false) {
+    guideStep = Math.max(0, Math.min(2, Number(startStep) || 0));
+    guideIsFirstRun = Boolean(isFirstRun);
+    renderGuideStep();
+    document.getElementById('guide-modal')?.classList.add('open');
+  }
+
+  function maybeShowFirstRunOnboarding() {
+    try {
+      if (localStorage.getItem(ONBOARD_DONE_KEY) === 'true') return;
+    } catch {
+      return;
+    }
+    if (document.getElementById('guide-modal')?.classList.contains('open')) return;
+    setTimeout(() => {
+      if (isAuthed && authOverlay.style.display === 'none') {
+        openGuideModal(0, true);
+      }
+    }, 650);
+  }
+
+  document.querySelectorAll('.guide-lang-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      guideLang = btn.dataset.guideLang === 'roman' ? 'roman' : 'en';
+      try { localStorage.setItem(GUIDE_LANG_KEY, guideLang); } catch {}
+      renderGuideStep();
+    });
+  });
+  document.getElementById('guide-prev-btn')?.addEventListener('click', () => {
+    if (guideStep > 0) { guideStep--; renderGuideStep(); }
+  });
+  document.getElementById('guide-next-btn')?.addEventListener('click', () => {
+    if (guideStep < 2) { guideStep++; renderGuideStep(); }
+    else closeGuideModal(true);
+  });
+  document.getElementById('guide-skip-btn')?.addEventListener('click', () => closeGuideModal(true));
+  document.getElementById('guide-close-btn')?.addEventListener('click', () => closeGuideModal(true));
 
   function renderCompanionModalState(data) {
     companionStateCache = data;
@@ -8661,7 +9873,21 @@
   updateWakeBadge();
   updateLiveVoiceBadge();
   updateVoiceStatusLabel();
-  initScene();
+  // Lazy-load 3D avatar after first paint on phones; skip WebGL completely in Orb/Hidden modes
+  const bootAvatarIfNeeded = () => {
+    if (responsiveShell.getAvatarMode() !== 'avatar') {
+      avatarLoaded = true;
+      return;
+    }
+    if (IS_MOBILE) {
+      const startLazy = () => { if (!sceneInitDone && responsiveShell.getAvatarMode() === 'avatar') initScene(); };
+      if ('requestIdleCallback' in window) window.requestIdleCallback(startLazy, { timeout: 1200 });
+      else setTimeout(startLazy, 450);
+    } else {
+      initScene();
+    }
+  };
+  bootAvatarIfNeeded();
   initRecognition();
   bootAuth();
   animate();

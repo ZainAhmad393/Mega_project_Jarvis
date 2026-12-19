@@ -1,3 +1,11 @@
+export interface TurnApiCallsBreakdown {
+  chat: number;
+  tts: number;
+  stt: number;
+  learn: number;
+  total: number;
+}
+
 export interface TurnLatencyRecord {
   requestId: string;
   timestamp: string;
@@ -5,6 +13,7 @@ export interface TurnLatencyRecord {
   model: string;
   keyLabel: string;
   promptMs: number;
+  sttMs?: number;
   llmTtftMs: number;
   llmTotalMs: number;
   ttsFirstMs: number;
@@ -13,6 +22,7 @@ export interface TurnLatencyRecord {
   serverTotalMs: number;
   cachedTts: boolean;
   chunkCount: number;
+  apiCalls?: TurnApiCallsBreakdown;
 }
 
 export interface LatencySummaryStats {

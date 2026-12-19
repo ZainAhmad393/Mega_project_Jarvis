@@ -596,6 +596,24 @@ RULES:
     }
   }
 
+  popLastExchange(): { user?: string; assistant?: string } {
+    const removed: { user?: string; assistant?: string } = {};
+    if (this.history.length && this.history[this.history.length - 1].role === "assistant") {
+      removed.assistant = this.history.pop()?.content;
+    }
+    if (this.history.length && this.history[this.history.length - 1].role === "user") {
+      removed.user = this.history.pop()?.content;
+    }
+    this.lastAssistantReply = "";
+    for (let i = this.history.length - 1; i >= 0; i--) {
+      if (this.history[i].role === "assistant") {
+        this.lastAssistantReply = this.history[i].content;
+        break;
+      }
+    }
+    return removed;
+  }
+
   async autoLearnFromTurn(userText: string, trustLevel: TrustLevel = "owner"): Promise<void> {
     if (trustLevel !== "owner") {
       keyManager.recordSkippedFeature("learn", "skipped", "Guest session skipped by learn()");

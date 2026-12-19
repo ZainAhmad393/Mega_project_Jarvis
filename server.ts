@@ -186,6 +186,8 @@ function computeAssetBuildHash(): string {
   const idxPath = path.join(FACE_DIR, "index.html");
   const appJsPath = path.join(FACE_DIR, "app.js");
   const voiceGuardPath = path.join(FACE_DIR, "voiceGuard.js");
+  const turnManagerPath = path.join(FACE_DIR, "turnManager.js");
+  const shellJsPath = path.join(FACE_DIR, "shell.js");
   const swPath = path.join(FACE_DIR, "sw.js");
   const manPath = path.join(FACE_DIR, "manifest.json");
   const icon192Path = path.join(FACE_DIR, "icons", "icon-192.png");
@@ -198,7 +200,7 @@ function computeAssetBuildHash(): string {
     if (pkg?.version) pkgVer = String(pkg.version);
   } catch {}
   const hash = crypto.createHash("sha256").update(pkgVer);
-  for (const p of [idxPath, appJsPath, voiceGuardPath, swPath, manPath, icon192Path, icon512Path, iconMaskPath, appleIconPath]) {
+  for (const p of [idxPath, appJsPath, voiceGuardPath, turnManagerPath, shellJsPath, swPath, manPath, icon192Path, icon512Path, iconMaskPath, appleIconPath]) {
     try {
       hash.update(fs.readFileSync(p));
     } catch {}
@@ -210,10 +212,12 @@ function getBuildVersionAndAssets(): { version: string; indexHtml: string; swJs:
   const idxPath = path.join(FACE_DIR, "index.html");
   const appJsPath = path.join(FACE_DIR, "app.js");
   const voiceGuardPath = path.join(FACE_DIR, "voiceGuard.js");
+  const turnManagerPath = path.join(FACE_DIR, "turnManager.js");
+  const shellJsPath = path.join(FACE_DIR, "shell.js");
   const swPath = path.join(FACE_DIR, "sw.js");
   const manPath = path.join(FACE_DIR, "manifest.json");
   let maxMtime = 0;
-  for (const p of [idxPath, appJsPath, voiceGuardPath, swPath, manPath]) {
+  for (const p of [idxPath, appJsPath, voiceGuardPath, turnManagerPath, shellJsPath, swPath, manPath]) {
     try {
       maxMtime = Math.max(maxMtime, fs.statSync(p).mtimeMs);
     } catch {}
@@ -242,6 +246,8 @@ function getBuildVersionAndAssets(): { version: string; indexHtml: string; swJs:
       .replaceAll('/favicon.jpg"', `/favicon.jpg${vTag}"`)
       .replaceAll("'/face/model.vrm'", `'/face/model.vrm${vTag}'`)
       .replaceAll("/face/voiceGuard.js", `/face/voiceGuard.js${vTag}`)
+      .replaceAll("/face/turnManager.js", `/face/turnManager.js${vTag}`)
+      .replaceAll("/face/shell.js", `/face/shell.js${vTag}`)
       .replaceAll("/face/vendor/three.module.js", `/face/vendor/three.module.js${vTag}`)
       .replaceAll("/face/vendor/GLTFLoader.js", `/face/vendor/GLTFLoader.js${vTag}`)
       .replaceAll("/face/vendor/OrbitControls.js", `/face/vendor/OrbitControls.js${vTag}`)
@@ -2347,15 +2353,47 @@ app.post("/api/voice/note", requireAuth, aiRateLimiter, uploadAudio.single("file
   if (!req.file || !req.file.buffer?.length) {
     throw new ValidationError("Empty voice note");
   }
+  const sttStarted = performance.now();
   const langParam = String(req.query.language || "");
   const langHint = langParam === "en" || langParam === "ur" || langParam === "roman" ? (langParam === "roman" ? "ur" : langParam) : null;
   const text = await voice.transcribeAudio(req.file.buffer, req.file.mimetype || "audio/webm", langHint);
+  const sttMs = Math.round((performance.now() - sttStarted) * 10) / 10;
   if (!text) {
-    res.status(422).json({ detail: "Voice note could not be transcribed" });
+    res.status(422).json({ detail: "Voice note could not be transcribed", stt_ms: sttMs });
     return;
   }
-  res.json({ text });
+  res.json({ text, stt_ms: sttMs });
 }));
+
+const feedbackSchema = z.object({
+  rating: z.enum(["up", "down"]),
+  prompt: z.string().max(1200).optional().default(""),
+  reply: z.string().max(1600).optional().default(""),
+  note: z.string().max(500).optional().default(""),
+});
+
+app.post("/api/feedback", requireAuth, requireOwner, (req: Request, res: Response) => {
+  const body = parseZodBody(feedbackSchema, req.body);
+  const stamp = new Date().toISOString().slice(0, 19);
+  const summaryPrompt = body.prompt.trim().slice(0, 180);
+  const summaryReply = body.reply.trim().slice(0, 220);
+  const noteTxt = body.note.trim().slice(0, 240);
+  const key = `feedback_${body.rating}_${Date.now().toString(36)}`;
+  const value =
+    body.rating === "down"
+      ? `User disliked/corrected reply${summaryPrompt ? ` to "${summaryPrompt}"` : ""}${summaryReply ? ` (replied: "${summaryReply}")` : ""}${noteTxt ? ` — Note: ${noteTxt}` : ""}`
+      : `User liked reply style${summaryPrompt ? ` for "${summaryPrompt}"` : ""}${summaryReply ? ` ("${summaryReply}")` : ""}`;
+  try {
+    memory.remember(key, value, "preference");
+    memory.logEpisode(
+      `[Feedback ${body.rating.toUpperCase()} ${stamp}] ${value}`,
+      body.rating === "down" ? 3 : 2
+    );
+  } catch {
+    // Non-fatal if sensitive filter rejects content
+  }
+  res.json({ ok: true, rating: body.rating, importance: body.rating === "down" ? 3 : 2 });
+});
 
 const todoCreateSchema = z.object({
   task: z.string().trim().min(1, "Task cannot be empty").max(500),
@@ -3064,6 +3102,17 @@ async function processUserMessage(
   sessionId?: string
 ): Promise<void> {
   const turnStart = performance.now();
+  const readFeatureCalls = (): Record<string, number> => {
+    const out: Record<string, number> = { chat: 0, tts: 0, stt: 0, learn: 0 };
+    try {
+      const qt = keyManager.getQuotaTelemetry();
+      for (const f of qt.featureTotals || []) {
+        if (f.feature in out) out[f.feature] = f.apiCalls || 0;
+      }
+    } catch {}
+    return out;
+  };
+  const callsBefore = readFeatureCalls();
   manager.setState("thinking", null, userText);
   if (trustLevel === "owner") {
     memory.saveChatMessage("user", userText || "[camera image]");
@@ -3311,6 +3360,15 @@ async function processUserMessage(
     if (!signal.aborted) {
       const serverTotalMs = Math.round((performance.now() - turnStart) * 10) / 10;
       const llmTotalMs = Math.round(Math.max(llmTtftMs, llmEndMs - turnStart) * 10) / 10;
+      const callsAfter = readFeatureCalls();
+      const apiCalls = {
+        chat: Math.max(0, callsAfter.chat - callsBefore.chat),
+        tts: Math.max(0, callsAfter.tts - callsBefore.tts),
+        stt: Math.max(0, callsAfter.stt - callsBefore.stt),
+        learn: Math.max(0, callsAfter.learn - callsBefore.learn),
+        total: 0,
+      };
+      apiCalls.total = apiCalls.chat + apiCalls.tts + apiCalls.stt + apiCalls.learn;
       const turnLatency = collectedReply.length
         ? latencyTracker.recordTurn({
             requestId,
@@ -3326,6 +3384,7 @@ async function processUserMessage(
             serverTotalMs,
             cachedTts: cachedTtsUsed,
             chunkCount,
+            apiCalls,
           })
         : null;
 
@@ -3534,6 +3593,53 @@ wss.on("connection", (ws: WebSocket, req: http.IncomingMessage) => {
         location,
         debug: contextManager.getDebugInfo(),
       });
+      return;
+    }
+
+    if (msgType === "prefetch_context") {
+      // Speculation without waste: warm cheap context & memory recall cache only — never LLM or TTS
+      if (!isOwner) return;
+      const q = String(payload.text || "").trim().slice(0, 240);
+      if (q) {
+        void contextManager.getPromptContextSummary().catch(() => {});
+        void memory.searchSemanticMemory(q, 3).catch(() => {});
+      }
+      return;
+    }
+
+    if (msgType === "correct_last_turn") {
+      const correctedText = String(payload.text || "").trim();
+      if (!correctedText) return;
+      if (activeAbort) activeAbort.abort();
+      const prev = jarvisAI.popLastExchange();
+      if (isOwner && prev.user) {
+        try {
+          memory.logEpisode(
+            `User corrected "${prev.user.slice(0, 120)}" -> "${correctedText.slice(0, 160)}"`,
+            3
+          );
+        } catch {}
+      }
+      activeAbort = new AbortController();
+      const requestId = String(payload.request_id || "");
+      const langVal = payload.language;
+      const language = langVal ? normalizeLanguagePreference(langVal) : null;
+      const isMobile = typeof payload.is_mobile === "boolean" ? payload.is_mobile : uaMobile;
+      const turnOutputMode = payload.output_mode !== undefined ? normalizeOutputMode(payload.output_mode) : wsOutputMode;
+      void processUserMessage(
+        ws,
+        correctedText,
+        requestId,
+        language,
+        null,
+        activeAbort.signal,
+        isMobile,
+        isOwner ? wsWorkspaceToken : null,
+        announceKeySwitches,
+        turnOutputMode,
+        authClaims.trustLevel,
+        authClaims.sessionId
+      );
       return;
     }
 

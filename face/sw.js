@@ -4,6 +4,8 @@ const CACHE_NAME = `jarvis-hud-${BUILD_HASH}`;
 const STATIC_ASSETS = [
   `/face/app.js?v=${BUILD_HASH}`,
   `/face/voiceGuard.js?v=${BUILD_HASH}`,
+  `/face/turnManager.js?v=${BUILD_HASH}`,
+  `/face/shell.js?v=${BUILD_HASH}`,
   `/face/manifest.json?v=${BUILD_HASH}`,
   `/face/icons/icon-192.png?v=${BUILD_HASH}`,
   `/face/icons/icon-512.png?v=${BUILD_HASH}`,
@@ -76,6 +78,8 @@ self.addEventListener("fetch", (event) => {
   if (
     url.pathname === "/face/app.js" ||
     url.pathname === "/face/voiceGuard.js" ||
+    url.pathname === "/face/turnManager.js" ||
+    url.pathname === "/face/shell.js" ||
     url.pathname.startsWith("/face/vendor/") ||
     url.pathname.startsWith("/face/icons/") ||
     url.pathname === "/favicon.jpg" ||
